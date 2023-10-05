@@ -1,0 +1,52 @@
+[build-system]
+requires = ["setuptools>=69.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "kilnkeeper"
+version = "0.1.0"
+description = "Operations CLI for a community ceramics studio: members, wheels, kilns, bookings, pieces, firings, glazes and billing."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+authors = [{ name = "Ziad Ali" }]
+keywords = ["ceramics", "kiln", "studio", "booking", "cli", "sqlite"]
+classifiers = [
+    "Environment :: Console",
+    "Intended Audience :: Other Audience",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Topic :: Office/Business :: Scheduling",
+]
+
+[project.scripts]
+kilnkeeper = "kilnkeeper.cli:main"
+
+[project.optional-dependencies]
+dev = [
+    "coverage>=7.3",
+    "mypy>=1.7",
+    "pytest>=7.4",
+    "ruff>=0.1",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q --strict-markers"
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
+
+[tool.mypy]
+python_version = "3.10"
+strict = true
+files = ["src/kilnkeeper"]
