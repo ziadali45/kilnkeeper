@@ -1,0 +1,193 @@
+"""SQLite persistence: one file, owner-only, append-only migrations.
+
+Design rules enforced here so domain modules cannot accidentally break them:
+
+- The database file is created with ``0600`` permissions; member emails and
+  balances are not world-readable.
+- Migrations are append-only and contiguity-checked: version *n* may only
+  run when versions ``1..n-1`` are already applied, and each migration runs
+  in its own transaction.
+- Every multi-row write goes through :meth:`Store.transaction`, which takes
+  a ``BEGIN IMMEDIATE`` write lock up front so check-then-write rules
+  re-read state that cannot change underneath them. Nested calls join the
+  outer transaction instead of committing early.
+- Values are always bound parameters. Identifiers never come from callers.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
+from pathlib import Path
+
+from kilnkeeper.errors import EnvironmentError_, ValidationError
+from kilnkeeper.schema import MIGRATIONS
+from kilnkeeper.timewin import format_instant, now_utc
+
+
+class Store:
+    """A thin, explicit wrapper around one SQLite connection."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self._depth = 0
+        existed = path.exists()
+        try:
+            self._conn = sqlite3.connect(path, isolation_level=None)
+        except sqlite3.Error as exc:
+            raise EnvironmentError_(f"cannot open database at {path}: {exc}") from exc
+        self._conn.row_factory = sqlite3.Row
+        self._conn.execute("PRAGMA foreign_keys = ON")
+        self._conn.execute("PRAGMA busy_timeout = 5000")
+        if not existed and str(path) != ":memory:":
+            os.chmod(path, 0o600)
+
+    @classmethod
+    def open(cls, path: str | Path, *, create: bool = False) -> Store:
+        """Open an existing database, or create one when ``create`` is set."""
+        db_path = Path(path)
+        if str(db_path) != ":memory:" and not db_path.exists() and not create:
+            raise EnvironmentError_(
+                f"database does not exist: {db_path} (run 'kilnkeeper init' first)"
+            )
+        if create and str(db_path) != ":memory:":
+            parent = db_path.parent
+            if str(parent) and not parent.exists():
+                raise EnvironmentError_(f"database directory does not exist: {parent}")
+        store = cls(db_path)
+        store.migrate()
+        return store
+
+    def close(self) -> None:
+        self._conn.close()
+
+    def __enter__(self) -> Store:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
+
+    # -- migrations -----------------------------------------------------
+
+    def schema_version(self) -> int:
+        row = self._conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='schema_migrations'"
+        ).fetchone()
+        if row is None:
+            return 0
+        version = self._conn.execute(
+            "SELECT COALESCE(MAX(version), 0) AS v FROM schema_migrations"
+        ).fetchone()["v"]
+        return int(version)
+
+    def migrate(self) -> list[int]:
+        """Apply pending migrations in order; returns versions applied now."""
+        self._conn.execute(
+            "CREATE TABLE IF NOT EXISTS schema_migrations ("
+            " version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)"
+        )
+        applied = {
+            int(row["version"])
+            for row in self._conn.execute("SELECT version FROM schema_migrations")
+        }
+        expected = list(range(1, len(MIGRATIONS) + 1))
+        if sorted(applied) != expected[: len(applied)]:
+            raise EnvironmentError_(
+                f"schema migrations are not contiguous: applied={sorted(applied)}"
+            )
+        newly: list[int] = []
+        for version, statements in enumerate(MIGRATIONS, start=1):
+            if version in applied:
+                continue
+            with self.transaction():
+                for statement in statements:
+                    self._conn.execute(statement)
+                self._conn.execute(
+                    "INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)",
+                    (version, format_instant(now_utc())),
+                )
+            newly.append(version)
+        return newly
+
+    # -- transactions ---------------------------------------------------
+
+    @contextmanager
+    def transaction(self) -> Iterator[None]:
+        """One write transaction; nested calls join the outer one."""
+        if self._depth > 0:
+            self._depth += 1
+            try:
+                yield
+            finally:
+                self._depth -= 1
+            return
+        self._conn.execute("BEGIN IMMEDIATE")
+        self._depth = 1
+        try:
+            yield
+        except BaseException:
+            self._conn.execute("ROLLBACK")
+            raise
+        else:
+            self._conn.execute("COMMIT")
+        finally:
+            self._depth = 0
+
+    @contextmanager
+    def savepoint(self, name: str) -> Iterator[None]:
+        """A named savepoint inside the current transaction (import rows)."""
+        if not name.replace("_", "").isalnum():
+            raise ValidationError(f"invalid savepoint name: {name!r}")
+        self._conn.execute(f"SAVEPOINT {name}")
+        try:
+            yield
+        except BaseException:
+            self._conn.execute(f"ROLLBACK TO SAVEPOINT {name}")
+            self._conn.execute(f"RELEASE SAVEPOINT {name}")
+            raise
+        else:
+            self._conn.execute(f"RELEASE SAVEPOINT {name}")
+
+    # -- query helpers ----------------------------------------------------
+
+    def execute(self, sql: str, params: Sequence[object] = ()) -> sqlite3.Cursor:
+        return self._conn.execute(sql, tuple(params))
+
+    def one(self, sql: str, params: Sequence[object] = ()) -> sqlite3.Row | None:
+        row: sqlite3.Row | None = self._conn.execute(sql, tuple(params)).fetchone()
+        return row
+
+    def all(self, sql: str, params: Sequence[object] = ()) -> list[sqlite3.Row]:
+        return list(self._conn.execute(sql, tuple(params)).fetchall())
+
+    def scalar(self, sql: str, params: Sequence[object] = ()) -> object:
+        row = self.one(sql, params)
+        return None if row is None else row[0]
+
+    # -- audit ------------------------------------------------------------
+
+    def audit(
+        self,
+        *,
+        actor: str,
+        action: str,
+        entity: str,
+        entity_id: int | None,
+        detail: dict[str, object] | None = None,
+    ) -> None:
+        """Append one audit row. Callers run this inside their transaction."""
+        self._conn.execute(
+            "INSERT INTO audit_log (actor, action, entity, entity_id, detail, created_at)"
+            " VALUES (?, ?, ?, ?, ?, ?)",
+            (
+                actor,
+                action,
+                entity,
+                entity_id,
+                json.dumps(detail or {}, sort_keys=True),
+                format_instant(now_utc()),
+            ),
+        )
