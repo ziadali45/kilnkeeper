@@ -40,4 +40,37 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
         """,
         "CREATE INDEX members_status_idx ON members (status, name)",
     ),
+    # 2: bookable resources and their maintenance windows.
+    (
+        """
+        CREATE TABLE resources (
+            id INTEGER PRIMARY KEY,
+            kind TEXT NOT NULL CHECK (kind IN ('wheel', 'kiln', 'shelf', 'table', 'room')),
+            name TEXT NOT NULL CHECK (length(trim(name)) > 0),
+            capacity INTEGER NOT NULL DEFAULT 1 CHECK (capacity >= 1),
+            max_temp_c INTEGER CHECK (max_temp_c IS NULL OR max_temp_c > 0),
+            hourly_rate_cents INTEGER NOT NULL DEFAULT 0 CHECK (hourly_rate_cents >= 0),
+            setup_minutes INTEGER NOT NULL DEFAULT 0 CHECK (setup_minutes >= 0),
+            cleanup_minutes INTEGER NOT NULL DEFAULT 0 CHECK (cleanup_minutes >= 0),
+            status TEXT NOT NULL DEFAULT 'in_service'
+                CHECK (status IN ('in_service', 'out_of_service', 'retired')),
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            UNIQUE (kind, name)
+        )
+        """,
+        """
+        CREATE TABLE maintenance_windows (
+            id INTEGER PRIMARY KEY,
+            resource_id INTEGER NOT NULL REFERENCES resources(id),
+            starts_at TEXT NOT NULL,
+            ends_at TEXT NOT NULL CHECK (ends_at > starts_at),
+            reason TEXT NOT NULL CHECK (length(trim(reason)) > 0),
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        )
+        """,
+        "CREATE INDEX maintenance_resource_idx"
+        " ON maintenance_windows (resource_id, starts_at, ends_at)",
+    ),
 )
