@@ -73,4 +73,28 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
         "CREATE INDEX maintenance_resource_idx"
         " ON maintenance_windows (resource_id, starts_at, ends_at)",
     ),
+    # 3: bookings.
+    (
+        """
+        CREATE TABLE bookings (
+            id INTEGER PRIMARY KEY,
+            member_id INTEGER NOT NULL REFERENCES members(id),
+            resource_id INTEGER NOT NULL REFERENCES resources(id),
+            starts_at TEXT NOT NULL,
+            ends_at TEXT NOT NULL CHECK (ends_at > starts_at),
+            quantity INTEGER NOT NULL DEFAULT 1 CHECK (quantity >= 1),
+            status TEXT NOT NULL DEFAULT 'confirmed'
+                CHECK (status IN ('confirmed', 'cancelled', 'completed', 'no_show')),
+            price_cents INTEGER NOT NULL DEFAULT 0 CHECK (price_cents >= 0),
+            cancellation_fee_cents INTEGER NOT NULL DEFAULT 0
+                CHECK (cancellation_fee_cents >= 0),
+            cancelled_at TEXT,
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """,
+        "CREATE INDEX bookings_resource_idx ON bookings (resource_id, status, starts_at, ends_at)",
+        "CREATE INDEX bookings_member_idx ON bookings (member_id, status, starts_at, ends_at)",
+    ),
 )
