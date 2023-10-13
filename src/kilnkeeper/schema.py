@@ -97,4 +97,39 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
         "CREATE INDEX bookings_resource_idx ON bookings (resource_id, status, starts_at, ends_at)",
         "CREATE INDEX bookings_member_idx ON bookings (member_id, status, starts_at, ends_at)",
     ),
+    # 4: clay pieces and their lifecycle history.
+    (
+        """
+        CREATE TABLE pieces (
+            id INTEGER PRIMARY KEY,
+            member_id INTEGER NOT NULL REFERENCES members(id),
+            title TEXT NOT NULL CHECK (length(trim(title)) > 0),
+            clay_body TEXT NOT NULL CHECK (length(trim(clay_body)) > 0),
+            weight_grams INTEGER NOT NULL CHECK (weight_grams > 0),
+            shelf_units INTEGER NOT NULL DEFAULT 1 CHECK (shelf_units >= 1),
+            state TEXT NOT NULL DEFAULT 'thrown' CHECK (state IN (
+                'thrown', 'drying', 'trimmed', 'bisque_queued', 'bisque_fired',
+                'glazing', 'glaze_queued', 'glaze_fired', 'ready', 'picked_up',
+                'cracked', 'discarded'
+            )),
+            shelf_resource_id INTEGER REFERENCES resources(id),
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """,
+        "CREATE INDEX pieces_member_idx ON pieces (member_id, state, id)",
+        "CREATE INDEX pieces_state_idx ON pieces (state, updated_at, id)",
+        """
+        CREATE TABLE piece_events (
+            id INTEGER PRIMARY KEY,
+            piece_id INTEGER NOT NULL REFERENCES pieces(id),
+            from_state TEXT,
+            to_state TEXT NOT NULL,
+            actor TEXT NOT NULL,
+            note TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL
+        )
+        """,
+        "CREATE INDEX piece_events_piece_idx ON piece_events (piece_id, id)",
+    ),
 )
