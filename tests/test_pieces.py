@@ -48,7 +48,7 @@ def test_full_lifecycle(memory_store: Store, member_id: int) -> None:
         assert piece.state == state
     assert piece.is_terminal
     history = piece_history(memory_store, piece_id)
-    assert [event.to_state for event in history][0] == "thrown"
+    assert history[0].to_state == "thrown"
     assert len(history) == 10
 
 
