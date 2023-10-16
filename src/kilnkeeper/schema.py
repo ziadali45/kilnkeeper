@@ -149,4 +149,35 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
         )
         """,
     ),
+    # 6: kiln loads and their pieces.
+    (
+        """
+        CREATE TABLE kiln_loads (
+            id INTEGER PRIMARY KEY,
+            kiln_resource_id INTEGER NOT NULL REFERENCES resources(id),
+            program_id INTEGER NOT NULL REFERENCES firing_programs(id),
+            starts_at TEXT NOT NULL,
+            ends_at TEXT NOT NULL CHECK (ends_at > starts_at),
+            state TEXT NOT NULL DEFAULT 'planned' CHECK (state IN (
+                'planned', 'firing', 'cooling', 'unloaded', 'cancelled'
+            )),
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """,
+        "CREATE INDEX kiln_loads_kiln_idx ON kiln_loads (kiln_resource_id, state, starts_at)",
+        """
+        CREATE TABLE kiln_load_items (
+            id INTEGER PRIMARY KEY,
+            load_id INTEGER NOT NULL REFERENCES kiln_loads(id),
+            piece_id INTEGER NOT NULL REFERENCES pieces(id),
+            shelf_units INTEGER NOT NULL CHECK (shelf_units >= 1),
+            fee_cents INTEGER NOT NULL DEFAULT 0 CHECK (fee_cents >= 0),
+            outcome TEXT CHECK (outcome IN ('ok', 'cracked', 'melted', 'underfired')),
+            UNIQUE (load_id, piece_id)
+        )
+        """,
+        "CREATE INDEX kiln_load_items_piece_idx ON kiln_load_items (piece_id)",
+    ),
 )
