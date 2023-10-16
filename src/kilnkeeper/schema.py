@@ -132,4 +132,21 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
         """,
         "CREATE INDEX piece_events_piece_idx ON piece_events (piece_id, id)",
     ),
+    # 5: firing programs.
+    (
+        """
+        CREATE TABLE firing_programs (
+            id INTEGER PRIMARY KEY,
+            name TEXT NOT NULL UNIQUE CHECK (length(trim(name)) > 0),
+            kind TEXT NOT NULL CHECK (kind IN ('bisque', 'glaze')),
+            target_temp_c INTEGER NOT NULL CHECK (target_temp_c BETWEEN 100 AND 1400),
+            ramp_c_per_hour INTEGER NOT NULL CHECK (ramp_c_per_hour > 0),
+            hold_minutes INTEGER NOT NULL DEFAULT 0 CHECK (hold_minutes >= 0),
+            cool_minutes INTEGER NOT NULL DEFAULT 0 CHECK (cool_minutes >= 0),
+            fee_per_unit_cents INTEGER NOT NULL DEFAULT 0 CHECK (fee_per_unit_cents >= 0),
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """,
+    ),
 )
