@@ -1,0 +1,277 @@
+"""Clay pieces and their lifecycle state machine.
+
+A piece moves thrown → drying → trimmed → bisque-queued → bisque-fired →
+glazing → glaze-queued → glaze-fired → ready → picked up. The queued and
+fired states are normally driven by kiln loads, but the transition table
+lives here so every path — manual or load-driven — obeys the same rules.
+Cracking can happen at any working stage; discarding is terminal. Every
+transition appends a ``piece_events`` row, so "where is my mug and what
+happened to it" always has an answer.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from dataclasses import dataclass
+
+from kilnkeeper.errors import (
+    NotFoundError,
+    StateTransitionError,
+    ValidationError,
+    require_actor,
+)
+from kilnkeeper.members import get_member
+from kilnkeeper.resources import get_resource
+from kilnkeeper.store import Store
+from kilnkeeper.timewin import format_instant, now_utc
+
+STATES = (
+    "thrown",
+    "drying",
+    "trimmed",
+    "bisque_queued",
+    "bisque_fired",
+    "glazing",
+    "glaze_queued",
+    "glaze_fired",
+    "ready",
+    "picked_up",
+    "cracked",
+    "discarded",
+)
+
+TRANSITIONS: dict[str, tuple[str, ...]] = {
+    "thrown": ("drying", "cracked", "discarded"),
+    "drying": ("trimmed", "cracked", "discarded"),
+    "trimmed": ("bisque_queued", "cracked", "discarded"),
+    "bisque_queued": ("bisque_fired", "trimmed", "cracked"),
+    "bisque_fired": ("glazing", "cracked", "discarded"),
+    "glazing": ("glaze_queued", "cracked", "discarded"),
+    "glaze_queued": ("glaze_fired", "glazing", "cracked"),
+    "glaze_fired": ("ready", "glazing", "cracked"),
+    "ready": ("picked_up", "cracked", "discarded"),
+    "picked_up": (),
+    "cracked": ("discarded",),
+    "discarded": (),
+}
+
+TERMINAL_STATES = ("picked_up", "discarded")
+
+
+@dataclass(frozen=True)
+class Piece:
+    id: int
+    member_id: int
+    title: str
+    clay_body: str
+    weight_grams: int
+    shelf_units: int
+    state: str
+    shelf_resource_id: int | None
+    created_at: str
+    updated_at: str
+
+    @property
+    def is_terminal(self) -> bool:
+        return self.state in TERMINAL_STATES
+
+    def allowed_next(self) -> tuple[str, ...]:
+        return TRANSITIONS[self.state]
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "id": self.id,
+            "member_id": self.member_id,
+            "title": self.title,
+            "clay_body": self.clay_body,
+            "weight_grams": self.weight_grams,
+            "shelf_units": self.shelf_units,
+            "state": self.state,
+            "shelf_resource_id": self.shelf_resource_id,
+            "created_at": self.created_at,
+            "updated_at": self.updated_at,
+        }
+
+
+@dataclass(frozen=True)
+class PieceEvent:
+    id: int
+    piece_id: int
+    from_state: str | None
+    to_state: str
+    actor: str
+    note: str
+    created_at: str
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "id": self.id,
+            "piece_id": self.piece_id,
+            "from_state": self.from_state,
+            "to_state": self.to_state,
+            "actor": self.actor,
+            "note": self.note,
+            "created_at": self.created_at,
+        }
+
+
+def _from_row(row: sqlite3.Row) -> Piece:
+    return Piece(
+        id=int(row["id"]),
+        member_id=int(row["member_id"]),
+        title=str(row["title"]),
+        clay_body=str(row["clay_body"]),
+        weight_grams=int(row["weight_grams"]),
+        shelf_units=int(row["shelf_units"]),
+        state=str(row["state"]),
+        shelf_resource_id=row["shelf_resource_id"],
+        created_at=str(row["created_at"]),
+        updated_at=str(row["updated_at"]),
+    )
+
+
+def get_piece(store: Store, piece_id: int) -> Piece:
+    row = store.one("SELECT * FROM pieces WHERE id = ?", (piece_id,))
+    if row is None:
+        raise NotFoundError(f"no piece with id {piece_id}", details={"piece_id": piece_id})
+    return _from_row(row)
+
+
+def create_piece(
+    store: Store,
+    *,
+    member_id: int,
+    title: str,
+    clay_body: str,
+    weight_grams: int,
+    actor: str,
+    shelf_units: int = 1,
+    shelf_resource_id: int | None = None,
+) -> Piece:
+    actor = require_actor(actor)
+    cleaned_title = " ".join(title.split())
+    cleaned_clay = " ".join(clay_body.split())
+    if not cleaned_title:
+        raise ValidationError("piece title must not be blank")
+    if not cleaned_clay:
+        raise ValidationError("clay body must not be blank")
+    if weight_grams <= 0:
+        raise ValidationError("weight_grams must be greater than zero")
+    if shelf_units < 1:
+        raise ValidationError("shelf_units must be at least 1")
+    stamp = format_instant(now_utc())
+    with store.transaction():
+        get_member(store, member_id)
+        if shelf_resource_id is not None:
+            shelf = get_resource(store, shelf_resource_id)
+            if shelf.kind != "shelf":
+                raise ValidationError("a piece can only be shelved on a shelf resource")
+        cursor = store.execute(
+            "INSERT INTO pieces (member_id, title, clay_body, weight_grams, shelf_units,"
+            " state, shelf_resource_id, created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, 'thrown', ?, ?, ?)",
+            (
+                member_id,
+                cleaned_title,
+                cleaned_clay,
+                weight_grams,
+                shelf_units,
+                shelf_resource_id,
+                stamp,
+                stamp,
+            ),
+        )
+        piece_id = int(cursor.lastrowid or 0)
+        store.execute(
+            "INSERT INTO piece_events (piece_id, from_state, to_state, actor, note, created_at)"
+            " VALUES (?, NULL, 'thrown', ?, '', ?)",
+            (piece_id, actor, stamp),
+        )
+        store.audit(
+            actor=actor,
+            action="piece.created",
+            entity="piece",
+            entity_id=piece_id,
+            detail={"member_id": member_id, "title": cleaned_title},
+        )
+        return get_piece(store, piece_id)
+
+
+def transition_piece(
+    store: Store, piece_id: int, to_state: str, *, actor: str, note: str = ""
+) -> Piece:
+    actor = require_actor(actor)
+    if to_state not in STATES:
+        raise ValidationError(f"state must be one of {STATES}, got {to_state!r}")
+    with store.transaction():
+        piece = get_piece(store, piece_id)
+        if to_state not in TRANSITIONS[piece.state]:
+            raise StateTransitionError(
+                f"a piece in state {piece.state!r} cannot move to {to_state!r}",
+                details={
+                    "from": piece.state,
+                    "to": to_state,
+                    "allowed": list(piece.allowed_next()),
+                },
+            )
+        stamp = format_instant(now_utc())
+        store.execute(
+            "UPDATE pieces SET state = ?, updated_at = ? WHERE id = ?",
+            (to_state, stamp, piece_id),
+        )
+        store.execute(
+            "INSERT INTO piece_events (piece_id, from_state, to_state, actor, note, created_at)"
+            " VALUES (?, ?, ?, ?, ?, ?)",
+            (piece_id, piece.state, to_state, actor, note.strip(), stamp),
+        )
+        store.audit(
+            actor=actor,
+            action="piece.transitioned",
+            entity="piece",
+            entity_id=piece_id,
+            detail={"from": piece.state, "to": to_state},
+        )
+        return get_piece(store, piece_id)
+
+
+def piece_history(store: Store, piece_id: int) -> list[PieceEvent]:
+    get_piece(store, piece_id)
+    rows = store.all("SELECT * FROM piece_events WHERE piece_id = ? ORDER BY id", (piece_id,))
+    return [
+        PieceEvent(
+            id=int(row["id"]),
+            piece_id=int(row["piece_id"]),
+            from_state=row["from_state"],
+            to_state=str(row["to_state"]),
+            actor=str(row["actor"]),
+            note=str(row["note"]),
+            created_at=str(row["created_at"]),
+        )
+        for row in rows
+    ]
+
+
+def list_pieces(
+    store: Store, *, member_id: int | None = None, state: str | None = None
+) -> list[Piece]:
+    clauses: list[str] = []
+    params: list[object] = []
+    if member_id is not None:
+        clauses.append("member_id = ?")
+        params.append(member_id)
+    if state is not None:
+        if state not in STATES:
+            raise ValidationError(f"state must be one of {STATES}, got {state!r}")
+        clauses.append("state = ?")
+        params.append(state)
+    where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+    rows = store.all(f"SELECT * FROM pieces{where} ORDER BY updated_at, id", params)
+    return [_from_row(row) for row in rows]
+
+
+def state_counts(store: Store) -> dict[str, int]:
+    rows = store.all("SELECT state, COUNT(*) AS n FROM pieces GROUP BY state")
+    counts = {state: 0 for state in STATES}
+    for row in rows:
+        counts[str(row["state"])] = int(row["n"])
+    return counts

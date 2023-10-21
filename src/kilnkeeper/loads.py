@@ -1,0 +1,364 @@
+"""Kiln loads: one firing of one kiln, with the pieces inside it.
+
+Planning a load cross-checks the three things that ruin ware when they
+disagree: the program's target temperature against the kiln's rated
+maximum, the pieces' lifecycle states against the program kind (unglazed
+trimmed ware into bisque, glazed ware into glaze), and the total shelf
+units against the kiln's capacity. Adding a piece moves it to the queued
+state; unloading moves each piece to its fired state — or to ``cracked``
+when the outcome says so. Cancelling a planned load hands every piece
+back to its pre-queue state.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from dataclasses import dataclass
+
+from kilnkeeper.errors import (
+    ConflictError,
+    NotFoundError,
+    StateTransitionError,
+    ValidationError,
+    require_actor,
+)
+from kilnkeeper.pieces import get_piece, transition_piece
+from kilnkeeper.programs import INPUT_STATE, OUTPUT_STATE, QUEUED_STATE, get_program
+from kilnkeeper.resources import get_resource, maintenance_overlapping
+from kilnkeeper.store import Store
+from kilnkeeper.timewin import Window, format_instant, now_utc, parse_instant
+
+STATES = ("planned", "firing", "cooling", "unloaded", "cancelled")
+OUTCOMES = ("ok", "cracked", "melted", "underfired")
+_LOAD_TRANSITIONS = {
+    "planned": ("firing", "cancelled"),
+    "firing": ("cooling",),
+    "cooling": ("unloaded",),
+    "unloaded": (),
+    "cancelled": (),
+}
+
+
+@dataclass(frozen=True)
+class KilnLoad:
+    id: int
+    kiln_resource_id: int
+    program_id: int
+    window: Window
+    state: str
+    created_by: str
+    item_count: int
+    used_units: int
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "id": self.id,
+            "kiln_resource_id": self.kiln_resource_id,
+            "program_id": self.program_id,
+            "window": self.window.to_dict(),
+            "state": self.state,
+            "created_by": self.created_by,
+            "item_count": self.item_count,
+            "used_units": self.used_units,
+        }
+
+
+@dataclass(frozen=True)
+class LoadItem:
+    id: int
+    load_id: int
+    piece_id: int
+    shelf_units: int
+    fee_cents: int
+    outcome: str | None
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "id": self.id,
+            "load_id": self.load_id,
+            "piece_id": self.piece_id,
+            "shelf_units": self.shelf_units,
+            "fee_cents": self.fee_cents,
+            "outcome": self.outcome,
+        }
+
+
+def _load_from_row(store: Store, row: sqlite3.Row) -> KilnLoad:
+    load_id = int(row["id"])
+    totals = store.one(
+        "SELECT COUNT(*) AS n, COALESCE(SUM(shelf_units), 0) AS units"
+        " FROM kiln_load_items WHERE load_id = ?",
+        (load_id,),
+    )
+    return KilnLoad(
+        id=load_id,
+        kiln_resource_id=int(row["kiln_resource_id"]),
+        program_id=int(row["program_id"]),
+        window=Window(parse_instant(str(row["starts_at"])), parse_instant(str(row["ends_at"]))),
+        state=str(row["state"]),
+        created_by=str(row["created_by"]),
+        item_count=int(totals["n"]) if totals else 0,
+        used_units=int(totals["units"]) if totals else 0,
+    )
+
+
+def get_load(store: Store, load_id: int) -> KilnLoad:
+    row = store.one("SELECT * FROM kiln_loads WHERE id = ?", (load_id,))
+    if row is None:
+        raise NotFoundError(f"no kiln load with id {load_id}", details={"load_id": load_id})
+    return _load_from_row(store, row)
+
+
+def load_items(store: Store, load_id: int) -> list[LoadItem]:
+    get_load(store, load_id)
+    rows = store.all("SELECT * FROM kiln_load_items WHERE load_id = ? ORDER BY id", (load_id,))
+    return [
+        LoadItem(
+            id=int(row["id"]),
+            load_id=int(row["load_id"]),
+            piece_id=int(row["piece_id"]),
+            shelf_units=int(row["shelf_units"]),
+            fee_cents=int(row["fee_cents"]),
+            outcome=row["outcome"],
+        )
+        for row in rows
+    ]
+
+
+def plan_load(
+    store: Store,
+    *,
+    kiln_resource_id: int,
+    program_id: int,
+    window: Window,
+    actor: str,
+) -> KilnLoad:
+    actor = require_actor(actor)
+    with store.transaction():
+        kiln = get_resource(store, kiln_resource_id)
+        if kiln.kind != "kiln":
+            raise ValidationError(f"resource {kiln_resource_id} is a {kiln.kind}, not a kiln")
+        if not kiln.is_bookable:
+            raise ConflictError(f"kiln {kiln_resource_id} is {kiln.status}")
+        program = get_program(store, program_id)
+        if kiln.max_temp_c is not None and program.target_temp_c > kiln.max_temp_c:
+            raise ConflictError(
+                f"program targets {program.target_temp_c}C but kiln is rated"
+                f" for {kiln.max_temp_c}C",
+                details={"target_temp_c": program.target_temp_c, "max_temp_c": kiln.max_temp_c},
+            )
+        if window.minutes < program.estimated_minutes:
+            raise ValidationError(
+                f"window of {window.minutes} minutes is shorter than the program's"
+                f" estimated {program.estimated_minutes} minutes"
+            )
+        clash = store.one(
+            "SELECT id FROM kiln_loads WHERE kiln_resource_id = ?"
+            " AND state IN ('planned', 'firing', 'cooling')"
+            " AND starts_at < ? AND ? < ends_at",
+            (kiln_resource_id, format_instant(window.end), format_instant(window.start)),
+        )
+        if clash is not None:
+            raise ConflictError(
+                "kiln already has a load in that window",
+                details={"load_id": int(clash["id"])},
+            )
+        blocked = maintenance_overlapping(store, kiln_resource_id, window)
+        if blocked:
+            raise ConflictError(
+                "kiln is under maintenance in that window",
+                details={"maintenance_id": blocked[0].id, "reason": blocked[0].reason},
+            )
+        stamp = format_instant(now_utc())
+        cursor = store.execute(
+            "INSERT INTO kiln_loads (kiln_resource_id, program_id, starts_at, ends_at,"
+            " state, created_by, created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, 'planned', ?, ?, ?)",
+            (
+                kiln_resource_id,
+                program_id,
+                format_instant(window.start),
+                format_instant(window.end),
+                actor,
+                stamp,
+                stamp,
+            ),
+        )
+        load_id = int(cursor.lastrowid or 0)
+        store.audit(
+            actor=actor,
+            action="load.planned",
+            entity="kiln_load",
+            entity_id=load_id,
+            detail={"kiln_resource_id": kiln_resource_id, "program_id": program_id},
+        )
+        return get_load(store, load_id)
+
+
+def add_piece_to_load(store: Store, load_id: int, piece_id: int, *, actor: str) -> LoadItem:
+    actor = require_actor(actor)
+    with store.transaction():
+        load = get_load(store, load_id)
+        if load.state != "planned":
+            raise ConflictError(f"load {load_id} is {load.state}; pieces can only join a plan")
+        program = get_program(store, load.program_id)
+        kiln = get_resource(store, load.kiln_resource_id)
+        piece = get_piece(store, piece_id)
+        expected = INPUT_STATE[program.kind]
+        if piece.state != expected:
+            raise StateTransitionError(
+                f"a {program.kind} load accepts pieces in state {expected!r},"
+                f" piece {piece_id} is {piece.state!r}",
+                details={"piece_id": piece_id, "state": piece.state, "expected": expected},
+            )
+        if load.used_units + piece.shelf_units > kiln.capacity:
+            raise ConflictError(
+                "kiln capacity would be exceeded",
+                details={
+                    "capacity": kiln.capacity,
+                    "used_units": load.used_units,
+                    "piece_units": piece.shelf_units,
+                },
+            )
+        fee = program.fee_per_unit_cents * piece.shelf_units
+        cursor = store.execute(
+            "INSERT INTO kiln_load_items (load_id, piece_id, shelf_units, fee_cents)"
+            " VALUES (?, ?, ?, ?)",
+            (load_id, piece_id, piece.shelf_units, fee),
+        )
+        item_id = int(cursor.lastrowid or 0)
+        transition_piece(store, piece_id, QUEUED_STATE[program.kind], actor=actor)
+        store.audit(
+            actor=actor,
+            action="load.piece_added",
+            entity="kiln_load",
+            entity_id=load_id,
+            detail={"piece_id": piece_id, "fee_cents": fee},
+        )
+        return LoadItem(item_id, load_id, piece_id, piece.shelf_units, fee, None)
+
+
+def remove_piece_from_load(store: Store, load_id: int, piece_id: int, *, actor: str) -> None:
+    actor = require_actor(actor)
+    with store.transaction():
+        load = get_load(store, load_id)
+        if load.state != "planned":
+            raise ConflictError(f"load {load_id} is {load.state}; pieces are locked in")
+        item = store.one(
+            "SELECT id FROM kiln_load_items WHERE load_id = ? AND piece_id = ?",
+            (load_id, piece_id),
+        )
+        if item is None:
+            raise NotFoundError(
+                f"piece {piece_id} is not in load {load_id}",
+                details={"load_id": load_id, "piece_id": piece_id},
+            )
+        program = get_program(store, load.program_id)
+        store.execute("DELETE FROM kiln_load_items WHERE id = ?", (int(item["id"]),))
+        transition_piece(store, piece_id, INPUT_STATE[program.kind], actor=actor)
+        store.audit(
+            actor=actor,
+            action="load.piece_removed",
+            entity="kiln_load",
+            entity_id=load_id,
+            detail={"piece_id": piece_id},
+        )
+
+
+def _set_load_state(store: Store, load: KilnLoad, state: str, *, actor: str) -> KilnLoad:
+    if state not in _LOAD_TRANSITIONS[load.state]:
+        raise StateTransitionError(
+            f"a load in state {load.state!r} cannot move to {state!r}",
+            details={"from": load.state, "to": state},
+        )
+    store.execute(
+        "UPDATE kiln_loads SET state = ?, updated_at = ? WHERE id = ?",
+        (state, format_instant(now_utc()), load.id),
+    )
+    store.audit(
+        actor=actor,
+        action=f"load.{state}",
+        entity="kiln_load",
+        entity_id=load.id,
+        detail={"from": load.state},
+    )
+    return get_load(store, load.id)
+
+
+def start_load(store: Store, load_id: int, *, actor: str) -> KilnLoad:
+    actor = require_actor(actor)
+    with store.transaction():
+        load = get_load(store, load_id)
+        if load.state == "planned" and load.item_count == 0:
+            raise ConflictError("cannot fire an empty kiln load")
+        return _set_load_state(store, load, "firing", actor=actor)
+
+
+def cool_load(store: Store, load_id: int, *, actor: str) -> KilnLoad:
+    actor = require_actor(actor)
+    with store.transaction():
+        return _set_load_state(store, get_load(store, load_id), "cooling", actor=actor)
+
+
+def unload_load(
+    store: Store,
+    load_id: int,
+    *,
+    actor: str,
+    outcomes: dict[int, str] | None = None,
+) -> KilnLoad:
+    """Unload a cooled kiln, moving every piece to its post-firing state."""
+    actor = require_actor(actor)
+    outcomes = outcomes or {}
+    for piece_id, outcome in outcomes.items():
+        if outcome not in OUTCOMES:
+            raise ValidationError(
+                f"outcome for piece {piece_id} must be one of {OUTCOMES}, got {outcome!r}"
+            )
+    with store.transaction():
+        load = get_load(store, load_id)
+        program = get_program(store, load.program_id)
+        items = load_items(store, load_id)
+        known = {item.piece_id for item in items}
+        unknown = sorted(set(outcomes) - known)
+        if unknown:
+            raise ValidationError(f"outcomes given for pieces not in the load: {unknown}")
+        updated = _set_load_state(store, load, "unloaded", actor=actor)
+        for item in items:
+            outcome = outcomes.get(item.piece_id, "ok")
+            store.execute("UPDATE kiln_load_items SET outcome = ? WHERE id = ?", (outcome, item.id))
+            target = "cracked" if outcome in ("cracked", "melted") else OUTPUT_STATE[program.kind]
+            transition_piece(
+                store, item.piece_id, target, actor=actor, note=f"load {load_id}: {outcome}"
+            )
+        return updated
+
+
+def cancel_load(store: Store, load_id: int, *, actor: str) -> KilnLoad:
+    actor = require_actor(actor)
+    with store.transaction():
+        load = get_load(store, load_id)
+        program = get_program(store, load.program_id)
+        items = load_items(store, load_id)
+        updated = _set_load_state(store, load, "cancelled", actor=actor)
+        for item in items:
+            transition_piece(store, item.piece_id, INPUT_STATE[program.kind], actor=actor)
+        return updated
+
+
+def list_loads(
+    store: Store, *, kiln_resource_id: int | None = None, state: str | None = None
+) -> list[KilnLoad]:
+    clauses: list[str] = []
+    params: list[object] = []
+    if kiln_resource_id is not None:
+        clauses.append("kiln_resource_id = ?")
+        params.append(kiln_resource_id)
+    if state is not None:
+        if state not in STATES:
+            raise ValidationError(f"state must be one of {STATES}, got {state!r}")
+        clauses.append("state = ?")
+        params.append(state)
+    where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+    rows = store.all(f"SELECT * FROM kiln_loads{where} ORDER BY starts_at, id", params)
+    return [_load_from_row(store, row) for row in rows]

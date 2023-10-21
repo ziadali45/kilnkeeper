@@ -1,0 +1,183 @@
+"""Append-only schema migrations.
+
+Each entry is one migration: a tuple of SQL statements applied atomically
+and recorded in ``schema_migrations``. Never edit a shipped migration;
+add the next one. Timestamps are UTC ISO-8601 strings, money is integer
+cents, and every table that records a mutation carries its actor through
+the shared ``audit_log``.
+"""
+
+from __future__ import annotations
+
+MIGRATIONS: tuple[tuple[str, ...], ...] = (
+    # 1: audit trail and members.
+    (
+        """
+        CREATE TABLE audit_log (
+            id INTEGER PRIMARY KEY,
+            actor TEXT NOT NULL CHECK (length(trim(actor)) > 0),
+            action TEXT NOT NULL,
+            entity TEXT NOT NULL,
+            entity_id INTEGER,
+            detail TEXT NOT NULL DEFAULT '{}',
+            created_at TEXT NOT NULL
+        )
+        """,
+        "CREATE INDEX audit_log_entity_idx ON audit_log (entity, entity_id, id)",
+        """
+        CREATE TABLE members (
+            id INTEGER PRIMARY KEY,
+            name TEXT NOT NULL CHECK (length(trim(name)) > 0),
+            email TEXT NOT NULL UNIQUE CHECK (email LIKE '%@%.%'),
+            phone TEXT,
+            status TEXT NOT NULL DEFAULT 'active'
+                CHECK (status IN ('active', 'paused', 'left')),
+            joined_on TEXT NOT NULL,
+            notes TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """,
+        "CREATE INDEX members_status_idx ON members (status, name)",
+    ),
+    # 2: bookable resources and their maintenance windows.
+    (
+        """
+        CREATE TABLE resources (
+            id INTEGER PRIMARY KEY,
+            kind TEXT NOT NULL CHECK (kind IN ('wheel', 'kiln', 'shelf', 'table', 'room')),
+            name TEXT NOT NULL CHECK (length(trim(name)) > 0),
+            capacity INTEGER NOT NULL DEFAULT 1 CHECK (capacity >= 1),
+            max_temp_c INTEGER CHECK (max_temp_c IS NULL OR max_temp_c > 0),
+            hourly_rate_cents INTEGER NOT NULL DEFAULT 0 CHECK (hourly_rate_cents >= 0),
+            setup_minutes INTEGER NOT NULL DEFAULT 0 CHECK (setup_minutes >= 0),
+            cleanup_minutes INTEGER NOT NULL DEFAULT 0 CHECK (cleanup_minutes >= 0),
+            status TEXT NOT NULL DEFAULT 'in_service'
+                CHECK (status IN ('in_service', 'out_of_service', 'retired')),
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            UNIQUE (kind, name)
+        )
+        """,
+        """
+        CREATE TABLE maintenance_windows (
+            id INTEGER PRIMARY KEY,
+            resource_id INTEGER NOT NULL REFERENCES resources(id),
+            starts_at TEXT NOT NULL,
+            ends_at TEXT NOT NULL CHECK (ends_at > starts_at),
+            reason TEXT NOT NULL CHECK (length(trim(reason)) > 0),
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        )
+        """,
+        "CREATE INDEX maintenance_resource_idx"
+        " ON maintenance_windows (resource_id, starts_at, ends_at)",
+    ),
+    # 3: bookings.
+    (
+        """
+        CREATE TABLE bookings (
+            id INTEGER PRIMARY KEY,
+            member_id INTEGER NOT NULL REFERENCES members(id),
+            resource_id INTEGER NOT NULL REFERENCES resources(id),
+            starts_at TEXT NOT NULL,
+            ends_at TEXT NOT NULL CHECK (ends_at > starts_at),
+            quantity INTEGER NOT NULL DEFAULT 1 CHECK (quantity >= 1),
+            status TEXT NOT NULL DEFAULT 'confirmed'
+                CHECK (status IN ('confirmed', 'cancelled', 'completed', 'no_show')),
+            price_cents INTEGER NOT NULL DEFAULT 0 CHECK (price_cents >= 0),
+            cancellation_fee_cents INTEGER NOT NULL DEFAULT 0
+                CHECK (cancellation_fee_cents >= 0),
+            cancelled_at TEXT,
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """,
+        "CREATE INDEX bookings_resource_idx ON bookings (resource_id, status, starts_at, ends_at)",
+        "CREATE INDEX bookings_member_idx ON bookings (member_id, status, starts_at, ends_at)",
+    ),
+    # 4: clay pieces and their lifecycle history.
+    (
+        """
+        CREATE TABLE pieces (
+            id INTEGER PRIMARY KEY,
+            member_id INTEGER NOT NULL REFERENCES members(id),
+            title TEXT NOT NULL CHECK (length(trim(title)) > 0),
+            clay_body TEXT NOT NULL CHECK (length(trim(clay_body)) > 0),
+            weight_grams INTEGER NOT NULL CHECK (weight_grams > 0),
+            shelf_units INTEGER NOT NULL DEFAULT 1 CHECK (shelf_units >= 1),
+            state TEXT NOT NULL DEFAULT 'thrown' CHECK (state IN (
+                'thrown', 'drying', 'trimmed', 'bisque_queued', 'bisque_fired',
+                'glazing', 'glaze_queued', 'glaze_fired', 'ready', 'picked_up',
+                'cracked', 'discarded'
+            )),
+            shelf_resource_id INTEGER REFERENCES resources(id),
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """,
+        "CREATE INDEX pieces_member_idx ON pieces (member_id, state, id)",
+        "CREATE INDEX pieces_state_idx ON pieces (state, updated_at, id)",
+        """
+        CREATE TABLE piece_events (
+            id INTEGER PRIMARY KEY,
+            piece_id INTEGER NOT NULL REFERENCES pieces(id),
+            from_state TEXT,
+            to_state TEXT NOT NULL,
+            actor TEXT NOT NULL,
+            note TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL
+        )
+        """,
+        "CREATE INDEX piece_events_piece_idx ON piece_events (piece_id, id)",
+    ),
+    # 5: firing programs.
+    (
+        """
+        CREATE TABLE firing_programs (
+            id INTEGER PRIMARY KEY,
+            name TEXT NOT NULL UNIQUE CHECK (length(trim(name)) > 0),
+            kind TEXT NOT NULL CHECK (kind IN ('bisque', 'glaze')),
+            target_temp_c INTEGER NOT NULL CHECK (target_temp_c BETWEEN 100 AND 1400),
+            ramp_c_per_hour INTEGER NOT NULL CHECK (ramp_c_per_hour > 0),
+            hold_minutes INTEGER NOT NULL DEFAULT 0 CHECK (hold_minutes >= 0),
+            cool_minutes INTEGER NOT NULL DEFAULT 0 CHECK (cool_minutes >= 0),
+            fee_per_unit_cents INTEGER NOT NULL DEFAULT 0 CHECK (fee_per_unit_cents >= 0),
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """,
+    ),
+    # 6: kiln loads and their pieces.
+    (
+        """
+        CREATE TABLE kiln_loads (
+            id INTEGER PRIMARY KEY,
+            kiln_resource_id INTEGER NOT NULL REFERENCES resources(id),
+            program_id INTEGER NOT NULL REFERENCES firing_programs(id),
+            starts_at TEXT NOT NULL,
+            ends_at TEXT NOT NULL CHECK (ends_at > starts_at),
+            state TEXT NOT NULL DEFAULT 'planned' CHECK (state IN (
+                'planned', 'firing', 'cooling', 'unloaded', 'cancelled'
+            )),
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """,
+        "CREATE INDEX kiln_loads_kiln_idx ON kiln_loads (kiln_resource_id, state, starts_at)",
+        """
+        CREATE TABLE kiln_load_items (
+            id INTEGER PRIMARY KEY,
+            load_id INTEGER NOT NULL REFERENCES kiln_loads(id),
+            piece_id INTEGER NOT NULL REFERENCES pieces(id),
+            shelf_units INTEGER NOT NULL CHECK (shelf_units >= 1),
+            fee_cents INTEGER NOT NULL DEFAULT 0 CHECK (fee_cents >= 0),
+            outcome TEXT CHECK (outcome IN ('ok', 'cracked', 'melted', 'underfired')),
+            UNIQUE (load_id, piece_id)
+        )
+        """,
+        "CREATE INDEX kiln_load_items_piece_idx ON kiln_load_items (piece_id)",
+    ),
+)
