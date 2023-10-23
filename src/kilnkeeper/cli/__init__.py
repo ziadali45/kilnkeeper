@@ -14,18 +14,20 @@ import sys
 from collections.abc import Sequence
 
 from kilnkeeper import __version__
-from kilnkeeper.cli import booking_cmds, member_cmds, piece_cmds, resource_cmds
+from kilnkeeper.cli import booking_cmds, kiln_cmds, member_cmds, piece_cmds, resource_cmds
 from kilnkeeper.cli.common import HandlerMap
 from kilnkeeper.errors import KilnkeeperError
 from kilnkeeper.render import emit, emit_error
 from kilnkeeper.store import Store
 
-_COMMAND_MODULES = (member_cmds, resource_cmds, booking_cmds, piece_cmds)
+_COMMAND_MODULES = (member_cmds, resource_cmds, booking_cmds, piece_cmds, kiln_cmds)
 _SUBCOMMAND_ATTRS = (
     "member_command",
     "resource_command",
     "booking_command",
     "piece_command",
+    "program_command",
+    "load_command",
 )
 
 
