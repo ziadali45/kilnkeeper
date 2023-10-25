@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "kilnkeeper"
-version = "0.1.0"
+dynamic = ["version"]
 description = "Operations CLI for a community ceramics studio: members, wheels, kilns, bookings, pieces, firings, glazes and billing."
 readme = "README.md"
 license = "MIT"
@@ -32,6 +32,9 @@ dev = [
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.dynamic]
+version = { attr = "kilnkeeper.__version__" }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
