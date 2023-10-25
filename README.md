@@ -30,6 +30,24 @@ Money is always handled as integer USD cents internally; amounts on the
 command line are decimal strings such as `12.50`, and fractional cents are
 refused rather than rounded.
 
+## Commands
+
+Every command accepts `--db PATH` and `--json` before the command name.
+Mutations require `--actor NAME`, recorded in the audit trail.
+
+- `init` — create the database.
+- `member add|list|show|status` — studio members.
+- `resource add|list` — wheels, kilns, shelves, tables, rooms.
+- `booking create|list|show|cancel|complete` — conflict-checked bookings.
+- `piece create|list|show|transition|history|counts` — clay piece lifecycle.
+- `program create|list` — bisque and glaze firing programs.
+- `load plan|list|show|items|add-piece|remove-piece|start|cool|unload|cancel`
+  — kiln loads and the pieces inside them.
+
+Run `kilnkeeper <command> --help` for the flags of any command. Booking
+and load windows are ISO-8601 datetimes with a timezone, for example
+`2027-03-02T10:00:00Z`.
+
 ## Development
 
 ```bash
