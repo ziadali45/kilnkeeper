@@ -12,6 +12,8 @@ Rules, all checked inside one write transaction so two desks cannot race:
   same time; shelf and kiln bookings run unattended and are exempt.
 - Price is the hourly rate prorated per minute, rounded half-up to a cent.
 - Cancelling inside 24 hours of the start keeps a 50% fee; earlier is free.
+- A priced booking raises a billing charge at creation; cancelling voids
+  that charge and, when late, replaces it with the cancellation fee.
 """
 
 from __future__ import annotations
@@ -20,6 +22,7 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
+from kilnkeeper.billing import create_charge, find_source_charge, void_charge
 from kilnkeeper.errors import ConflictError, NotFoundError, ValidationError, require_actor
 from kilnkeeper.members import get_member
 from kilnkeeper.resources import Resource, get_resource, maintenance_overlapping
@@ -224,6 +227,17 @@ def create_booking(
             entity_id=booking_id,
             detail={"member_id": member_id, "resource_id": resource_id, "price_cents": price},
         )
+        if price > 0:
+            create_charge(
+                store,
+                member_id=member_id,
+                kind="booking",
+                amount_cents=price,
+                description=f"{resource.kind} booking: {resource.name}",
+                actor=actor,
+                source_type="booking",
+                source_id=booking_id,
+            )
         return get_booking(store, booking_id)
 
 
@@ -250,6 +264,22 @@ def cancel_booking(
             entity_id=booking_id,
             detail={"fee_cents": fee, "late": late},
         )
+        original = find_source_charge(
+            store, source_type="booking", source_id=booking_id, kind="booking"
+        )
+        if original is not None and not original.is_voided:
+            void_charge(store, original.id, actor=actor, reason="booking cancelled")
+        if fee > 0:
+            create_charge(
+                store,
+                member_id=booking.member_id,
+                kind="cancellation",
+                amount_cents=fee,
+                description=f"late cancellation fee for booking {booking_id}",
+                actor=actor,
+                source_type="booking",
+                source_id=booking_id,
+            )
         return get_booking(store, booking_id)
 
 
