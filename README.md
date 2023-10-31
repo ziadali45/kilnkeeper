@@ -43,6 +43,9 @@ Mutations require `--actor NAME`, recorded in the audit trail.
 - `program create|list` — bisque and glaze firing programs.
 - `load plan|list|show|items|add-piece|remove-piece|start|cool|unload|cancel`
   — kiln loads and the pieces inside them.
+- `billing charge|adjust|pay|balance|statement|charges|payments|void-charge|void-payment`
+  — member ledger. Booking prices, cancellation fees and firing fees are
+  charged automatically; balances are charges minus payments.
 
 Run `kilnkeeper <command> --help` for the flags of any command. Booking
 and load windows are ISO-8601 datetimes with a timezone, for example

@@ -7,7 +7,9 @@ trimmed ware into bisque, glazed ware into glaze), and the total shelf
 units against the kiln's capacity. Adding a piece moves it to the queued
 state; unloading moves each piece to its fired state — or to ``cracked``
 when the outcome says so. Cancelling a planned load hands every piece
-back to its pre-queue state.
+back to its pre-queue state. Unloading charges each piece's owner the
+item's firing fee; the fee is for the firing, so it stands whatever the
+outcome, and the sourced charge makes a retried unload harmless.
 """
 
 from __future__ import annotations
@@ -15,6 +17,7 @@ from __future__ import annotations
 import sqlite3
 from dataclasses import dataclass
 
+from kilnkeeper.billing import create_charge
 from kilnkeeper.errors import (
     ConflictError,
     NotFoundError,
@@ -331,6 +334,18 @@ def unload_load(
             transition_piece(
                 store, item.piece_id, target, actor=actor, note=f"load {load_id}: {outcome}"
             )
+            if item.fee_cents > 0:
+                owner = get_piece(store, item.piece_id).member_id
+                create_charge(
+                    store,
+                    member_id=owner,
+                    kind="firing",
+                    amount_cents=item.fee_cents,
+                    description=f"{program.kind} firing: {program.name} (load {load_id})",
+                    actor=actor,
+                    source_type="kiln_load_item",
+                    source_id=item.id,
+                )
         return updated
 
 
