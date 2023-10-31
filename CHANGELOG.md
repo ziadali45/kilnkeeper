@@ -6,6 +6,16 @@ source of truth and packaging reads it from there.
 
 ## Unreleased
 
+## 0.3.0 — 2026-12-27
+
+- Billing ledger: charges and payments with voiding, derived member
+  balances and chronological statements with running balances.
+- System charges are idempotent per source: booking prices, late
+  cancellation fees (replacing the voided booking charge) and firing fees
+  on kiln unload can never double-charge a member.
+- `billing` CLI commands for manual charges, adjustments, payments,
+  balances, statements and voiding.
+
 ## 0.2.0 — 2026-12-27
 
 - Complete CLI: booking, piece, firing program and kiln load commands join
