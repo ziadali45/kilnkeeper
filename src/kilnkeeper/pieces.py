@@ -15,6 +15,7 @@ import sqlite3
 from dataclasses import dataclass
 
 from kilnkeeper.errors import (
+    ConflictError,
     NotFoundError,
     StateTransitionError,
     ValidationError,
@@ -197,14 +198,47 @@ def create_piece(
         return get_piece(store, piece_id)
 
 
+def active_load_id(store: Store, piece_id: int) -> int | None:
+    """The non-terminal kiln load holding this piece, if any."""
+    row = store.one(
+        "SELECT l.id AS load_id FROM kiln_load_items i"
+        " JOIN kiln_loads l ON l.id = i.load_id"
+        " WHERE i.piece_id = ? AND l.state IN ('planned', 'firing', 'cooling')"
+        " ORDER BY l.id LIMIT 1",
+        (piece_id,),
+    )
+    return None if row is None else int(row["load_id"])
+
+
 def transition_piece(
-    store: Store, piece_id: int, to_state: str, *, actor: str, note: str = ""
+    store: Store,
+    piece_id: int,
+    to_state: str,
+    *,
+    actor: str,
+    note: str = "",
+    via_load: bool = False,
 ) -> Piece:
+    """Move a piece along its lifecycle.
+
+    A piece inside a non-terminal kiln load is owned by that load: manual
+    transitions are refused so a queued piece cannot be moved out from
+    under the load (which would wedge the unload and could put the piece
+    in two loads at once). Load operations pass ``via_load=True``.
+    """
     actor = require_actor(actor)
     if to_state not in STATES:
         raise ValidationError(f"state must be one of {STATES}, got {to_state!r}")
     with store.transaction():
         piece = get_piece(store, piece_id)
+        if not via_load:
+            load_id = active_load_id(store, piece_id)
+            if load_id is not None:
+                raise ConflictError(
+                    f"piece {piece_id} is in kiln load {load_id};"
+                    " move it through the load, not by hand",
+                    details={"piece_id": piece_id, "load_id": load_id},
+                )
         if to_state not in TRANSITIONS[piece.state]:
             raise StateTransitionError(
                 f"a piece in state {piece.state!r} cannot move to {to_state!r}",
