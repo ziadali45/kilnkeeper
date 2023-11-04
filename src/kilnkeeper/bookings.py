@@ -8,6 +8,8 @@ Rules, all checked inside one write transaction so two desks cannot race:
 - Capacity is a peak-concurrency rule, not a sum: three shelf bookings of
   two units each only conflict if their windows actually coincide.
 - Maintenance windows block the buffered window entirely.
+- A kiln booking also cross-checks planned/firing/cooling kiln loads:
+  the same kiln cannot be booked by a member and fired in one window.
 - A member cannot hold two hands-on bookings (wheel, table, room) at the
   same time; shelf and kiln bookings run unattended and are exempt.
 - Price is the hourly rate prorated per minute, rounded half-up to a cent.
@@ -153,6 +155,29 @@ def _check_member_hands_on(
             )
 
 
+def _check_kiln_loads(store: Store, resource: Resource, window: Window) -> None:
+    """A kiln under a planned/firing/cooling load cannot also be booked."""
+    if resource.kind != "kiln":
+        return
+    buffered = resource.buffered(window)
+    reach = timedelta(minutes=resource.setup_minutes + resource.cleanup_minutes)
+    rows = store.all(
+        "SELECT id, starts_at, ends_at FROM kiln_loads WHERE kiln_resource_id = ?"
+        " AND state IN ('planned', 'firing', 'cooling')"
+        " AND starts_at < ? AND ? < ends_at ORDER BY starts_at, id",
+        (resource.id, format_instant(buffered.end + reach), format_instant(buffered.start - reach)),
+    )
+    for row in rows:
+        load_window = Window(
+            parse_instant(str(row["starts_at"])), parse_instant(str(row["ends_at"]))
+        )
+        if resource.buffered(load_window).overlaps(buffered):
+            raise ConflictError(
+                "kiln already has a firing load in that window",
+                details={"load_id": int(row["id"])},
+            )
+
+
 def create_booking(
     store: Store,
     *,
@@ -200,6 +225,7 @@ def create_booking(
                 "resource capacity is exhausted in that window",
                 details={"capacity": resource.capacity, "peak_usage": peak},
             )
+        _check_kiln_loads(store, resource, window)
         _check_member_hands_on(store, member_id, resource, window)
         price = price_for(resource, window, quantity)
         stamp = format_instant(moment)

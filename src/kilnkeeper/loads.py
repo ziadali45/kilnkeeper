@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import sqlite3
 from dataclasses import dataclass
+from datetime import timedelta
 
 from kilnkeeper.billing import create_charge
 from kilnkeeper.errors import (
@@ -155,18 +156,43 @@ def plan_load(
                 f"window of {window.minutes} minutes is shorter than the program's"
                 f" estimated {program.estimated_minutes} minutes"
             )
-        clash = store.one(
-            "SELECT id FROM kiln_loads WHERE kiln_resource_id = ?"
+        buffered = kiln.buffered(window)
+        reach = timedelta(minutes=kiln.setup_minutes + kiln.cleanup_minutes)
+        load_rows = store.all(
+            "SELECT id, starts_at, ends_at FROM kiln_loads WHERE kiln_resource_id = ?"
             " AND state IN ('planned', 'firing', 'cooling')"
-            " AND starts_at < ? AND ? < ends_at",
-            (kiln_resource_id, format_instant(window.end), format_instant(window.start)),
+            " AND starts_at < ? AND ? < ends_at ORDER BY starts_at, id",
+            (
+                kiln_resource_id,
+                format_instant(buffered.end + reach),
+                format_instant(buffered.start - reach),
+            ),
         )
-        if clash is not None:
-            raise ConflictError(
-                "kiln already has a load in that window",
-                details={"load_id": int(clash["id"])},
-            )
-        blocked = maintenance_overlapping(store, kiln_resource_id, window)
+        for row in load_rows:
+            other = Window(parse_instant(str(row["starts_at"])), parse_instant(str(row["ends_at"])))
+            if kiln.buffered(other).overlaps(buffered):
+                raise ConflictError(
+                    "kiln already has a load in that window",
+                    details={"load_id": int(row["id"])},
+                )
+        booking_rows = store.all(
+            "SELECT id, starts_at, ends_at FROM bookings WHERE resource_id = ?"
+            " AND status = 'confirmed' AND starts_at < ? AND ? < ends_at"
+            " ORDER BY starts_at, id",
+            (
+                kiln_resource_id,
+                format_instant(buffered.end + reach),
+                format_instant(buffered.start - reach),
+            ),
+        )
+        for row in booking_rows:
+            other = Window(parse_instant(str(row["starts_at"])), parse_instant(str(row["ends_at"])))
+            if kiln.buffered(other).overlaps(buffered):
+                raise ConflictError(
+                    "kiln is booked by a member in that window",
+                    details={"booking_id": int(row["id"])},
+                )
+        blocked = maintenance_overlapping(store, kiln_resource_id, buffered)
         if blocked:
             raise ConflictError(
                 "kiln is under maintenance in that window",
