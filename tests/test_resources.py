@@ -39,6 +39,13 @@ def test_kind_specific_rules(memory_store: Store) -> None:
         create_resource(memory_store, kind="shelf", name="S", actor=ACTOR, max_temp_c=900)
     with pytest.raises(ValidationError):
         create_resource(memory_store, kind="sauna", name="S", actor=ACTOR)
+    # Zero/negative kiln temperatures are domain errors, not DB CHECK crashes.
+    with pytest.raises(ValidationError):
+        create_resource(memory_store, kind="kiln", name="K0", actor=ACTOR, max_temp_c=0)
+    with pytest.raises(ValidationError):
+        create_resource(memory_store, kind="kiln", name="K1", actor=ACTOR, max_temp_c=-50)
+    with pytest.raises(ValidationError):
+        create_resource(memory_store, kind="shelf", name="Huge", actor=ACTOR, capacity=10**9)
 
 
 def test_duplicate_kind_and_name_conflicts(memory_store: Store) -> None:

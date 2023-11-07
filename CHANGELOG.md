@@ -6,6 +6,17 @@ source of truth and packaging reads it from there.
 
 ## Unreleased
 
+## 0.3.1 — 2026-12-27
+
+- A piece inside a kiln load can no longer be moved by hand out from under
+  the load, a piece cannot join two active loads, and unloading survives
+  legacy hand-moved pieces instead of wedging.
+- Kiln bookings and kiln loads cross-check each other (buffers included):
+  the same kiln cannot be member-booked and fired in one window.
+- Database failures (locked/corrupt file, unbindable values) surface as
+  typed environment errors with exit status 2, never as tracebacks;
+  kiln temperatures and resource magnitudes are validated in the domain.
+
 ## 0.3.0 — 2026-12-27
 
 - Billing ledger: charges and payments with voiding, derived member

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import sqlite3
 from dataclasses import dataclass
+from datetime import timedelta
 
 from kilnkeeper.billing import create_charge
 from kilnkeeper.errors import (
@@ -25,7 +26,7 @@ from kilnkeeper.errors import (
     ValidationError,
     require_actor,
 )
-from kilnkeeper.pieces import get_piece, transition_piece
+from kilnkeeper.pieces import active_load_id, get_piece, transition_piece
 from kilnkeeper.programs import INPUT_STATE, OUTPUT_STATE, QUEUED_STATE, get_program
 from kilnkeeper.resources import get_resource, maintenance_overlapping
 from kilnkeeper.store import Store
@@ -155,18 +156,43 @@ def plan_load(
                 f"window of {window.minutes} minutes is shorter than the program's"
                 f" estimated {program.estimated_minutes} minutes"
             )
-        clash = store.one(
-            "SELECT id FROM kiln_loads WHERE kiln_resource_id = ?"
+        buffered = kiln.buffered(window)
+        reach = timedelta(minutes=kiln.setup_minutes + kiln.cleanup_minutes)
+        load_rows = store.all(
+            "SELECT id, starts_at, ends_at FROM kiln_loads WHERE kiln_resource_id = ?"
             " AND state IN ('planned', 'firing', 'cooling')"
-            " AND starts_at < ? AND ? < ends_at",
-            (kiln_resource_id, format_instant(window.end), format_instant(window.start)),
+            " AND starts_at < ? AND ? < ends_at ORDER BY starts_at, id",
+            (
+                kiln_resource_id,
+                format_instant(buffered.end + reach),
+                format_instant(buffered.start - reach),
+            ),
         )
-        if clash is not None:
-            raise ConflictError(
-                "kiln already has a load in that window",
-                details={"load_id": int(clash["id"])},
-            )
-        blocked = maintenance_overlapping(store, kiln_resource_id, window)
+        for row in load_rows:
+            other = Window(parse_instant(str(row["starts_at"])), parse_instant(str(row["ends_at"])))
+            if kiln.buffered(other).overlaps(buffered):
+                raise ConflictError(
+                    "kiln already has a load in that window",
+                    details={"load_id": int(row["id"])},
+                )
+        booking_rows = store.all(
+            "SELECT id, starts_at, ends_at FROM bookings WHERE resource_id = ?"
+            " AND status = 'confirmed' AND starts_at < ? AND ? < ends_at"
+            " ORDER BY starts_at, id",
+            (
+                kiln_resource_id,
+                format_instant(buffered.end + reach),
+                format_instant(buffered.start - reach),
+            ),
+        )
+        for row in booking_rows:
+            other = Window(parse_instant(str(row["starts_at"])), parse_instant(str(row["ends_at"])))
+            if kiln.buffered(other).overlaps(buffered):
+                raise ConflictError(
+                    "kiln is booked by a member in that window",
+                    details={"booking_id": int(row["id"])},
+                )
+        blocked = maintenance_overlapping(store, kiln_resource_id, buffered)
         if blocked:
             raise ConflictError(
                 "kiln is under maintenance in that window",
@@ -207,6 +233,12 @@ def add_piece_to_load(store: Store, load_id: int, piece_id: int, *, actor: str) 
         program = get_program(store, load.program_id)
         kiln = get_resource(store, load.kiln_resource_id)
         piece = get_piece(store, piece_id)
+        holding = active_load_id(store, piece_id)
+        if holding is not None:
+            raise ConflictError(
+                f"piece {piece_id} is already in kiln load {holding}",
+                details={"piece_id": piece_id, "load_id": holding},
+            )
         expected = INPUT_STATE[program.kind]
         if piece.state != expected:
             raise StateTransitionError(
@@ -230,7 +262,7 @@ def add_piece_to_load(store: Store, load_id: int, piece_id: int, *, actor: str) 
             (load_id, piece_id, piece.shelf_units, fee),
         )
         item_id = int(cursor.lastrowid or 0)
-        transition_piece(store, piece_id, QUEUED_STATE[program.kind], actor=actor)
+        transition_piece(store, piece_id, QUEUED_STATE[program.kind], actor=actor, via_load=True)
         store.audit(
             actor=actor,
             action="load.piece_added",
@@ -258,7 +290,7 @@ def remove_piece_from_load(store: Store, load_id: int, piece_id: int, *, actor: 
             )
         program = get_program(store, load.program_id)
         store.execute("DELETE FROM kiln_load_items WHERE id = ?", (int(item["id"]),))
-        transition_piece(store, piece_id, INPUT_STATE[program.kind], actor=actor)
+        transition_piece(store, piece_id, INPUT_STATE[program.kind], actor=actor, via_load=True)
         store.audit(
             actor=actor,
             action="load.piece_removed",
@@ -329,11 +361,31 @@ def unload_load(
         updated = _set_load_state(store, load, "unloaded", actor=actor)
         for item in items:
             outcome = outcomes.get(item.piece_id, "ok")
-            store.execute("UPDATE kiln_load_items SET outcome = ? WHERE id = ?", (outcome, item.id))
-            target = "cracked" if outcome in ("cracked", "melted") else OUTPUT_STATE[program.kind]
-            transition_piece(
-                store, item.piece_id, target, actor=actor, note=f"load {load_id}: {outcome}"
-            )
+            piece = get_piece(store, item.piece_id)
+            if piece.state in ("cracked", "discarded"):
+                # Legacy data may hold a piece moved by hand before the
+                # load-membership guard existed. Record what actually
+                # happened instead of wedging the whole unload.
+                outcome = "cracked"
+                store.execute(
+                    "UPDATE kiln_load_items SET outcome = ? WHERE id = ?", (outcome, item.id)
+                )
+            else:
+                store.execute(
+                    "UPDATE kiln_load_items SET outcome = ? WHERE id = ?", (outcome, item.id)
+                )
+                target = (
+                    "cracked" if outcome in ("cracked", "melted") else OUTPUT_STATE[program.kind]
+                )
+                if piece.state != target:
+                    transition_piece(
+                        store,
+                        item.piece_id,
+                        target,
+                        actor=actor,
+                        note=f"load {load_id}: {outcome}",
+                        via_load=True,
+                    )
             if item.fee_cents > 0:
                 owner = get_piece(store, item.piece_id).member_id
                 create_charge(
@@ -357,7 +409,9 @@ def cancel_load(store: Store, load_id: int, *, actor: str) -> KilnLoad:
         items = load_items(store, load_id)
         updated = _set_load_state(store, load, "cancelled", actor=actor)
         for item in items:
-            transition_piece(store, item.piece_id, INPUT_STATE[program.kind], actor=actor)
+            transition_piece(
+                store, item.piece_id, INPUT_STATE[program.kind], actor=actor, via_load=True
+            )
         return updated
 
 

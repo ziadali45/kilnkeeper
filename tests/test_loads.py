@@ -2,6 +2,7 @@ from datetime import datetime, timezone
 
 import pytest
 
+from kilnkeeper.bookings import create_booking
 from kilnkeeper.errors import ConflictError, StateTransitionError, ValidationError
 from kilnkeeper.loads import (
     add_piece_to_load,
@@ -166,3 +167,81 @@ def test_empty_load_cannot_fire_and_cracked_outcome(
     cool_load(memory_store, load.id, actor=ACTOR)  # type: ignore[attr-defined]
     unload_load(memory_store, load.id, actor=ACTOR, outcomes={piece_id: "cracked"})  # type: ignore[attr-defined]
     assert get_piece(memory_store, piece_id).state == "cracked"
+
+
+def test_manual_transition_cannot_wedge_a_load(memory_store: Store, studio: dict[str, int]) -> None:
+    load = plan(memory_store, studio)
+    piece_id = trimmed_piece(memory_store, studio["member"])
+    add_piece_to_load(memory_store, load.id, piece_id, actor=ACTOR)  # type: ignore[attr-defined]
+    with pytest.raises(ConflictError) as caught:
+        transition_piece(memory_store, piece_id, "cracked", actor=ACTOR)
+    assert caught.value.details["load_id"] == load.id  # type: ignore[attr-defined]
+    assert get_piece(memory_store, piece_id).state == "bisque_queued"
+    start_load(memory_store, load.id, actor=ACTOR)  # type: ignore[attr-defined]
+    cool_load(memory_store, load.id, actor=ACTOR)  # type: ignore[attr-defined]
+    unload_load(memory_store, load.id, actor=ACTOR)  # type: ignore[attr-defined]
+    assert get_piece(memory_store, piece_id).state == "bisque_fired"
+
+
+def test_piece_cannot_join_two_active_loads(memory_store: Store, studio: dict[str, int]) -> None:
+    first = plan(memory_store, studio)
+    second = plan(memory_store, studio, window=Window(at(4, 8), at(5, 8)))
+    piece_id = trimmed_piece(memory_store, studio["member"])
+    add_piece_to_load(memory_store, first.id, piece_id, actor=ACTOR)  # type: ignore[attr-defined]
+    with pytest.raises(ConflictError):
+        add_piece_to_load(memory_store, second.id, piece_id, actor=ACTOR)  # type: ignore[attr-defined]
+
+
+def test_unload_survives_legacy_hand_moved_piece(
+    memory_store: Store, studio: dict[str, int]
+) -> None:
+    load = plan(memory_store, studio)
+    piece_id = trimmed_piece(memory_store, studio["member"])
+    add_piece_to_load(memory_store, load.id, piece_id, actor=ACTOR)  # type: ignore[attr-defined]
+    # Simulate data written before the load-membership guard existed.
+    with memory_store.transaction():
+        memory_store.execute("UPDATE pieces SET state = 'cracked' WHERE id = ?", (piece_id,))
+    start_load(memory_store, load.id, actor=ACTOR)  # type: ignore[attr-defined]
+    cool_load(memory_store, load.id, actor=ACTOR)  # type: ignore[attr-defined]
+    unload_load(memory_store, load.id, actor=ACTOR)  # type: ignore[attr-defined]
+    assert get_piece(memory_store, piece_id).state == "cracked"
+    assert load_items(memory_store, load.id)[0].outcome == "cracked"  # type: ignore[attr-defined]
+
+
+def test_kiln_booking_and_load_cross_check(memory_store: Store, studio: dict[str, int]) -> None:
+    load = plan(memory_store, studio)
+    with pytest.raises(ConflictError) as caught:
+        create_booking(
+            memory_store,
+            member_id=studio["member"],
+            resource_id=studio["kiln"],
+            window=Window(at(2, 10), at(2, 12)),
+            actor=ACTOR,
+            now=at(1, 9),
+        )
+    assert caught.value.details["load_id"] == load.id  # type: ignore[attr-defined]
+    # A booking after the load window is fine.
+    create_booking(
+        memory_store,
+        member_id=studio["member"],
+        resource_id=studio["kiln"],
+        window=Window(at(3, 8), at(3, 10)),
+        actor=ACTOR,
+        now=at(1, 9),
+    )
+
+
+def test_plan_load_refuses_over_member_kiln_booking(
+    memory_store: Store, studio: dict[str, int]
+) -> None:
+    create_booking(
+        memory_store,
+        member_id=studio["member"],
+        resource_id=studio["kiln"],
+        window=Window(at(2, 10), at(2, 12)),
+        actor=ACTOR,
+        now=at(1, 9),
+    )
+    with pytest.raises(ConflictError) as caught:
+        plan(memory_store, studio)
+    assert "booking_id" in caught.value.details

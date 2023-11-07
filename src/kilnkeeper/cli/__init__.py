@@ -10,6 +10,7 @@ results — or typed errors — into output and the documented exit statuses:
 from __future__ import annotations
 
 import argparse
+import sqlite3
 import sys
 from collections.abc import Sequence
 
@@ -23,7 +24,7 @@ from kilnkeeper.cli import (
     resource_cmds,
 )
 from kilnkeeper.cli.common import HandlerMap
-from kilnkeeper.errors import KilnkeeperError
+from kilnkeeper.errors import EnvironmentError_, KilnkeeperError
 from kilnkeeper.render import emit, emit_error
 from kilnkeeper.store import Store
 
@@ -90,6 +91,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     except KilnkeeperError as error:
         emit_error(error.to_dict(), as_json=args.json)
         return error.exit_status
+    except (sqlite3.Error, OverflowError) as error:
+        # A locked/corrupt database or an unbindable integer is an
+        # environment failure (exit 2), never a traceback.
+        wrapped = EnvironmentError_(f"database error: {error}")
+        emit_error(wrapped.to_dict(), as_json=args.json)
+        return wrapped.exit_status
     emit(payload, as_json=args.json)
     return 0
 

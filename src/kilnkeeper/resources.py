@@ -125,8 +125,16 @@ def create_resource(
         raise ValidationError("a kiln must declare its maximum temperature in Celsius")
     if kind != "kiln" and max_temp_c is not None:
         raise ValidationError("only kilns declare a maximum temperature")
+    if max_temp_c is not None and not 1 <= max_temp_c <= 2000:
+        raise ValidationError("max_temp_c must be between 1 and 2000")
+    if capacity > 100_000:
+        raise ValidationError("capacity must be at most 100000")
     if hourly_rate_cents < 0 or setup_minutes < 0 or cleanup_minutes < 0:
         raise ValidationError("rates and buffers must not be negative")
+    if hourly_rate_cents > 100_000_000:
+        raise ValidationError("hourly rate is implausibly large")
+    if setup_minutes > 7 * 24 * 60 or cleanup_minutes > 7 * 24 * 60:
+        raise ValidationError("setup/cleanup buffers must be at most one week")
     stamp = format_instant(now_utc())
     with store.transaction():
         clash = store.one("SELECT id FROM resources WHERE kind = ? AND name = ?", (kind, cleaned))

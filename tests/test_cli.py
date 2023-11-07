@@ -78,3 +78,35 @@ def test_conflict_is_exit_1_with_json_error(db: str, capsys: pytest.CaptureFixtu
     assert main(["--db", db, "--json", *argv]) == 1
     error = json.loads(capsys.readouterr().err)
     assert error["error"]["code"] == "conflict"
+
+
+def test_invalid_kiln_temperature_is_exit_2_not_traceback(
+    db: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    run(db, "init")
+    code = run(
+        db,
+        "resource",
+        "add",
+        "--kind",
+        "kiln",
+        "--name",
+        "Bad Kiln",
+        "--max-temp-c",
+        "0",
+        "--actor",
+        "desk",
+    )
+    assert code == 2
+    assert "Traceback" not in capsys.readouterr().err
+
+
+def test_corrupt_database_is_exit_2_not_traceback(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    corrupt = tmp_path / "corrupt.db"
+    corrupt.write_bytes(b"this is not a sqlite database at all" * 8)
+    assert main(["--db", str(corrupt), "--json", "member", "list"]) == 2
+    err = capsys.readouterr().err
+    assert "Traceback" not in err
+    assert json.loads(err)["error"]["code"] == "environment_error"
