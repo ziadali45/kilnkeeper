@@ -54,12 +54,15 @@ and load windows are ISO-8601 datetimes with a timezone, for example
 ## Development
 
 ```bash
-pip install -e ".[dev]"
+pip install -e .
 pytest
 ruff check .
 ruff format --check .
 mypy
 ```
+
+The dev toolchain is pinned in `uv.lock`; CI installs from the lockfile
+only. The runtime itself has no third-party dependencies.
 
 ## Licence
 
