@@ -49,6 +49,16 @@ src = ["src", "tests"]
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
 
+[tool.coverage.run]
+branch = true
+source = ["kilnkeeper"]
+
+[tool.coverage.report]
+# Measured 92% branch coverage when the gate was introduced; ratchet up
+# as tests land, never down to make a red build green.
+fail_under = 92
+show_missing = true
+
 [tool.mypy]
 python_version = "3.10"
 strict = true

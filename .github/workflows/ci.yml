@@ -36,6 +36,11 @@ jobs:
         run: pip install -e .
       - name: Run tests
         run: pytest
+      - name: Coverage gate
+        if: matrix.os == 'ubuntu-latest' && matrix.python == '3.12'
+        run: |
+          coverage run -m pytest
+          coverage report
 
   lint:
     name: lint, format and strict typecheck
