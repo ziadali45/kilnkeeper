@@ -1,0 +1,48 @@
+# Security
+
+## Reporting
+
+Report suspected vulnerabilities privately to the maintainer (see the
+package metadata in `pyproject.toml`) rather than opening a public issue.
+Please include the Kilnkeeper version (`kilnkeeper --version`), the exact
+command that triggers the problem, and whether a database file is needed
+to reproduce it. Do not attach a real studio database: it contains member
+names, emails and balances.
+
+## Threat model
+
+Kilnkeeper is a local, single-operator tool. There is no server, no
+account system and no network access; all state lives in one SQLite file
+the studio owns. The security boundary is therefore the database file
+itself:
+
+- **File permissions are the access control.** The database is created
+  with owner-only (`0600`) permissions. Anyone who can read the file can
+  read every member record and balance; anyone who can write it can
+  change them. Protect the file (and its backups) like a cash book.
+- **`--actor` is attribution, not authentication.** Every mutation
+  requires a non-blank actor name and records it in the audit log, but
+  the name is self-asserted: an operator holding the database can
+  attribute a change to any name. The audit trail answers "what was
+  recorded as happening", not "who provably did it". Studios that need
+  stronger guarantees should run Kilnkeeper under separate OS accounts
+  per desk and rely on OS-level file ownership.
+- **Input is validated, SQL is parameterised.** Values are always bound
+  parameters; identifiers never come from callers. Domain rules reject
+  malformed input with typed errors instead of silently correcting it,
+  and schema CHECK constraints back the invariants a second time.
+- **Money cannot double-charge structurally.** System charges carry a
+  unique `(source_type, source_id, kind)` key, so a retried booking,
+  cancellation or kiln unload cannot bill a member twice.
+- **No secrets are stored.** Kilnkeeper holds no passwords, tokens or
+  payment credentials. Member emails and balances are the most sensitive
+  data present, which is why the file-permission boundary above matters.
+- **Dependencies:** the runtime has no third-party dependencies. The dev
+  toolchain is pinned in `uv.lock`, installed in CI from the lockfile
+  only, audited with `pip-audit`, and kept current by Dependabot.
+
+## Out of scope
+
+Multi-user concurrent access from several machines, network exposure,
+and protection against an attacker who already has write access to the
+database file or the workstation running Kilnkeeper.
