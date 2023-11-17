@@ -6,6 +6,17 @@ source of truth and packaging reads it from there.
 
 ## Unreleased
 
+## 0.4.0 — 2026-12-27
+
+- Dev toolchain pinned with uv: `uv.lock` committed, one install story
+  (`pip install -e .`), `pip-audit` in the dev group.
+- CI: test matrix across Python 3.10–3.12 and Ubuntu/macOS/Windows,
+  lint/format/mypy-strict job, branch-coverage gate at the measured 92%
+  floor, and a `pip-audit` dependency-audit job. Actions pinned to
+  verified commit SHAs; Dependabot keeps the lockfile and actions current.
+- `SECURITY.md` documents the local threat model: file permissions are
+  the access control and `--actor` is attribution, not authentication.
+
 ## 0.3.1 — 2026-12-27
 
 - A piece inside a kiln load can no longer be moved by hand out from under

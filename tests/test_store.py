@@ -1,3 +1,4 @@
+import os
 import stat
 from pathlib import Path
 
@@ -19,6 +20,7 @@ def test_create_applies_all_migrations(tmp_path: Path) -> None:
         assert store.migrate() == []
 
 
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file modes only")
 def test_database_file_is_owner_only(tmp_path: Path) -> None:
     path = tmp_path / "studio.db"
     with Store.open(path, create=True):
