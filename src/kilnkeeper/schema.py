@@ -220,4 +220,115 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
         """,
         "CREATE INDEX payments_member_idx ON payments (member_id, created_at, id)",
     ),
+    # 8: memberships. The charges table is rebuilt once to widen its kind
+    # CHECK for both 'membership' and the later 'glaze' kind, so the glazes
+    # round does not rebuild it a second time. No table references charges,
+    # so the rebuild is a plain create/copy/drop/rename inside the
+    # migration transaction, with both indexes recreated.
+    (
+        """
+        CREATE TABLE charges_new (
+            id INTEGER PRIMARY KEY,
+            member_id INTEGER NOT NULL REFERENCES members(id),
+            kind TEXT NOT NULL CHECK (kind IN (
+                'booking', 'cancellation', 'firing', 'manual', 'adjustment',
+                'membership', 'glaze'
+            )),
+            amount_cents INTEGER NOT NULL CHECK (amount_cents != 0),
+            description TEXT NOT NULL CHECK (length(trim(description)) > 0),
+            source_type TEXT,
+            source_id INTEGER,
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            voided_at TEXT,
+            voided_by TEXT,
+            void_reason TEXT,
+            CHECK ((source_type IS NULL) = (source_id IS NULL))
+        )
+        """,
+        "INSERT INTO charges_new (id, member_id, kind, amount_cents, description,"
+        " source_type, source_id, created_by, created_at, voided_at, voided_by,"
+        " void_reason) SELECT id, member_id, kind, amount_cents, description,"
+        " source_type, source_id, created_by, created_at, voided_at, voided_by,"
+        " void_reason FROM charges",
+        "DROP TABLE charges",
+        "ALTER TABLE charges_new RENAME TO charges",
+        "CREATE UNIQUE INDEX charges_source_idx ON charges (source_type, source_id, kind)"
+        " WHERE source_type IS NOT NULL",
+        "CREATE INDEX charges_member_idx ON charges (member_id, created_at, id)",
+        """
+        CREATE TABLE membership_plans (
+            id INTEGER PRIMARY KEY,
+            name TEXT NOT NULL UNIQUE CHECK (length(trim(name)) > 0),
+            price_cents INTEGER NOT NULL CHECK (price_cents >= 0),
+            period_days INTEGER NOT NULL CHECK (period_days BETWEEN 1 AND 366),
+            included_wheel_minutes INTEGER NOT NULL DEFAULT 0
+                CHECK (included_wheel_minutes >= 0),
+            included_firing_units INTEGER NOT NULL DEFAULT 0
+                CHECK (included_firing_units >= 0),
+            max_freeze_days INTEGER NOT NULL DEFAULT 0 CHECK (max_freeze_days >= 0),
+            grace_days INTEGER NOT NULL DEFAULT 0 CHECK (grace_days >= 0),
+            status TEXT NOT NULL DEFAULT 'active'
+                CHECK (status IN ('active', 'retired')),
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """,
+        """
+        CREATE TABLE membership_periods (
+            id INTEGER PRIMARY KEY,
+            member_id INTEGER NOT NULL REFERENCES members(id),
+            plan_id INTEGER NOT NULL REFERENCES membership_plans(id),
+            price_cents INTEGER NOT NULL CHECK (price_cents >= 0),
+            period_days INTEGER NOT NULL CHECK (period_days > 0),
+            included_wheel_minutes INTEGER NOT NULL CHECK (included_wheel_minutes >= 0),
+            included_firing_units INTEGER NOT NULL CHECK (included_firing_units >= 0),
+            max_freeze_days INTEGER NOT NULL CHECK (max_freeze_days >= 0),
+            starts_at TEXT NOT NULL,
+            ends_at TEXT NOT NULL CHECK (ends_at > starts_at),
+            status TEXT NOT NULL DEFAULT 'active'
+                CHECK (status IN ('active', 'cancelled')),
+            cancelled_at TEXT,
+            cancel_reason TEXT,
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """,
+        "CREATE INDEX membership_periods_member_idx"
+        " ON membership_periods (member_id, status, starts_at, ends_at)",
+        """
+        CREATE TABLE membership_freezes (
+            id INTEGER PRIMARY KEY,
+            period_id INTEGER NOT NULL REFERENCES membership_periods(id),
+            starts_at TEXT NOT NULL,
+            ends_at TEXT NOT NULL CHECK (ends_at > starts_at),
+            reason TEXT NOT NULL CHECK (length(trim(reason)) > 0),
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            lifted_at TEXT
+        )
+        """,
+        "CREATE INDEX membership_freezes_period_idx"
+        " ON membership_freezes (period_id, starts_at, ends_at)",
+        """
+        CREATE TABLE allowance_events (
+            id INTEGER PRIMARY KEY,
+            period_id INTEGER NOT NULL REFERENCES membership_periods(id),
+            allowance TEXT NOT NULL CHECK (allowance IN ('wheel_minutes', 'firing_units')),
+            kind TEXT NOT NULL CHECK (kind IN ('grant', 'consume', 'release', 'adjust')),
+            amount INTEGER NOT NULL CHECK (amount != 0),
+            source_type TEXT,
+            source_id INTEGER,
+            note TEXT NOT NULL DEFAULT '',
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            CHECK ((source_type IS NULL) = (source_id IS NULL))
+        )
+        """,
+        "CREATE UNIQUE INDEX allowance_source_idx"
+        " ON allowance_events (source_type, source_id, allowance, kind)"
+        " WHERE source_type IS NOT NULL",
+        "CREATE INDEX allowance_period_idx ON allowance_events (period_id, allowance, id)",
+    ),
 )

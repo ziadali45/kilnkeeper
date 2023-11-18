@@ -30,7 +30,15 @@ def _stamp() -> str:
     return now_utc().strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
 
-CHARGE_KINDS = ("booking", "cancellation", "firing", "manual", "adjustment")
+CHARGE_KINDS = (
+    "booking",
+    "cancellation",
+    "firing",
+    "manual",
+    "adjustment",
+    "membership",
+    "glaze",
+)
 PAYMENT_METHODS = ("cash", "card", "transfer", "other")
 
 
