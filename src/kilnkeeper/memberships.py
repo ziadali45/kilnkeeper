@@ -1,13 +1,10 @@
-"""Membership periods and their allowance ledger.
+"""Membership periods: one member's purchased term, terms snapshotted.
 
-A period is one member's purchased term ``[starts_at, ends_at)`` with the
-plan terms snapshotted at sale time. Included wheel minutes and firing
-units are not counters on the period row: they are an append-only event
-ledger (grant / consume / release / adjust), exactly like money in
-:mod:`kilnkeeper.billing`, so the remaining allowance is always derived
-and every consumption points at the booking or load item that caused it.
-Consumption and release are idempotent per source — a retried booking
-cancel cannot release the same minutes twice.
+A period is ``[starts_at, ends_at)`` with the plan terms copied at sale
+time, so plan edits never rewrite what a member bought. Included wheel
+minutes and firing units live in the allowance ledger
+(:mod:`kilnkeeper.allowance`); selling a period grants them and raises
+the plan-fee charge in the same transaction.
 
 Coverage is judged at the booking or load start, not at creation time,
 and a period frozen at that instant does not cover. Partial coverage is
@@ -20,6 +17,7 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
+from kilnkeeper.allowance import ALLOWANCES, allowance_balance, record_allowance_event
 from kilnkeeper.billing import create_charge
 from kilnkeeper.errors import ConflictError, NotFoundError, ValidationError, require_actor
 from kilnkeeper.members import get_member
@@ -27,11 +25,10 @@ from kilnkeeper.membership_plans import get_plan
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import Window, format_instant, now_utc, parse_instant
 
-ALLOWANCES = ("wheel_minutes", "firing_units")
 PERIOD_STATUSES = ("active", "cancelled")
 
 
-def _second_precision(instant: datetime) -> datetime:
+def second_precision(instant: datetime) -> datetime:
     """Stored instants carry whole seconds; normalise before comparing."""
     if instant.tzinfo is None:
         raise ValidationError("membership instants must be timezone-aware")
@@ -95,6 +92,9 @@ class MembershipFreeze:
             return self.window.end
         return min(self.window.end, parse_instant(self.lifted_at))
 
+    def covers(self, instant: datetime) -> bool:
+        return self.window.start <= instant < self.effective_end
+
     def to_dict(self) -> dict[str, object]:
         return {
             "id": self.id,
@@ -103,34 +103,6 @@ class MembershipFreeze:
             "reason": self.reason,
             "created_by": self.created_by,
             "lifted_at": self.lifted_at,
-        }
-
-
-@dataclass(frozen=True)
-class AllowanceEvent:
-    id: int
-    period_id: int
-    allowance: str
-    kind: str
-    amount: int
-    source_type: str | None
-    source_id: int | None
-    note: str
-    created_by: str
-    created_at: str
-
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "id": self.id,
-            "period_id": self.period_id,
-            "allowance": self.allowance,
-            "kind": self.kind,
-            "amount": self.amount,
-            "source_type": self.source_type,
-            "source_id": self.source_id,
-            "note": self.note,
-            "created_by": self.created_by,
-            "created_at": self.created_at,
         }
 
 
@@ -181,157 +153,9 @@ def list_freezes(store: Store, period_id: int) -> list[MembershipFreeze]:
     return [freeze_from_row(row) for row in rows]
 
 
-def _record_event(
-    store: Store,
-    *,
-    period_id: int,
-    allowance: str,
-    kind: str,
-    amount: int,
-    actor: str,
-    source_type: str | None = None,
-    source_id: int | None = None,
-    note: str = "",
-) -> AllowanceEvent:
-    if allowance not in ALLOWANCES:
-        raise ValidationError(f"allowance must be one of {ALLOWANCES}, got {allowance!r}")
-    if amount == 0:
-        raise ValidationError("an allowance event of zero explains nothing; skip it")
-    if source_type is not None and source_id is not None:
-        existing = store.one(
-            "SELECT * FROM allowance_events WHERE source_type = ? AND source_id = ?"
-            " AND allowance = ? AND kind = ?",
-            (source_type, source_id, allowance, kind),
-        )
-        if existing is not None:
-            if int(existing["amount"]) != amount or int(existing["period_id"]) != period_id:
-                raise ConflictError(
-                    "allowance source already recorded with different terms",
-                    details={"event_id": int(existing["id"])},
-                )
-            return _event_from_row(existing)
-    cursor = store.execute(
-        "INSERT INTO allowance_events (period_id, allowance, kind, amount, source_type,"
-        " source_id, note, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        (
-            period_id,
-            allowance,
-            kind,
-            amount,
-            source_type,
-            source_id,
-            note.strip(),
-            actor,
-            format_instant(now_utc()),
-        ),
-    )
-    event_id = int(cursor.lastrowid or 0)
-    row = store.one("SELECT * FROM allowance_events WHERE id = ?", (event_id,))
-    assert row is not None  # just inserted in this transaction
-    return _event_from_row(row)
-
-
-def _event_from_row(row: sqlite3.Row) -> AllowanceEvent:
-    return AllowanceEvent(
-        id=int(row["id"]),
-        period_id=int(row["period_id"]),
-        allowance=str(row["allowance"]),
-        kind=str(row["kind"]),
-        amount=int(row["amount"]),
-        source_type=row["source_type"],
-        source_id=row["source_id"],
-        note=str(row["note"]),
-        created_by=str(row["created_by"]),
-        created_at=str(row["created_at"]),
-    )
-
-
-def allowance_balance(store: Store, period_id: int, allowance: str) -> int:
-    """Remaining allowance, derived from the event ledger."""
-    if allowance not in ALLOWANCES:
-        raise ValidationError(f"allowance must be one of {ALLOWANCES}, got {allowance!r}")
-    total = store.scalar(
-        "SELECT COALESCE(SUM(amount), 0) FROM allowance_events"
-        " WHERE period_id = ? AND allowance = ?",
-        (period_id, allowance),
-    )
-    return total if isinstance(total, int) else 0
-
-
-def allowance_events(store: Store, period_id: int) -> list[AllowanceEvent]:
-    get_period(store, period_id)
-    rows = store.all("SELECT * FROM allowance_events WHERE period_id = ? ORDER BY id", (period_id,))
-    return [_event_from_row(row) for row in rows]
-
-
-def consume_allowance(
-    store: Store,
-    *,
-    period_id: int,
-    allowance: str,
-    amount: int,
-    source_type: str,
-    source_id: int,
-    actor: str,
-) -> AllowanceEvent:
-    """Record consumption of ``amount`` units; idempotent per source."""
-    if amount <= 0:
-        raise ValidationError("consumption amount must be greater than zero")
-    return _record_event(
-        store,
-        period_id=period_id,
-        allowance=allowance,
-        kind="consume",
-        amount=-amount,
-        actor=actor,
-        source_type=source_type,
-        source_id=source_id,
-    )
-
-
-def release_allowance(
-    store: Store,
-    *,
-    allowance: str,
-    source_type: str,
-    source_id: int,
-    actor: str,
-) -> AllowanceEvent | None:
-    """Hand back a source's consumption; ``None`` when nothing was consumed."""
-    consume = store.one(
-        "SELECT * FROM allowance_events WHERE source_type = ? AND source_id = ?"
-        " AND allowance = ? AND kind = 'consume'",
-        (source_type, source_id, allowance),
-    )
-    if consume is None:
-        return None
-    return _record_event(
-        store,
-        period_id=int(consume["period_id"]),
-        allowance=allowance,
-        kind="release",
-        amount=-int(consume["amount"]),
-        actor=actor,
-        source_type=source_type,
-        source_id=source_id,
-    )
-
-
-def adjust_allowance(
-    store: Store, *, period_id: int, allowance: str, amount: int, actor: str, note: str
-) -> AllowanceEvent:
-    """Signed manual correction; a note explaining it is mandatory."""
-    if not note.strip():
-        raise ValidationError("an allowance adjustment needs a note")
-    return _record_event(
-        store,
-        period_id=period_id,
-        allowance=allowance,
-        kind="adjust",
-        amount=amount,
-        actor=actor,
-        note=note,
-    )
+def frozen_at(store: Store, period_id: int, instant: datetime) -> bool:
+    moment = second_precision(instant)
+    return any(freeze.covers(moment) for freeze in list_freezes(store, period_id))
 
 
 def sell_period(
@@ -350,7 +174,7 @@ def sell_period(
     time — overlapping a non-cancelled period is a conflict.
     """
     actor = require_actor(actor)
-    start = _second_precision(starts_at or now_utc())
+    start = second_precision(starts_at or now_utc())
     with store.transaction():
         member = get_member(store, member_id)
         if member.status == "left":
@@ -396,7 +220,7 @@ def sell_period(
             ("firing_units", plan.included_firing_units),
         ):
             if grant > 0:
-                _record_event(
+                record_allowance_event(
                     store,
                     period_id=period_id,
                     allowance=allowance,
@@ -452,3 +276,99 @@ def renew_period(
         actor=actor,
         starts_at=starts_at if starts_at is not None else previous.window.end,
     )
+
+
+def period_at(store: Store, member_id: int, instant: datetime) -> MembershipPeriod | None:
+    """The non-cancelled period containing ``instant``, frozen or not."""
+    moment = format_instant(second_precision(instant))
+    row = store.one(
+        "SELECT * FROM membership_periods WHERE member_id = ? AND status = 'active'"
+        " AND starts_at <= ? AND ? < ends_at ORDER BY starts_at, id",
+        (member_id, moment, moment),
+    )
+    return None if row is None else period_from_row(row)
+
+
+def applicable_period(store: Store, member_id: int, instant: datetime) -> MembershipPeriod | None:
+    """The period that covers pricing at ``instant``: containing, not frozen."""
+    period = period_at(store, member_id, instant)
+    if period is None or frozen_at(store, period.id, instant):
+        return None
+    return period
+
+
+def coverage(
+    store: Store, *, member_id: int, instant: datetime, allowance: str, wanted: int
+) -> tuple[MembershipPeriod | None, int]:
+    """How much of ``wanted`` the member's allowance covers at ``instant``."""
+    if wanted <= 0:
+        return None, 0
+    period = applicable_period(store, member_id, instant)
+    if period is None:
+        return None, 0
+    remaining = allowance_balance(store, period.id, allowance)
+    return period, max(0, min(remaining, wanted))
+
+
+def list_periods(
+    store: Store,
+    *,
+    member_id: int | None = None,
+    status: str | None = None,
+    expiring_within_days: int | None = None,
+    at: datetime | None = None,
+) -> list[MembershipPeriod]:
+    clauses: list[str] = []
+    params: list[object] = []
+    if member_id is not None:
+        get_member(store, member_id)
+        clauses.append("member_id = ?")
+        params.append(member_id)
+    if status is not None:
+        if status not in PERIOD_STATUSES:
+            raise ValidationError(f"status must be one of {PERIOD_STATUSES}, got {status!r}")
+        clauses.append("status = ?")
+        params.append(status)
+    if expiring_within_days is not None:
+        if expiring_within_days < 0:
+            raise ValidationError("expiring_within_days must not be negative")
+        moment = second_precision(at or now_utc())
+        clauses.append("status = 'active' AND ends_at > ? AND ends_at <= ?")
+        params.extend(
+            [
+                format_instant(moment),
+                format_instant(moment + timedelta(days=expiring_within_days)),
+            ]
+        )
+    where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+    rows = store.all(f"SELECT * FROM membership_periods{where} ORDER BY ends_at, id", params)
+    return [period_from_row(row) for row in rows]
+
+
+def membership_status(
+    store: Store, member_id: int, *, at: datetime | None = None
+) -> dict[str, object]:
+    """Period, freeze state and remaining allowance for a member at ``at``."""
+    get_member(store, member_id)
+    moment = second_precision(at or now_utc())
+    period = period_at(store, member_id, moment)
+    if period is None:
+        return {
+            "member_id": member_id,
+            "at": format_instant(moment),
+            "period": None,
+            "frozen": False,
+            "remaining": {allowance: 0 for allowance in ALLOWANCES},
+            "days_left": 0,
+        }
+    remaining_seconds = int((period.window.end - moment).total_seconds())
+    return {
+        "member_id": member_id,
+        "at": format_instant(moment),
+        "period": period.to_dict(),
+        "frozen": frozen_at(store, period.id, moment),
+        "remaining": {
+            allowance: allowance_balance(store, period.id, allowance) for allowance in ALLOWANCES
+        },
+        "days_left": remaining_seconds // 86400,
+    }

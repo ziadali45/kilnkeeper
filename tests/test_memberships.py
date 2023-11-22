@@ -2,15 +2,21 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
+from kilnkeeper.allowance import (
+    allowance_balance,
+    allowance_events,
+    consume_allowance,
+    release_allowance,
+)
 from kilnkeeper.billing import list_charges, member_balance_cents
 from kilnkeeper.errors import ConflictError, ValidationError
 from kilnkeeper.members import create_member, set_member_status
 from kilnkeeper.membership_plans import create_plan, retire_plan
 from kilnkeeper.memberships import (
-    allowance_balance,
-    allowance_events,
-    consume_allowance,
-    release_allowance,
+    applicable_period,
+    list_periods,
+    membership_status,
+    period_at,
     renew_period,
     sell_period,
 )
@@ -209,3 +215,57 @@ def test_consume_and_release_are_idempotent_per_source(
     )
     with pytest.raises(ValidationError):
         allowance_balance(memory_store, period.id, "table_minutes")
+
+
+def test_applicable_period_half_open_boundaries(
+    memory_store: Store, studio: dict[str, int]
+) -> None:
+    period = sell_period(
+        memory_store,
+        member_id=studio["member"],
+        plan_id=studio["plan"],
+        actor=ACTOR,
+        starts_at=START,
+    )
+    assert applicable_period(memory_store, studio["member"], START) is not None
+    assert applicable_period(memory_store, studio["member"], START - timedelta(seconds=1)) is None
+    end = START + timedelta(days=30)
+    assert applicable_period(memory_store, studio["member"], end - timedelta(seconds=1))
+    assert applicable_period(memory_store, studio["member"], end) is None
+    assert period_at(memory_store, studio["member"], START).id == period.id  # type: ignore[union-attr]
+
+
+def test_membership_status_and_expiring_list(memory_store: Store, studio: dict[str, int]) -> None:
+    period = sell_period(
+        memory_store,
+        member_id=studio["member"],
+        plan_id=studio["plan"],
+        actor=ACTOR,
+        starts_at=START,
+    )
+    consume_allowance(
+        memory_store,
+        period_id=period.id,
+        allowance="wheel_minutes",
+        amount=90,
+        source_type="booking",
+        source_id=7,
+        actor=ACTOR,
+    )
+    status = membership_status(memory_store, studio["member"], at=START + timedelta(days=10))
+    assert status["frozen"] is False
+    assert status["days_left"] == 20
+    remaining = status["remaining"]
+    assert isinstance(remaining, dict)
+    assert remaining == {"wheel_minutes": 510, "firing_units": 10}
+
+    expired = membership_status(memory_store, studio["member"], at=START + timedelta(days=31))
+    assert expired["period"] is None
+    assert expired["days_left"] == 0
+
+    expiring = list_periods(memory_store, expiring_within_days=7, at=START + timedelta(days=24))
+    assert [p.id for p in expiring] == [period.id]
+    assert list_periods(memory_store, expiring_within_days=7, at=START) == []
+    assert [p.id for p in list_periods(memory_store, member_id=studio["member"])] == [period.id]
+    with pytest.raises(ValidationError):
+        list_periods(memory_store, status="paused")

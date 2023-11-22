@@ -1,0 +1,210 @@
+"""The membership allowance ledger: grants, consumption and releases.
+
+Included wheel minutes and firing units are append-only events, exactly
+like money in :mod:`kilnkeeper.billing`: the remaining allowance is
+always derived from the events that explain it, and every consumption
+points at the booking or load item that caused it. Consumption and
+release are idempotent per source — a retried cancel cannot release the
+same minutes twice, and a source re-recorded with different terms is a
+conflict, never a silent rewrite.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from dataclasses import dataclass
+
+from kilnkeeper.errors import ConflictError, NotFoundError, ValidationError
+from kilnkeeper.store import Store
+from kilnkeeper.timewin import format_instant, now_utc
+
+ALLOWANCES = ("wheel_minutes", "firing_units")
+
+
+@dataclass(frozen=True)
+class AllowanceEvent:
+    id: int
+    period_id: int
+    allowance: str
+    kind: str
+    amount: int
+    source_type: str | None
+    source_id: int | None
+    note: str
+    created_by: str
+    created_at: str
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "id": self.id,
+            "period_id": self.period_id,
+            "allowance": self.allowance,
+            "kind": self.kind,
+            "amount": self.amount,
+            "source_type": self.source_type,
+            "source_id": self.source_id,
+            "note": self.note,
+            "created_by": self.created_by,
+            "created_at": self.created_at,
+        }
+
+
+def _event_from_row(row: sqlite3.Row) -> AllowanceEvent:
+    return AllowanceEvent(
+        id=int(row["id"]),
+        period_id=int(row["period_id"]),
+        allowance=str(row["allowance"]),
+        kind=str(row["kind"]),
+        amount=int(row["amount"]),
+        source_type=row["source_type"],
+        source_id=row["source_id"],
+        note=str(row["note"]),
+        created_by=str(row["created_by"]),
+        created_at=str(row["created_at"]),
+    )
+
+
+def _require_allowance(allowance: str) -> None:
+    if allowance not in ALLOWANCES:
+        raise ValidationError(f"allowance must be one of {ALLOWANCES}, got {allowance!r}")
+
+
+def record_allowance_event(
+    store: Store,
+    *,
+    period_id: int,
+    allowance: str,
+    kind: str,
+    amount: int,
+    actor: str,
+    source_type: str | None = None,
+    source_id: int | None = None,
+    note: str = "",
+) -> AllowanceEvent:
+    _require_allowance(allowance)
+    if amount == 0:
+        raise ValidationError("an allowance event of zero explains nothing; skip it")
+    if source_type is not None and source_id is not None:
+        existing = store.one(
+            "SELECT * FROM allowance_events WHERE source_type = ? AND source_id = ?"
+            " AND allowance = ? AND kind = ?",
+            (source_type, source_id, allowance, kind),
+        )
+        if existing is not None:
+            if int(existing["amount"]) != amount or int(existing["period_id"]) != period_id:
+                raise ConflictError(
+                    "allowance source already recorded with different terms",
+                    details={"event_id": int(existing["id"])},
+                )
+            return _event_from_row(existing)
+    cursor = store.execute(
+        "INSERT INTO allowance_events (period_id, allowance, kind, amount, source_type,"
+        " source_id, note, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            period_id,
+            allowance,
+            kind,
+            amount,
+            source_type,
+            source_id,
+            note.strip(),
+            actor,
+            format_instant(now_utc()),
+        ),
+    )
+    event_id = int(cursor.lastrowid or 0)
+    row = store.one("SELECT * FROM allowance_events WHERE id = ?", (event_id,))
+    assert row is not None  # just inserted in this transaction
+    return _event_from_row(row)
+
+
+def allowance_balance(store: Store, period_id: int, allowance: str) -> int:
+    """Remaining allowance, derived from the event ledger."""
+    _require_allowance(allowance)
+    total = store.scalar(
+        "SELECT COALESCE(SUM(amount), 0) FROM allowance_events"
+        " WHERE period_id = ? AND allowance = ?",
+        (period_id, allowance),
+    )
+    return total if isinstance(total, int) else 0
+
+
+def allowance_events(store: Store, period_id: int) -> list[AllowanceEvent]:
+    exists = store.one("SELECT id FROM membership_periods WHERE id = ?", (period_id,))
+    if exists is None:
+        raise NotFoundError(
+            f"no membership period with id {period_id}", details={"period_id": period_id}
+        )
+    rows = store.all("SELECT * FROM allowance_events WHERE period_id = ? ORDER BY id", (period_id,))
+    return [_event_from_row(row) for row in rows]
+
+
+def consume_allowance(
+    store: Store,
+    *,
+    period_id: int,
+    allowance: str,
+    amount: int,
+    source_type: str,
+    source_id: int,
+    actor: str,
+) -> AllowanceEvent:
+    """Record consumption of ``amount`` units; idempotent per source."""
+    if amount <= 0:
+        raise ValidationError("consumption amount must be greater than zero")
+    return record_allowance_event(
+        store,
+        period_id=period_id,
+        allowance=allowance,
+        kind="consume",
+        amount=-amount,
+        actor=actor,
+        source_type=source_type,
+        source_id=source_id,
+    )
+
+
+def release_allowance(
+    store: Store,
+    *,
+    allowance: str,
+    source_type: str,
+    source_id: int,
+    actor: str,
+) -> AllowanceEvent | None:
+    """Hand back a source's consumption; ``None`` when nothing was consumed."""
+    _require_allowance(allowance)
+    consume = store.one(
+        "SELECT * FROM allowance_events WHERE source_type = ? AND source_id = ?"
+        " AND allowance = ? AND kind = 'consume'",
+        (source_type, source_id, allowance),
+    )
+    if consume is None:
+        return None
+    return record_allowance_event(
+        store,
+        period_id=int(consume["period_id"]),
+        allowance=allowance,
+        kind="release",
+        amount=-int(consume["amount"]),
+        actor=actor,
+        source_type=source_type,
+        source_id=source_id,
+    )
+
+
+def adjust_allowance(
+    store: Store, *, period_id: int, allowance: str, amount: int, actor: str, note: str
+) -> AllowanceEvent:
+    """Signed manual correction; a note explaining it is mandatory."""
+    if not note.strip():
+        raise ValidationError("an allowance adjustment needs a note")
+    return record_allowance_event(
+        store,
+        period_id=period_id,
+        allowance=allowance,
+        kind="adjust",
+        amount=amount,
+        actor=actor,
+        note=note,
+    )
