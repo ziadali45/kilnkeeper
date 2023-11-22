@@ -8,7 +8,7 @@ import pytest
 
 from kilnkeeper.allowance import allowance_balance
 from kilnkeeper.billing import list_charges, member_balance_cents
-from kilnkeeper.bookings import create_booking
+from kilnkeeper.bookings import cancel_booking, complete_booking, create_booking
 from kilnkeeper.members import create_member
 from kilnkeeper.membership_plans import create_plan
 from kilnkeeper.memberships import renew_period, sell_period
@@ -136,3 +136,61 @@ def test_table_booking_does_not_draw_wheel_minutes(
     assert booking.covered_minutes == 0  # type: ignore[attr-defined]
     assert booking.price_cents == 600  # type: ignore[attr-defined]
     assert allowance_balance(memory_store, studio["period"], "wheel_minutes") == 90
+
+
+def test_early_cancel_releases_minutes_and_voids_net_charge(
+    memory_store: Store, studio: dict[str, int]
+) -> None:
+    booking = book(memory_store, studio, Window(at(10, 10), at(10, 12)))
+    assert allowance_balance(memory_store, studio["period"], "wheel_minutes") == 0
+    cancelled = cancel_booking(memory_store, booking.id, actor=ACTOR, now=NOW)  # type: ignore[attr-defined]
+    assert cancelled.cancellation_fee_cents == 0
+    assert allowance_balance(memory_store, studio["period"], "wheel_minutes") == 90
+    assert member_balance_cents(memory_store, studio["member"]) == 9000
+
+
+def test_cancel_exactly_24h_before_is_early(memory_store: Store, studio: dict[str, int]) -> None:
+    booking = book(memory_store, studio, Window(at(10, 10), at(10, 12)))
+    cancel_booking(
+        memory_store,
+        booking.id,
+        actor=ACTOR,
+        now=at(10, 10) - timedelta(hours=24),  # type: ignore[attr-defined]
+    )
+    assert allowance_balance(memory_store, studio["period"], "wheel_minutes") == 90
+
+
+def test_late_cancel_forfeits_minutes_fee_on_net(
+    memory_store: Store, studio: dict[str, int]
+) -> None:
+    booking = book(memory_store, studio, Window(at(10, 10), at(10, 12)))  # net 300
+    cancelled = cancel_booking(
+        memory_store,
+        booking.id,
+        actor=ACTOR,
+        now=at(10, 10) - timedelta(hours=2),  # type: ignore[attr-defined]
+    )
+    assert cancelled.cancellation_fee_cents == 150
+    assert allowance_balance(memory_store, studio["period"], "wheel_minutes") == 0
+    assert member_balance_cents(memory_store, studio["member"]) == 9000 + 150
+
+
+def test_fully_covered_late_cancel_costs_no_money(
+    memory_store: Store, studio: dict[str, int]
+) -> None:
+    booking = book(memory_store, studio, Window(at(10, 10), at(10, 11, 30)))
+    cancelled = cancel_booking(
+        memory_store,
+        booking.id,
+        actor=ACTOR,
+        now=at(10, 10) - timedelta(hours=1),  # type: ignore[attr-defined]
+    )
+    assert cancelled.cancellation_fee_cents == 0
+    assert allowance_balance(memory_store, studio["period"], "wheel_minutes") == 0
+    assert member_balance_cents(memory_store, studio["member"]) == 9000
+
+
+def test_no_show_forfeits_minutes(memory_store: Store, studio: dict[str, int]) -> None:
+    booking = book(memory_store, studio, Window(at(10, 10), at(10, 11, 30)))
+    complete_booking(memory_store, booking.id, actor=ACTOR, no_show=True)  # type: ignore[attr-defined]
+    assert allowance_balance(memory_store, studio["period"], "wheel_minutes") == 0

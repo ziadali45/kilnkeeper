@@ -28,7 +28,7 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from kilnkeeper.allowance import consume_allowance
+from kilnkeeper.allowance import consume_allowance, release_allowance
 from kilnkeeper.billing import create_charge, find_source_charge, void_charge
 from kilnkeeper.errors import ConflictError, NotFoundError, ValidationError, require_actor
 from kilnkeeper.members import get_member
@@ -330,7 +330,20 @@ def cancel_booking(
         if booking.status != "confirmed":
             raise ConflictError(f"booking {booking_id} is {booking.status}, cannot cancel")
         late = booking.window.start - moment < LATE_CANCEL_WINDOW
+        # The fee is 50% of the net price; a fully covered late cancel
+        # costs the allowance but no money. An early cancel hands the
+        # covered minutes back to the period.
         fee = (booking.price_cents + 1) // 2 if late else 0
+        released = 0
+        if not late and booking.covered_minutes > 0:
+            event = release_allowance(
+                store,
+                allowance="wheel_minutes",
+                source_type="booking",
+                source_id=booking_id,
+                actor=actor,
+            )
+            released = event.amount if event is not None else 0
         store.execute(
             "UPDATE bookings SET status = 'cancelled', cancellation_fee_cents = ?,"
             " cancelled_at = ?, updated_at = ? WHERE id = ?",
@@ -341,7 +354,7 @@ def cancel_booking(
             action="booking.cancelled",
             entity="booking",
             entity_id=booking_id,
-            detail={"fee_cents": fee, "late": late},
+            detail={"fee_cents": fee, "late": late, "released_minutes": released},
         )
         original = find_source_charge(
             store, source_type="booking", source_id=booking_id, kind="booking"
@@ -375,7 +388,18 @@ def complete_booking(
             "UPDATE bookings SET status = ?, updated_at = ? WHERE id = ?",
             (status, format_instant(now_utc()), booking_id),
         )
-        store.audit(actor=actor, action=f"booking.{status}", entity="booking", entity_id=booking_id)
+        # A no-show forfeits covered minutes exactly like a late cancel:
+        # the included time was held for the member.
+        store.audit(
+            actor=actor,
+            action=f"booking.{status}",
+            entity="booking",
+            entity_id=booking_id,
+            detail={
+                "covered_minutes": booking.covered_minutes,
+                "allowance_forfeited": bool(no_show and booking.covered_minutes > 0),
+            },
+        )
         return get_booking(store, booking_id)
 
 
