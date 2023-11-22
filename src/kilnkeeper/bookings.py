@@ -13,6 +13,10 @@ Rules, all checked inside one write transaction so two desks cannot race:
 - A member cannot hold two hands-on bookings (wheel, table, room) at the
   same time; shelf and kiln bookings run unattended and are exempt.
 - Price is the hourly rate prorated per minute, rounded half-up to a cent.
+  A wheel booking draws on the member's membership wheel minutes first
+  (judged at the booking start); only the uncovered remainder is charged.
+  ``price_cents`` is always that net amount, ``gross_price_cents`` the
+  undiscounted price.
 - Cancelling inside 24 hours of the start keeps a 50% fee; earlier is free.
 - A priced booking raises a billing charge at creation; cancelling voids
   that charge and, when late, replaces it with the cancellation fee.
@@ -24,9 +28,11 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
+from kilnkeeper.allowance import consume_allowance
 from kilnkeeper.billing import create_charge, find_source_charge, void_charge
 from kilnkeeper.errors import ConflictError, NotFoundError, ValidationError, require_actor
 from kilnkeeper.members import get_member
+from kilnkeeper.memberships import coverage
 from kilnkeeper.resources import Resource, get_resource, maintenance_overlapping
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import Window, format_instant, now_utc, parse_instant
@@ -53,6 +59,9 @@ class Booking:
     quantity: int
     status: str
     price_cents: int
+    gross_price_cents: int
+    covered_minutes: int
+    membership_period_id: int | None
     cancellation_fee_cents: int
     cancelled_at: str | None
     created_by: str
@@ -66,6 +75,9 @@ class Booking:
             "quantity": self.quantity,
             "status": self.status,
             "price_cents": self.price_cents,
+            "gross_price_cents": self.gross_price_cents,
+            "covered_minutes": self.covered_minutes,
+            "membership_period_id": self.membership_period_id,
             "cancellation_fee_cents": self.cancellation_fee_cents,
             "cancelled_at": self.cancelled_at,
             "created_by": self.created_by,
@@ -81,6 +93,9 @@ def _from_row(row: sqlite3.Row) -> Booking:
         quantity=int(row["quantity"]),
         status=str(row["status"]),
         price_cents=int(row["price_cents"]),
+        gross_price_cents=int(row["gross_price_cents"]),
+        covered_minutes=int(row["covered_minutes"]),
+        membership_period_id=row["membership_period_id"],
         cancellation_fee_cents=int(row["cancellation_fee_cents"]),
         cancelled_at=row["cancelled_at"],
         created_by=str(row["created_by"]),
@@ -94,10 +109,14 @@ def get_booking(store: Store, booking_id: int) -> Booking:
     return _from_row(row)
 
 
-def price_for(resource: Resource, window: Window, quantity: int) -> int:
+def price_for_minutes(hourly_rate_cents: int, minutes: int, quantity: int) -> int:
     """Hourly rate prorated per minute per unit, rounded half-up."""
-    numerator = resource.hourly_rate_cents * window.minutes * quantity
+    numerator = hourly_rate_cents * minutes * quantity
     return (numerator + 30) // 60
+
+
+def price_for(resource: Resource, window: Window, quantity: int) -> int:
+    return price_for_minutes(resource.hourly_rate_cents, window.minutes, quantity)
 
 
 def _confirmed_overlapping(store: Store, resource: Resource, window: Window) -> list[Booking]:
@@ -227,12 +246,26 @@ def create_booking(
             )
         _check_kiln_loads(store, resource, window)
         _check_member_hands_on(store, member_id, resource, window)
-        price = price_for(resource, window, quantity)
+        gross_price = price_for(resource, window, quantity)
+        period = None
+        covered_minutes = 0
+        if resource.kind == "wheel":
+            period, covered_minutes = coverage(
+                store,
+                member_id=member_id,
+                instant=window.start,
+                allowance="wheel_minutes",
+                wanted=window.minutes,
+            )
+        price = price_for_minutes(
+            resource.hourly_rate_cents, window.minutes - covered_minutes, quantity
+        )
         stamp = format_instant(moment)
         cursor = store.execute(
             "INSERT INTO bookings (member_id, resource_id, starts_at, ends_at, quantity,"
-            " status, price_cents, created_by, created_at, updated_at)"
-            " VALUES (?, ?, ?, ?, ?, 'confirmed', ?, ?, ?, ?)",
+            " status, price_cents, gross_price_cents, covered_minutes, membership_period_id,"
+            " created_by, created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, 'confirmed', ?, ?, ?, ?, ?, ?, ?)",
             (
                 member_id,
                 resource_id,
@@ -240,18 +273,38 @@ def create_booking(
                 format_instant(window.end),
                 quantity,
                 price,
+                gross_price,
+                covered_minutes,
+                period.id if period is not None and covered_minutes > 0 else None,
                 actor,
                 stamp,
                 stamp,
             ),
         )
         booking_id = int(cursor.lastrowid or 0)
+        if period is not None and covered_minutes > 0:
+            consume_allowance(
+                store,
+                period_id=period.id,
+                allowance="wheel_minutes",
+                amount=covered_minutes,
+                source_type="booking",
+                source_id=booking_id,
+                actor=actor,
+            )
         store.audit(
             actor=actor,
             action="booking.created",
             entity="booking",
             entity_id=booking_id,
-            detail={"member_id": member_id, "resource_id": resource_id, "price_cents": price},
+            detail={
+                "member_id": member_id,
+                "resource_id": resource_id,
+                "price_cents": price,
+                "gross_price_cents": gross_price,
+                "covered_minutes": covered_minutes,
+                "membership_period_id": period.id if period is not None else None,
+            },
         )
         if price > 0:
             create_charge(

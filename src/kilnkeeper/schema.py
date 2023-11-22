@@ -331,4 +331,20 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
         " WHERE source_type IS NOT NULL",
         "CREATE INDEX allowance_period_idx ON allowance_events (period_id, allowance, id)",
     ),
+    # 9: membership coverage columns. price_cents / fee_cents stay the net
+    # amount actually charged; gross and covered amounts explain the split.
+    (
+        "ALTER TABLE bookings ADD COLUMN gross_price_cents INTEGER NOT NULL DEFAULT 0",
+        "UPDATE bookings SET gross_price_cents = price_cents",
+        "ALTER TABLE bookings ADD COLUMN covered_minutes INTEGER NOT NULL DEFAULT 0"
+        " CHECK (covered_minutes >= 0)",
+        "ALTER TABLE bookings ADD COLUMN membership_period_id INTEGER"
+        " REFERENCES membership_periods(id)",
+        "ALTER TABLE kiln_load_items ADD COLUMN gross_fee_cents INTEGER NOT NULL DEFAULT 0",
+        "UPDATE kiln_load_items SET gross_fee_cents = fee_cents",
+        "ALTER TABLE kiln_load_items ADD COLUMN covered_units INTEGER NOT NULL DEFAULT 0"
+        " CHECK (covered_units >= 0)",
+        "ALTER TABLE kiln_load_items ADD COLUMN membership_period_id INTEGER"
+        " REFERENCES membership_periods(id)",
+    ),
 )
