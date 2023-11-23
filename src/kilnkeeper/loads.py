@@ -9,7 +9,10 @@ state; unloading moves each piece to its fired state — or to ``cracked``
 when the outcome says so. Cancelling a planned load hands every piece
 back to its pre-queue state. Unloading charges each piece's owner the
 item's firing fee; the fee is for the firing, so it stands whatever the
-outcome, and the sourced charge makes a retried unload harmless.
+outcome, and the sourced charge makes a retried unload harmless. A piece
+owner's membership firing units are reserved when the piece joins a load
+(judged at the load start), released if the piece leaves or the load is
+cancelled, and settled at unload; ``fee_cents`` is always the net fee.
 """
 
 from __future__ import annotations
@@ -18,6 +21,7 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import timedelta
 
+from kilnkeeper.allowance import consume_allowance, release_allowance
 from kilnkeeper.billing import create_charge
 from kilnkeeper.errors import (
     ConflictError,
@@ -26,6 +30,7 @@ from kilnkeeper.errors import (
     ValidationError,
     require_actor,
 )
+from kilnkeeper.memberships import coverage
 from kilnkeeper.pieces import active_load_id, get_piece, transition_piece
 from kilnkeeper.programs import INPUT_STATE, OUTPUT_STATE, QUEUED_STATE, get_program
 from kilnkeeper.resources import get_resource, maintenance_overlapping
@@ -74,6 +79,9 @@ class LoadItem:
     piece_id: int
     shelf_units: int
     fee_cents: int
+    gross_fee_cents: int
+    covered_units: int
+    membership_period_id: int | None
     outcome: str | None
 
     def to_dict(self) -> dict[str, object]:
@@ -83,6 +91,9 @@ class LoadItem:
             "piece_id": self.piece_id,
             "shelf_units": self.shelf_units,
             "fee_cents": self.fee_cents,
+            "gross_fee_cents": self.gross_fee_cents,
+            "covered_units": self.covered_units,
+            "membership_period_id": self.membership_period_id,
             "outcome": self.outcome,
         }
 
@@ -113,20 +124,24 @@ def get_load(store: Store, load_id: int) -> KilnLoad:
     return _load_from_row(store, row)
 
 
+def _item_from_row(row: sqlite3.Row) -> LoadItem:
+    return LoadItem(
+        id=int(row["id"]),
+        load_id=int(row["load_id"]),
+        piece_id=int(row["piece_id"]),
+        shelf_units=int(row["shelf_units"]),
+        fee_cents=int(row["fee_cents"]),
+        gross_fee_cents=int(row["gross_fee_cents"]),
+        covered_units=int(row["covered_units"]),
+        membership_period_id=row["membership_period_id"],
+        outcome=row["outcome"],
+    )
+
+
 def load_items(store: Store, load_id: int) -> list[LoadItem]:
     get_load(store, load_id)
     rows = store.all("SELECT * FROM kiln_load_items WHERE load_id = ? ORDER BY id", (load_id,))
-    return [
-        LoadItem(
-            id=int(row["id"]),
-            load_id=int(row["load_id"]),
-            piece_id=int(row["piece_id"]),
-            shelf_units=int(row["shelf_units"]),
-            fee_cents=int(row["fee_cents"]),
-            outcome=row["outcome"],
-        )
-        for row in rows
-    ]
+    return [_item_from_row(row) for row in rows]
 
 
 def plan_load(
@@ -255,22 +270,56 @@ def add_piece_to_load(store: Store, load_id: int, piece_id: int, *, actor: str) 
                     "piece_units": piece.shelf_units,
                 },
             )
-        fee = program.fee_per_unit_cents * piece.shelf_units
+        gross_fee = program.fee_per_unit_cents * piece.shelf_units
+        period, covered_units = coverage(
+            store,
+            member_id=piece.member_id,
+            instant=load.window.start,
+            allowance="firing_units",
+            wanted=piece.shelf_units,
+        )
+        fee = program.fee_per_unit_cents * (piece.shelf_units - covered_units)
         cursor = store.execute(
-            "INSERT INTO kiln_load_items (load_id, piece_id, shelf_units, fee_cents)"
-            " VALUES (?, ?, ?, ?)",
-            (load_id, piece_id, piece.shelf_units, fee),
+            "INSERT INTO kiln_load_items (load_id, piece_id, shelf_units, fee_cents,"
+            " gross_fee_cents, covered_units, membership_period_id)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (
+                load_id,
+                piece_id,
+                piece.shelf_units,
+                fee,
+                gross_fee,
+                covered_units,
+                period.id if period is not None and covered_units > 0 else None,
+            ),
         )
         item_id = int(cursor.lastrowid or 0)
+        if period is not None and covered_units > 0:
+            consume_allowance(
+                store,
+                period_id=period.id,
+                allowance="firing_units",
+                amount=covered_units,
+                source_type="kiln_load_item",
+                source_id=item_id,
+                actor=actor,
+            )
         transition_piece(store, piece_id, QUEUED_STATE[program.kind], actor=actor, via_load=True)
         store.audit(
             actor=actor,
             action="load.piece_added",
             entity="kiln_load",
             entity_id=load_id,
-            detail={"piece_id": piece_id, "fee_cents": fee},
+            detail={
+                "piece_id": piece_id,
+                "fee_cents": fee,
+                "gross_fee_cents": gross_fee,
+                "covered_units": covered_units,
+            },
         )
-        return LoadItem(item_id, load_id, piece_id, piece.shelf_units, fee, None)
+        row = store.one("SELECT * FROM kiln_load_items WHERE id = ?", (item_id,))
+        assert row is not None  # just inserted in this transaction
+        return _item_from_row(row)
 
 
 def remove_piece_from_load(store: Store, load_id: int, piece_id: int, *, actor: str) -> None:
@@ -289,6 +338,13 @@ def remove_piece_from_load(store: Store, load_id: int, piece_id: int, *, actor: 
                 details={"load_id": load_id, "piece_id": piece_id},
             )
         program = get_program(store, load.program_id)
+        release_allowance(
+            store,
+            allowance="firing_units",
+            source_type="kiln_load_item",
+            source_id=int(item["id"]),
+            actor=actor,
+        )
         store.execute("DELETE FROM kiln_load_items WHERE id = ?", (int(item["id"]),))
         transition_piece(store, piece_id, INPUT_STATE[program.kind], actor=actor, via_load=True)
         store.audit(
@@ -409,6 +465,13 @@ def cancel_load(store: Store, load_id: int, *, actor: str) -> KilnLoad:
         items = load_items(store, load_id)
         updated = _set_load_state(store, load, "cancelled", actor=actor)
         for item in items:
+            release_allowance(
+                store,
+                allowance="firing_units",
+                source_type="kiln_load_item",
+                source_id=item.id,
+                actor=actor,
+            )
             transition_piece(
                 store, item.piece_id, INPUT_STATE[program.kind], actor=actor, via_load=True
             )
