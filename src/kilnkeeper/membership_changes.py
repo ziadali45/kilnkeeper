@@ -1,0 +1,201 @@
+"""Membership changes after sale: freezes, plan changes, cancellation.
+
+A freeze pauses coverage and extends the period end by the frozen
+length, so allowance does not expire while the member is away. Freezing
+over bookings that already consumed allowance is refused — the desk
+cancels or moves them first — because coverage was judged when those
+bookings were priced and silently un-covering them would rewrite a
+charge the member already accepted.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+
+from kilnkeeper.errors import (
+    ConflictError,
+    StateTransitionError,
+    ValidationError,
+    require_actor,
+)
+from kilnkeeper.memberships import (
+    MembershipFreeze,
+    freeze_from_row,
+    get_period,
+    list_freezes,
+    second_precision,
+)
+from kilnkeeper.store import Store
+from kilnkeeper.timewin import Window, format_instant, now_utc
+
+
+def _covered_inside(store: Store, period_id: int, window: Window) -> dict[str, list[int]]:
+    """Confirmed covered bookings / active covered load items starting inside."""
+    start, end = format_instant(window.start), format_instant(window.end)
+    bookings = store.all(
+        "SELECT id FROM bookings WHERE membership_period_id = ? AND covered_minutes > 0"
+        " AND status = 'confirmed' AND starts_at >= ? AND starts_at < ? ORDER BY id",
+        (period_id, start, end),
+    )
+    items = store.all(
+        "SELECT i.id AS id FROM kiln_load_items i JOIN kiln_loads l ON l.id = i.load_id"
+        " WHERE i.membership_period_id = ? AND i.covered_units > 0"
+        " AND l.state IN ('planned', 'firing', 'cooling')"
+        " AND l.starts_at >= ? AND l.starts_at < ? ORDER BY i.id",
+        (period_id, start, end),
+    )
+    return {
+        "booking_ids": [int(row["id"]) for row in bookings],
+        "load_item_ids": [int(row["id"]) for row in items],
+    }
+
+
+def freeze_period(
+    store: Store,
+    period_id: int,
+    window: Window,
+    *,
+    reason: str,
+    actor: str,
+) -> MembershipFreeze:
+    actor = require_actor(actor)
+    cleaned = reason.strip()
+    if not cleaned:
+        raise ValidationError("a freeze needs a reason")
+    window = Window(second_precision(window.start), second_precision(window.end))
+    with store.transaction():
+        period = get_period(store, period_id)
+        if period.status != "active":
+            raise StateTransitionError(f"period {period_id} is {period.status}, cannot freeze")
+        if window.start < period.window.start or window.end > period.window.end:
+            raise ValidationError("a freeze must lie inside the membership period")
+        existing = list_freezes(store, period_id)
+        for freeze in existing:
+            effective = (
+                Window(freeze.window.start, freeze.effective_end)
+                if freeze.effective_end > freeze.window.start
+                else None
+            )
+            if effective is not None and effective.overlaps(window):
+                raise ConflictError(
+                    "freeze overlaps an existing freeze",
+                    details={"freeze_id": freeze.id},
+                )
+        frozen_so_far = sum(
+            (freeze.effective_end - freeze.window.start for freeze in existing),
+            timedelta(0),
+        )
+        if frozen_so_far + window.duration > timedelta(days=period.max_freeze_days):
+            raise ConflictError(
+                "freeze would exceed the plan's freeze allowance",
+                details={
+                    "max_freeze_days": period.max_freeze_days,
+                    "already_frozen_days": frozen_so_far.days,
+                },
+            )
+        covered = _covered_inside(store, period_id, window)
+        if covered["booking_ids"] or covered["load_item_ids"]:
+            raise ConflictError(
+                "covered bookings or kiln loads start inside the freeze window;"
+                " cancel or move them first",
+                details=covered,  # type: ignore[arg-type]
+            )
+        new_end = period.window.end + window.duration
+        clash = store.one(
+            "SELECT id FROM membership_periods WHERE member_id = ? AND id != ?"
+            " AND status != 'cancelled' AND starts_at < ? AND ? < ends_at"
+            " ORDER BY starts_at, id",
+            (
+                period.member_id,
+                period_id,
+                format_instant(new_end),
+                format_instant(period.window.end),
+            ),
+        )
+        if clash is not None:
+            raise ConflictError(
+                "extending the period for this freeze would collide with the next period",
+                details={"period_id": int(clash["id"])},
+            )
+        cursor = store.execute(
+            "INSERT INTO membership_freezes (period_id, starts_at, ends_at, reason,"
+            " created_by, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+            (
+                period_id,
+                format_instant(window.start),
+                format_instant(window.end),
+                cleaned,
+                actor,
+                format_instant(now_utc()),
+            ),
+        )
+        freeze_id = int(cursor.lastrowid or 0)
+        store.execute(
+            "UPDATE membership_periods SET ends_at = ?, updated_at = ? WHERE id = ?",
+            (format_instant(new_end), format_instant(now_utc()), period_id),
+        )
+        store.audit(
+            actor=actor,
+            action="membership.frozen",
+            entity="membership_period",
+            entity_id=period_id,
+            detail={
+                "freeze_id": freeze_id,
+                "reason": cleaned,
+                "new_ends_at": format_instant(new_end),
+            },
+        )
+        row = store.one("SELECT * FROM membership_freezes WHERE id = ?", (freeze_id,))
+        assert row is not None  # just inserted in this transaction
+        return freeze_from_row(row)
+
+
+def unfreeze_period(
+    store: Store,
+    period_id: int,
+    *,
+    actor: str,
+    at: datetime | None = None,
+) -> MembershipFreeze:
+    """Lift the current (or next) freeze early; the end re-truncates."""
+    actor = require_actor(actor)
+    moment = second_precision(at or now_utc())
+    with store.transaction():
+        period = get_period(store, period_id)
+        if period.status != "active":
+            raise StateTransitionError(f"period {period_id} is {period.status}, cannot unfreeze")
+        candidates = [
+            freeze
+            for freeze in list_freezes(store, period_id)
+            if freeze.lifted_at is None and freeze.window.end > moment
+        ]
+        if not candidates:
+            raise StateTransitionError(f"period {period_id} is not frozen")
+        freeze = candidates[0]
+        if moment <= freeze.window.start:
+            # Cancelling a freeze that has not started yet gives back all
+            # of its extension.
+            lifted_at = freeze.window.start
+            give_back = freeze.window.duration
+        else:
+            lifted_at = moment
+            give_back = freeze.window.end - moment
+        new_end = period.window.end - give_back
+        store.execute(
+            "UPDATE membership_freezes SET lifted_at = ? WHERE id = ?",
+            (format_instant(lifted_at), freeze.id),
+        )
+        store.execute(
+            "UPDATE membership_periods SET ends_at = ?, updated_at = ? WHERE id = ?",
+            (format_instant(new_end), format_instant(now_utc()), period_id),
+        )
+        store.audit(
+            actor=actor,
+            action="membership.unfrozen",
+            entity="membership_period",
+            entity_id=period_id,
+            detail={"freeze_id": freeze.id, "new_ends_at": format_instant(new_end)},
+        )
+        row = store.one("SELECT * FROM membership_freezes WHERE id = ?", (freeze.id,))
+        assert row is not None  # updated in this transaction
+        return freeze_from_row(row)
