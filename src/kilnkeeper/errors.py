@@ -68,6 +68,18 @@ class InsufficientStockError(KilnkeeperError):
     exit_status = 1
 
 
+class InsufficientAllowanceError(KilnkeeperError):
+    """An explicit demand for membership allowance that is not available.
+
+    Ordinary booking/load pricing never raises this: it covers what the
+    allowance can and charges the remainder. It exists for callers that
+    explicitly require coverage.
+    """
+
+    code = "insufficient_allowance"
+    exit_status = 1
+
+
 class EnvironmentError_(KilnkeeperError):
     """The environment cannot serve the request (missing/unwritable database)."""
 

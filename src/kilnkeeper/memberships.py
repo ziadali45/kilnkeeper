@@ -1,0 +1,374 @@
+"""Membership periods: one member's purchased term, terms snapshotted.
+
+A period is ``[starts_at, ends_at)`` with the plan terms copied at sale
+time, so plan edits never rewrite what a member bought. Included wheel
+minutes and firing units live in the allowance ledger
+(:mod:`kilnkeeper.allowance`); selling a period grants them and raises
+the plan-fee charge in the same transaction.
+
+Coverage is judged at the booking or load start, not at creation time,
+and a period frozen at that instant does not cover. Partial coverage is
+normal: pricing covers what the allowance can and charges the remainder.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+
+from kilnkeeper.allowance import ALLOWANCES, allowance_balance, record_allowance_event
+from kilnkeeper.billing import create_charge
+from kilnkeeper.errors import ConflictError, NotFoundError, ValidationError, require_actor
+from kilnkeeper.members import get_member
+from kilnkeeper.membership_plans import get_plan
+from kilnkeeper.store import Store
+from kilnkeeper.timewin import Window, format_instant, now_utc, parse_instant
+
+PERIOD_STATUSES = ("active", "cancelled")
+
+
+def second_precision(instant: datetime) -> datetime:
+    """Stored instants carry whole seconds; normalise before comparing."""
+    if instant.tzinfo is None:
+        raise ValidationError("membership instants must be timezone-aware")
+    return parse_instant(format_instant(instant))
+
+
+@dataclass(frozen=True)
+class MembershipPeriod:
+    id: int
+    member_id: int
+    plan_id: int
+    price_cents: int
+    period_days: int
+    included_wheel_minutes: int
+    included_firing_units: int
+    max_freeze_days: int
+    window: Window
+    status: str
+    cancelled_at: str | None
+    cancel_reason: str | None
+    created_by: str
+
+    def grant_for(self, allowance: str) -> int:
+        if allowance == "wheel_minutes":
+            return self.included_wheel_minutes
+        if allowance == "firing_units":
+            return self.included_firing_units
+        raise ValidationError(f"allowance must be one of {ALLOWANCES}, got {allowance!r}")
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "id": self.id,
+            "member_id": self.member_id,
+            "plan_id": self.plan_id,
+            "price_cents": self.price_cents,
+            "period_days": self.period_days,
+            "included_wheel_minutes": self.included_wheel_minutes,
+            "included_firing_units": self.included_firing_units,
+            "max_freeze_days": self.max_freeze_days,
+            "window": self.window.to_dict(),
+            "status": self.status,
+            "cancelled_at": self.cancelled_at,
+            "cancel_reason": self.cancel_reason,
+            "created_by": self.created_by,
+        }
+
+
+@dataclass(frozen=True)
+class MembershipFreeze:
+    id: int
+    period_id: int
+    window: Window
+    reason: str
+    created_by: str
+    lifted_at: str | None
+
+    @property
+    def effective_end(self) -> datetime:
+        """When the freeze actually stops applying (early lift truncates it)."""
+        if self.lifted_at is None:
+            return self.window.end
+        return min(self.window.end, parse_instant(self.lifted_at))
+
+    def covers(self, instant: datetime) -> bool:
+        return self.window.start <= instant < self.effective_end
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "id": self.id,
+            "period_id": self.period_id,
+            "window": self.window.to_dict(),
+            "reason": self.reason,
+            "created_by": self.created_by,
+            "lifted_at": self.lifted_at,
+        }
+
+
+def period_from_row(row: sqlite3.Row) -> MembershipPeriod:
+    return MembershipPeriod(
+        id=int(row["id"]),
+        member_id=int(row["member_id"]),
+        plan_id=int(row["plan_id"]),
+        price_cents=int(row["price_cents"]),
+        period_days=int(row["period_days"]),
+        included_wheel_minutes=int(row["included_wheel_minutes"]),
+        included_firing_units=int(row["included_firing_units"]),
+        max_freeze_days=int(row["max_freeze_days"]),
+        window=Window(parse_instant(str(row["starts_at"])), parse_instant(str(row["ends_at"]))),
+        status=str(row["status"]),
+        cancelled_at=row["cancelled_at"],
+        cancel_reason=row["cancel_reason"],
+        created_by=str(row["created_by"]),
+    )
+
+
+def freeze_from_row(row: sqlite3.Row) -> MembershipFreeze:
+    return MembershipFreeze(
+        id=int(row["id"]),
+        period_id=int(row["period_id"]),
+        window=Window(parse_instant(str(row["starts_at"])), parse_instant(str(row["ends_at"]))),
+        reason=str(row["reason"]),
+        created_by=str(row["created_by"]),
+        lifted_at=row["lifted_at"],
+    )
+
+
+def get_period(store: Store, period_id: int) -> MembershipPeriod:
+    row = store.one("SELECT * FROM membership_periods WHERE id = ?", (period_id,))
+    if row is None:
+        raise NotFoundError(
+            f"no membership period with id {period_id}", details={"period_id": period_id}
+        )
+    return period_from_row(row)
+
+
+def list_freezes(store: Store, period_id: int) -> list[MembershipFreeze]:
+    get_period(store, period_id)
+    rows = store.all(
+        "SELECT * FROM membership_freezes WHERE period_id = ? ORDER BY starts_at, id",
+        (period_id,),
+    )
+    return [freeze_from_row(row) for row in rows]
+
+
+def frozen_at(store: Store, period_id: int, instant: datetime) -> bool:
+    moment = second_precision(instant)
+    return any(freeze.covers(moment) for freeze in list_freezes(store, period_id))
+
+
+def sell_period(
+    store: Store,
+    *,
+    member_id: int,
+    plan_id: int,
+    actor: str,
+    starts_at: datetime | None = None,
+) -> MembershipPeriod:
+    """Sell one period: snapshot terms, grant allowance, charge the fee.
+
+    Backdated starts are allowed (the desk catching up paperwork), but
+    consumption only ever applies to bookings/loads priced after the sale:
+    already-charged bookings are never retro-covered. One membership at a
+    time — overlapping a non-cancelled period is a conflict.
+    """
+    actor = require_actor(actor)
+    start = second_precision(starts_at or now_utc())
+    with store.transaction():
+        member = get_member(store, member_id)
+        if member.status == "left":
+            raise ConflictError(f"member {member_id} has left the studio and cannot buy")
+        plan = get_plan(store, plan_id)
+        if plan.status != "active":
+            raise ConflictError(f"plan {plan_id} is retired and cannot be sold")
+        end = start + timedelta(days=plan.period_days)
+        clash = store.one(
+            "SELECT id FROM membership_periods WHERE member_id = ? AND status != 'cancelled'"
+            " AND starts_at < ? AND ? < ends_at ORDER BY starts_at, id",
+            (member_id, format_instant(end), format_instant(start)),
+        )
+        if clash is not None:
+            raise ConflictError(
+                "member already holds a membership period overlapping that window",
+                details={"period_id": int(clash["id"])},
+            )
+        stamp = format_instant(now_utc())
+        cursor = store.execute(
+            "INSERT INTO membership_periods (member_id, plan_id, price_cents, period_days,"
+            " included_wheel_minutes, included_firing_units, max_freeze_days, starts_at,"
+            " ends_at, status, created_by, created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?)",
+            (
+                member_id,
+                plan_id,
+                plan.price_cents,
+                plan.period_days,
+                plan.included_wheel_minutes,
+                plan.included_firing_units,
+                plan.max_freeze_days,
+                format_instant(start),
+                format_instant(end),
+                actor,
+                stamp,
+                stamp,
+            ),
+        )
+        period_id = int(cursor.lastrowid or 0)
+        for allowance, grant in (
+            ("wheel_minutes", plan.included_wheel_minutes),
+            ("firing_units", plan.included_firing_units),
+        ):
+            if grant > 0:
+                record_allowance_event(
+                    store,
+                    period_id=period_id,
+                    allowance=allowance,
+                    kind="grant",
+                    amount=grant,
+                    actor=actor,
+                    note=f"plan: {plan.name}",
+                )
+        if plan.price_cents > 0:
+            create_charge(
+                store,
+                member_id=member_id,
+                kind="membership",
+                amount_cents=plan.price_cents,
+                description=f"membership plan: {plan.name}",
+                actor=actor,
+                source_type="membership_period",
+                source_id=period_id,
+            )
+        store.audit(
+            actor=actor,
+            action="membership.sold",
+            entity="membership_period",
+            entity_id=period_id,
+            detail={"member_id": member_id, "plan_id": plan_id, "price_cents": plan.price_cents},
+        )
+        return get_period(store, period_id)
+
+
+def renew_period(
+    store: Store,
+    *,
+    member_id: int,
+    actor: str,
+    plan_id: int | None = None,
+    starts_at: datetime | None = None,
+) -> MembershipPeriod:
+    """Renew from the member's latest period; fresh allowance, no rollover."""
+    actor = require_actor(actor)
+    get_member(store, member_id)
+    row = store.one(
+        "SELECT * FROM membership_periods WHERE member_id = ? AND status != 'cancelled'"
+        " ORDER BY ends_at DESC, id DESC",
+        (member_id,),
+    )
+    if row is None:
+        raise ConflictError(f"member {member_id} has no membership period to renew")
+    previous = period_from_row(row)
+    return sell_period(
+        store,
+        member_id=member_id,
+        plan_id=plan_id if plan_id is not None else previous.plan_id,
+        actor=actor,
+        starts_at=starts_at if starts_at is not None else previous.window.end,
+    )
+
+
+def period_at(store: Store, member_id: int, instant: datetime) -> MembershipPeriod | None:
+    """The non-cancelled period containing ``instant``, frozen or not."""
+    moment = format_instant(second_precision(instant))
+    row = store.one(
+        "SELECT * FROM membership_periods WHERE member_id = ? AND status = 'active'"
+        " AND starts_at <= ? AND ? < ends_at ORDER BY starts_at, id",
+        (member_id, moment, moment),
+    )
+    return None if row is None else period_from_row(row)
+
+
+def applicable_period(store: Store, member_id: int, instant: datetime) -> MembershipPeriod | None:
+    """The period that covers pricing at ``instant``: containing, not frozen."""
+    period = period_at(store, member_id, instant)
+    if period is None or frozen_at(store, period.id, instant):
+        return None
+    return period
+
+
+def coverage(
+    store: Store, *, member_id: int, instant: datetime, allowance: str, wanted: int
+) -> tuple[MembershipPeriod | None, int]:
+    """How much of ``wanted`` the member's allowance covers at ``instant``."""
+    if wanted <= 0:
+        return None, 0
+    period = applicable_period(store, member_id, instant)
+    if period is None:
+        return None, 0
+    remaining = allowance_balance(store, period.id, allowance)
+    return period, max(0, min(remaining, wanted))
+
+
+def list_periods(
+    store: Store,
+    *,
+    member_id: int | None = None,
+    status: str | None = None,
+    expiring_within_days: int | None = None,
+    at: datetime | None = None,
+) -> list[MembershipPeriod]:
+    clauses: list[str] = []
+    params: list[object] = []
+    if member_id is not None:
+        get_member(store, member_id)
+        clauses.append("member_id = ?")
+        params.append(member_id)
+    if status is not None:
+        if status not in PERIOD_STATUSES:
+            raise ValidationError(f"status must be one of {PERIOD_STATUSES}, got {status!r}")
+        clauses.append("status = ?")
+        params.append(status)
+    if expiring_within_days is not None:
+        if expiring_within_days < 0:
+            raise ValidationError("expiring_within_days must not be negative")
+        moment = second_precision(at or now_utc())
+        clauses.append("status = 'active' AND ends_at > ? AND ends_at <= ?")
+        params.extend(
+            [
+                format_instant(moment),
+                format_instant(moment + timedelta(days=expiring_within_days)),
+            ]
+        )
+    where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+    rows = store.all(f"SELECT * FROM membership_periods{where} ORDER BY ends_at, id", params)
+    return [period_from_row(row) for row in rows]
+
+
+def membership_status(
+    store: Store, member_id: int, *, at: datetime | None = None
+) -> dict[str, object]:
+    """Period, freeze state and remaining allowance for a member at ``at``."""
+    get_member(store, member_id)
+    moment = second_precision(at or now_utc())
+    period = period_at(store, member_id, moment)
+    if period is None:
+        return {
+            "member_id": member_id,
+            "at": format_instant(moment),
+            "period": None,
+            "frozen": False,
+            "remaining": {allowance: 0 for allowance in ALLOWANCES},
+            "days_left": 0,
+        }
+    remaining_seconds = int((period.window.end - moment).total_seconds())
+    return {
+        "member_id": member_id,
+        "at": format_instant(moment),
+        "period": period.to_dict(),
+        "frozen": frozen_at(store, period.id, moment),
+        "remaining": {
+            allowance: allowance_balance(store, period.id, allowance) for allowance in ALLOWANCES
+        },
+        "days_left": remaining_seconds // 86400,
+    }

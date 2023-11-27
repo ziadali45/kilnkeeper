@@ -46,6 +46,13 @@ Mutations require `--actor NAME`, recorded in the audit trail.
 - `billing charge|adjust|pay|balance|statement|charges|payments|void-charge|void-payment`
   — member ledger. Booking prices, cancellation fees and firing fees are
   charged automatically; balances are charges minus payments.
+- `plan add|list|retire` — membership plan templates (price, term,
+  included wheel minutes and firing units, freeze allowance).
+- `membership sell|renew|show|list|freeze|unfreeze|change-plan|cancel|allowance`
+  — membership periods. Wheel bookings and kiln load items draw on the
+  included allowance first and only the remainder is charged; freezes
+  pause coverage and extend the period; plan changes and cancellations
+  refund the unelapsed term pro rata.
 
 Run `kilnkeeper <command> --help` for the flags of any command. Booking
 and load windows are ISO-8601 datetimes with a timezone, for example

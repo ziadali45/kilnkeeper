@@ -6,6 +6,23 @@ source of truth and packaging reads it from there.
 
 ## Unreleased
 
+## 0.5.0 — 2026-12-27
+
+- Memberships: plan templates, sold periods with snapshotted terms, and
+  an append-only allowance ledger for included wheel minutes and firing
+  units. Wheel bookings and kiln load items draw on allowance first
+  (judged at the booking/load start, frozen periods do not cover) and
+  only the remainder is charged; early booking cancels and load
+  removals/cancellations release allowance, late cancels and no-shows
+  forfeit it.
+- Freezes pause coverage and extend the period end, capped by the plan;
+  freezing over already-covered bookings or loads is refused. Plan
+  changes and cancellations refund the unelapsed term pro rata as
+  sourced adjustments, with unused allowance carried over capped at the
+  new plan's grant.
+- `plan` and `membership` CLI commands; booking and load-item payloads
+  gain gross/covered amounts alongside the net price.
+
 ## 0.4.0 — 2026-12-27
 
 - Dev toolchain pinned with uv: `uv.lock` committed, one install story

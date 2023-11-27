@@ -54,9 +54,9 @@ branch = true
 source = ["kilnkeeper"]
 
 [tool.coverage.report]
-# Measured 92% branch coverage when the gate was introduced; ratchet up
-# as tests land, never down to make a red build green.
-fail_under = 92
+# Measured 93% branch coverage at 0.5.0; ratchet up as tests land,
+# never down to make a red build green.
+fail_under = 93
 show_missing = true
 
 [tool.mypy]
