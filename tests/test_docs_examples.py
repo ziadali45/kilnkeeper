@@ -37,6 +37,17 @@ def test_readme_quick_start_runs(tmp_path: Path, capsys: pytest.CaptureFixture[s
 def test_readme_documents_every_top_level_command() -> None:
     text = README.read_text(encoding="utf-8")
     documented = set(re.findall(r"^- `(\w+)", text, flags=re.MULTILINE))
-    commands = ("init", "member", "resource", "booking", "piece", "program", "load", "billing")
+    commands = (
+        "init",
+        "member",
+        "resource",
+        "booking",
+        "piece",
+        "program",
+        "load",
+        "billing",
+        "plan",
+        "membership",
+    )
     for command in commands:
         assert command in documented, f"README does not document `{command}`"
