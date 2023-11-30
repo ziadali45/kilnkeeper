@@ -2,6 +2,7 @@ import pytest
 
 from kilnkeeper.errors import ConflictError, InsufficientStockError, ValidationError
 from kilnkeeper.materials import (
+    adjust_stock,
     consume_material,
     create_material,
     list_materials,
@@ -10,6 +11,7 @@ from kilnkeeper.materials import (
     stock_balance_mg,
     stock_movements,
     stock_value_cents,
+    waste_stock,
 )
 from kilnkeeper.store import Store
 
@@ -111,3 +113,26 @@ def test_retired_material_cannot_be_purchased(memory_store: Store) -> None:
         record_purchase(memory_store, material.id, amount_mg=100, total_cost_cents=10, actor=ACTOR)
     with pytest.raises(ValidationError):
         record_purchase(memory_store, material.id, amount_mg=0, total_cost_cents=10, actor=ACTOR)
+
+
+def test_adjust_and_waste_require_notes_and_stay_non_negative(memory_store: Store) -> None:
+    silica = create_material(memory_store, name="Silica", actor=ACTOR)
+    record_purchase(memory_store, silica.id, amount_mg=10_000, total_cost_cents=100, actor=ACTOR)
+    with pytest.raises(ValidationError):
+        adjust_stock(memory_store, silica.id, amount_mg=-500, note=" ", actor=ACTOR)
+    with pytest.raises(ValidationError):
+        waste_stock(memory_store, silica.id, amount_mg=500, note="", actor=ACTOR)
+    movement = adjust_stock(memory_store, silica.id, amount_mg=-1000, note="stocktake", actor=ACTOR)
+    assert movement.value_cents == -10
+    assert stock_balance_mg(memory_store, silica.id) == 9000
+    assert stock_value_cents(memory_store, silica.id) == 90
+    wasted = waste_stock(memory_store, silica.id, amount_mg=9000, note="spilled", actor=ACTOR)
+    assert wasted.value_cents == -90
+    assert stock_balance_mg(memory_store, silica.id) == 0
+    assert stock_value_cents(memory_store, silica.id) == 0
+    with pytest.raises(InsufficientStockError):
+        adjust_stock(memory_store, silica.id, amount_mg=-1, note="stocktake", actor=ACTOR)
+    # Found stock with no cost basis enters at zero value.
+    adjust_stock(memory_store, silica.id, amount_mg=500, note="found a bag", actor=ACTOR)
+    assert stock_balance_mg(memory_store, silica.id) == 500
+    assert stock_value_cents(memory_store, silica.id) == 0

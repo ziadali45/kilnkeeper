@@ -352,3 +352,133 @@ def consume_material(
             source_id=source_id,
             note=note,
         )
+
+
+def _proportional_value_cents(value_cents: int, balance_mg: int, amount_mg: int) -> int:
+    """Signed share of inventory value for a signed stock change, half-up."""
+    if balance_mg <= 0 or value_cents == 0 or amount_mg == 0:
+        return 0
+    numerator = value_cents * amount_mg
+    if numerator >= 0:
+        return (2 * numerator + balance_mg) // (2 * balance_mg)
+    return -((2 * -numerator + balance_mg) // (2 * balance_mg))
+
+
+def adjust_stock(
+    store: Store, material_id: int, *, amount_mg: int, note: str, actor: str
+) -> StockMovement:
+    """Stocktake correction; signed, note mandatory, never below zero."""
+    actor = require_actor(actor)
+    if amount_mg == 0:
+        raise ValidationError("a stock adjustment of zero explains nothing; skip it")
+    if not note.strip():
+        raise ValidationError("a stock adjustment needs a note")
+    with store.transaction():
+        get_material(store, material_id)
+        balance = stock_balance_mg(store, material_id)
+        if balance + amount_mg < 0:
+            raise InsufficientStockError(
+                f"adjustment would take material {material_id} below zero",
+                details={
+                    "material_id": material_id,
+                    "available_mg": balance,
+                    "requested_mg": -amount_mg,
+                },
+            )
+        value_delta = _proportional_value_cents(
+            stock_value_cents(store, material_id), balance, amount_mg
+        )
+        movement = _record_movement(
+            store,
+            material_id=material_id,
+            kind="adjust",
+            amount_mg=amount_mg,
+            value_cents=value_delta,
+            actor=actor,
+            note=note,
+        )
+        store.audit(
+            actor=actor,
+            action="material.adjusted",
+            entity="material",
+            entity_id=material_id,
+            detail={"amount_mg": amount_mg, "note": note.strip()},
+        )
+        return movement
+
+
+def waste_stock(
+    store: Store, material_id: int, *, amount_mg: int, note: str, actor: str
+) -> StockMovement:
+    """Write off spilled/contaminated stock; note mandatory."""
+    actor = require_actor(actor)
+    if amount_mg <= 0:
+        raise ValidationError("waste amount must be greater than zero")
+    if not note.strip():
+        raise ValidationError("recording waste needs a note")
+    with store.transaction():
+        get_material(store, material_id)
+        balance = stock_balance_mg(store, material_id)
+        if amount_mg > balance:
+            raise InsufficientStockError(
+                f"material {material_id} has {balance} mg in stock, {amount_mg} mg requested",
+                details={
+                    "material_id": material_id,
+                    "available_mg": balance,
+                    "requested_mg": amount_mg,
+                },
+            )
+        value_delta = _proportional_value_cents(
+            stock_value_cents(store, material_id), balance, -amount_mg
+        )
+        movement = _record_movement(
+            store,
+            material_id=material_id,
+            kind="waste",
+            amount_mg=-amount_mg,
+            value_cents=value_delta,
+            actor=actor,
+            note=note,
+        )
+        store.audit(
+            actor=actor,
+            action="material.wasted",
+            entity="material",
+            entity_id=material_id,
+            detail={"amount_mg": amount_mg, "note": note.strip()},
+        )
+        return movement
+
+
+def return_stock(
+    store: Store, material_id: int, *, amount_mg: int, note: str, actor: str
+) -> StockMovement:
+    """Return unused dry material to stock, valued at the average cost."""
+    actor = require_actor(actor)
+    if amount_mg <= 0:
+        raise ValidationError("return amount must be greater than zero")
+    if not note.strip():
+        raise ValidationError("returning stock needs a note")
+    with store.transaction():
+        get_material(store, material_id)
+        balance = stock_balance_mg(store, material_id)
+        value_delta = _proportional_value_cents(
+            stock_value_cents(store, material_id), balance, amount_mg
+        )
+        movement = _record_movement(
+            store,
+            material_id=material_id,
+            kind="return",
+            amount_mg=amount_mg,
+            value_cents=value_delta,
+            actor=actor,
+            note=note,
+        )
+        store.audit(
+            actor=actor,
+            action="material.returned",
+            entity="material",
+            entity_id=material_id,
+            detail={"amount_mg": amount_mg, "note": note.strip()},
+        )
+        return movement
