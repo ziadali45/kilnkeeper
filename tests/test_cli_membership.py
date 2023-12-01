@@ -199,3 +199,156 @@ def test_membership_cli_errors(db: str, capsys: pytest.CaptureFixture[str]) -> N
         )
         == 2
     )
+
+
+def test_renew_change_cancel_and_unfreeze_via_cli(
+    db: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    capsys.readouterr()
+    for name, price in (("Monthly", "90.00"), ("Pro", "120.00")):
+        assert (
+            main(
+                [
+                    "--db",
+                    db,
+                    "plan",
+                    "add",
+                    "--name",
+                    name,
+                    "--price",
+                    price,
+                    "--period-days",
+                    "30",
+                    "--wheel-minutes",
+                    "600",
+                    "--max-freeze-days",
+                    "14",
+                    "--actor",
+                    "desk",
+                ]
+            )
+            == 0
+        )
+    capsys.readouterr()
+    assert main(["--db", db, "--json", "plan", "list"]) == 0
+    plans = json.loads(capsys.readouterr().out)
+    assert [plan["name"] for plan in plans] == ["Monthly", "Pro"]
+
+    assert (
+        main(
+            [
+                "--db",
+                db,
+                "--json",
+                "membership",
+                "sell",
+                "--member",
+                "1",
+                "--plan",
+                "1",
+                "--starts-at",
+                "2027-03-01T09:00:00Z",
+                "--actor",
+                "desk",
+            ]
+        )
+        == 0
+    )
+    period = json.loads(capsys.readouterr().out)
+    assert (
+        main(
+            [
+                "--db",
+                db,
+                "membership",
+                "freeze",
+                str(period["id"]),
+                "--from",
+                "2027-03-10T09:00:00Z",
+                "--to",
+                "2027-03-17T09:00:00Z",
+                "--reason",
+                "travel",
+                "--actor",
+                "desk",
+            ]
+        )
+        == 0
+    )
+    capsys.readouterr()
+    assert (
+        main(
+            [
+                "--db",
+                db,
+                "membership",
+                "unfreeze",
+                str(period["id"]),
+                "--actor",
+                "desk",
+            ]
+        )
+        == 0
+    )
+    capsys.readouterr()
+    assert (
+        main(
+            [
+                "--db",
+                db,
+                "--json",
+                "membership",
+                "change-plan",
+                str(period["id"]),
+                "--plan",
+                "2",
+                "--at",
+                "2027-03-11T09:00:00Z",
+                "--actor",
+                "desk",
+            ]
+        )
+        == 0
+    )
+    changed = json.loads(capsys.readouterr().out)
+    assert changed["plan_id"] == 2
+    assert (
+        main(
+            [
+                "--db",
+                db,
+                "--json",
+                "membership",
+                "renew",
+                "--member",
+                "1",
+                "--actor",
+                "desk",
+            ]
+        )
+        == 0
+    )
+    renewed = json.loads(capsys.readouterr().out)
+    assert renewed["window"]["start"] == changed["window"]["end"]
+    assert (
+        main(
+            [
+                "--db",
+                db,
+                "--json",
+                "membership",
+                "cancel",
+                str(renewed["id"]),
+                "--reason",
+                "moving",
+                "--at",
+                renewed["window"]["start"],
+                "--actor",
+                "desk",
+            ]
+        )
+        == 0
+    )
+    cancelled = json.loads(capsys.readouterr().out)
+    assert cancelled["status"] == "cancelled"
+    assert main(["--db", db, "plan", "retire", "1", "--actor", "desk"]) == 0

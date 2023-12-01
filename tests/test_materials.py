@@ -8,6 +8,7 @@ from kilnkeeper.materials import (
     list_materials,
     record_purchase,
     retire_material,
+    return_stock,
     stock_balance_mg,
     stock_movements,
     stock_value_cents,
@@ -136,3 +137,18 @@ def test_adjust_and_waste_require_notes_and_stay_non_negative(memory_store: Stor
     adjust_stock(memory_store, silica.id, amount_mg=500, note="found a bag", actor=ACTOR)
     assert stock_balance_mg(memory_store, silica.id) == 500
     assert stock_value_cents(memory_store, silica.id) == 0
+
+
+def test_return_stock_valued_at_average_cost(memory_store: Store) -> None:
+    silica = create_material(memory_store, name="Silica", actor=ACTOR)
+    record_purchase(memory_store, silica.id, amount_mg=10_000, total_cost_cents=100, actor=ACTOR)
+    consume_material(memory_store, silica.id, amount_mg=4000, actor=ACTOR)
+    movement = return_stock(
+        memory_store, silica.id, amount_mg=1000, note="unused dry mix", actor=ACTOR
+    )
+    assert movement.kind == "return"
+    assert movement.value_cents == 10
+    assert stock_balance_mg(memory_store, silica.id) == 7000
+    assert stock_value_cents(memory_store, silica.id) == 70
+    with pytest.raises(ValidationError):
+        return_stock(memory_store, silica.id, amount_mg=100, note=" ", actor=ACTOR)
