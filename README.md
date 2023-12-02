@@ -53,6 +53,8 @@ Mutations require `--actor NAME`, recorded in the audit trail.
   included allowance first and only the remainder is charged; freezes
   pause coverage and extend the period; plan changes and cancellations
   refund the unelapsed term pro rata.
+- `material add|list|purchase|adjust|waste|retire|stock` — glaze
+  materials with a milligram stock ledger and weighted-average valuation.
 
 Run `kilnkeeper <command> --help` for the flags of any command. Booking
 and load windows are ISO-8601 datetimes with a timezone, for example

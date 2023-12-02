@@ -347,4 +347,75 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
         "ALTER TABLE kiln_load_items ADD COLUMN membership_period_id INTEGER"
         " REFERENCES membership_periods(id)",
     ),
+    # 10: glaze materials, stock movements and recipes. Stock is tracked
+    # in milligrams and recipe percentages in basis points so both are
+    # exact integers; balances and inventory value are derived ledgers.
+    (
+        """
+        CREATE TABLE materials (
+            id INTEGER PRIMARY KEY,
+            name TEXT NOT NULL UNIQUE CHECK (length(trim(name)) > 0),
+            reorder_threshold_mg INTEGER NOT NULL DEFAULT 0
+                CHECK (reorder_threshold_mg >= 0),
+            hazard TEXT NOT NULL DEFAULT ''
+                CHECK (hazard IN ('', 'silica_dust', 'toxic', 'lead', 'cadmium')),
+            food_safe_blocker INTEGER NOT NULL DEFAULT 0
+                CHECK (food_safe_blocker IN (0, 1)),
+            status TEXT NOT NULL DEFAULT 'active'
+                CHECK (status IN ('active', 'retired')),
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """,
+        """
+        CREATE TABLE stock_movements (
+            id INTEGER PRIMARY KEY,
+            material_id INTEGER NOT NULL REFERENCES materials(id),
+            kind TEXT NOT NULL CHECK (kind IN
+                ('purchase', 'consume', 'adjust', 'waste', 'return')),
+            amount_mg INTEGER NOT NULL CHECK (amount_mg != 0),
+            value_cents INTEGER NOT NULL DEFAULT 0,
+            source_type TEXT,
+            source_id INTEGER,
+            note TEXT NOT NULL DEFAULT '',
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            CHECK ((source_type IS NULL) = (source_id IS NULL))
+        )
+        """,
+        "CREATE INDEX stock_movements_material_idx ON stock_movements (material_id, id)",
+        "CREATE UNIQUE INDEX stock_movements_source_idx"
+        " ON stock_movements (source_type, source_id, material_id)"
+        " WHERE source_type IS NOT NULL",
+        """
+        CREATE TABLE glaze_recipes (
+            id INTEGER PRIMARY KEY,
+            name TEXT NOT NULL CHECK (length(trim(name)) > 0),
+            version INTEGER NOT NULL CHECK (version >= 1),
+            supersedes_id INTEGER REFERENCES glaze_recipes(id),
+            cone_min TEXT NOT NULL DEFAULT '',
+            cone_max TEXT NOT NULL DEFAULT '',
+            surface TEXT NOT NULL DEFAULT ''
+                CHECK (surface IN ('', 'gloss', 'satin', 'matte', 'crystalline')),
+            food_safe INTEGER NOT NULL DEFAULT 0 CHECK (food_safe IN (0, 1)),
+            charge_markup_percent INTEGER NOT NULL DEFAULT 0
+                CHECK (charge_markup_percent >= 0),
+            notes TEXT NOT NULL DEFAULT '',
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            UNIQUE (name, version)
+        )
+        """,
+        """
+        CREATE TABLE glaze_recipe_ingredients (
+            id INTEGER PRIMARY KEY,
+            recipe_id INTEGER NOT NULL REFERENCES glaze_recipes(id),
+            material_id INTEGER NOT NULL REFERENCES materials(id),
+            role TEXT NOT NULL CHECK (role IN ('base', 'addition')),
+            basis_points INTEGER NOT NULL CHECK (basis_points > 0),
+            UNIQUE (recipe_id, material_id, role)
+        )
+        """,
+        "CREATE INDEX glaze_ingredients_recipe_idx ON glaze_recipe_ingredients (recipe_id)",
+    ),
 )

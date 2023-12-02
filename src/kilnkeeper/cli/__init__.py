@@ -18,6 +18,7 @@ from kilnkeeper import __version__
 from kilnkeeper.cli import (
     billing_cmds,
     booking_cmds,
+    glaze_cmds,
     kiln_cmds,
     member_cmds,
     membership_cmds,
@@ -37,6 +38,7 @@ _COMMAND_MODULES = (
     kiln_cmds,
     billing_cmds,
     membership_cmds,
+    glaze_cmds,
 )
 _SUBCOMMAND_ATTRS = (
     "member_command",
@@ -48,6 +50,7 @@ _SUBCOMMAND_ATTRS = (
     "billing_command",
     "plan_command",
     "membership_command",
+    "material_command",
 )
 
 
