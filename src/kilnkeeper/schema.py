@@ -418,4 +418,66 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
         """,
         "CREATE INDEX glaze_ingredients_recipe_idx ON glaze_recipe_ingredients (recipe_id)",
     ),
+    # 11: glaze batches, their volume ledger and piece applications.
+    # Remaining volume is derived: initial volume plus signed events.
+    (
+        """
+        CREATE TABLE glaze_batches (
+            id INTEGER PRIMARY KEY,
+            recipe_id INTEGER NOT NULL REFERENCES glaze_recipes(id),
+            dry_weight_mg INTEGER NOT NULL CHECK (dry_weight_mg > 0),
+            water_ml INTEGER NOT NULL DEFAULT 0 CHECK (water_ml >= 0),
+            initial_volume_ml INTEGER NOT NULL CHECK (initial_volume_ml > 0),
+            cost_cents INTEGER NOT NULL DEFAULT 0 CHECK (cost_cents >= 0),
+            specific_gravity_milli INTEGER
+                CHECK (specific_gravity_milli IS NULL OR specific_gravity_milli > 0),
+            status TEXT NOT NULL DEFAULT 'active'
+                CHECK (status IN ('active', 'depleted', 'discarded')),
+            mixed_by TEXT NOT NULL,
+            mixed_at TEXT NOT NULL,
+            expires_on TEXT,
+            discarded_at TEXT,
+            discard_reason TEXT
+        )
+        """,
+        "CREATE INDEX glaze_batches_recipe_idx ON glaze_batches (recipe_id, status, id)",
+        """
+        CREATE TABLE glaze_batch_events (
+            id INTEGER PRIMARY KEY,
+            batch_id INTEGER NOT NULL REFERENCES glaze_batches(id),
+            kind TEXT NOT NULL CHECK (kind IN
+                ('application', 'waste', 'adjust', 'water_added', 'discard')),
+            volume_ml INTEGER NOT NULL,
+            source_type TEXT,
+            source_id INTEGER,
+            note TEXT NOT NULL DEFAULT '',
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            CHECK ((source_type IS NULL) = (source_id IS NULL))
+        )
+        """,
+        "CREATE INDEX glaze_batch_events_batch_idx ON glaze_batch_events (batch_id, id)",
+        "CREATE UNIQUE INDEX glaze_batch_events_source_idx"
+        " ON glaze_batch_events (source_type, source_id)"
+        " WHERE source_type IS NOT NULL",
+        """
+        CREATE TABLE glaze_applications (
+            id INTEGER PRIMARY KEY,
+            piece_id INTEGER NOT NULL REFERENCES pieces(id),
+            batch_id INTEGER NOT NULL REFERENCES glaze_batches(id),
+            volume_ml INTEGER NOT NULL CHECK (volume_ml > 0),
+            coats INTEGER NOT NULL DEFAULT 1 CHECK (coats >= 1),
+            method TEXT NOT NULL DEFAULT 'dip'
+                CHECK (method IN ('dip', 'pour', 'brush', 'spray')),
+            cost_cents INTEGER NOT NULL DEFAULT 0 CHECK (cost_cents >= 0),
+            applied_by TEXT NOT NULL,
+            applied_at TEXT NOT NULL,
+            voided_at TEXT,
+            voided_by TEXT,
+            void_reason TEXT
+        )
+        """,
+        "CREATE INDEX glaze_applications_piece_idx ON glaze_applications (piece_id, id)",
+        "CREATE INDEX glaze_applications_batch_idx ON glaze_applications (batch_id, id)",
+    ),
 )
