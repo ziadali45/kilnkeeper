@@ -51,6 +51,7 @@ _SUBCOMMAND_ATTRS = (
     "plan_command",
     "membership_command",
     "material_command",
+    "glaze_command",
 )
 
 

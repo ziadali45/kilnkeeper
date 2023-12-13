@@ -8,11 +8,18 @@ cents. Money amounts go through the usual decimal parser.
 from __future__ import annotations
 
 import argparse
-import re
-from decimal import Decimal, InvalidOperation
 
-from kilnkeeper.cli.common import HandlerMap, SubParsers, add_actor
+from kilnkeeper.cli import batch_cmds
+from kilnkeeper.cli.common import HandlerMap, SubParsers, add_actor, parse_grams_to_mg
 from kilnkeeper.errors import ValidationError
+from kilnkeeper.glaze_reports import low_stock_report
+from kilnkeeper.glazes import (
+    SURFACES,
+    RecipeIngredient,
+    create_recipe,
+    list_recipes,
+    revise_recipe,
+)
 from kilnkeeper.materials import (
     HAZARDS,
     MATERIAL_STATUSES,
@@ -30,21 +37,6 @@ from kilnkeeper.materials import (
 from kilnkeeper.money import parse_cents
 from kilnkeeper.store import Store
 
-_GRAMS_RE = re.compile(r"^-?\d+(?:\.\d+)?$")
-
-
-def parse_grams_to_mg(raw: str, *, field: str = "grams") -> int:
-    text = raw.strip()
-    if not _GRAMS_RE.match(text):
-        raise ValidationError(f"{field} must be a plain decimal weight, got {raw!r}")
-    try:
-        milligrams = Decimal(text) * 1000
-    except InvalidOperation as exc:  # pragma: no cover - regex already guards
-        raise ValidationError(f"{field} is not a valid weight: {raw!r}") from exc
-    if milligrams != milligrams.to_integral_value():
-        raise ValidationError(f"{field} must not contain fractional milligrams: {raw!r}")
-    return int(milligrams)
-
 
 def register(sub: SubParsers) -> HandlerMap:
     material = sub.add_parser("material", help="glaze materials and stock")
@@ -59,6 +51,9 @@ def register(sub: SubParsers) -> HandlerMap:
 
     listing = commands.add_parser("list", help="list materials")
     listing.add_argument("--status", choices=MATERIAL_STATUSES)
+    listing.add_argument(
+        "--low-stock", action="store_true", help="only materials at/below reorder threshold"
+    )
 
     purchase = commands.add_parser("purchase", help="record a stock purchase")
     purchase.add_argument("material_id", type=int)
@@ -85,7 +80,26 @@ def register(sub: SubParsers) -> HandlerMap:
     stock = commands.add_parser("stock", help="balance, value and movements for a material")
     stock.add_argument("material_id", type=int)
 
-    return {
+    glaze = sub.add_parser("glaze", help="glaze recipes, batches and applications")
+    glaze_commands = glaze.add_subparsers(dest="glaze_command", required=True)
+
+    recipe_add = glaze_commands.add_parser("recipe-add", help="add a glaze recipe")
+    recipe_add.add_argument("--name", required=True)
+    _add_recipe_arguments(recipe_add)
+    add_actor(recipe_add)
+
+    recipe_revise = glaze_commands.add_parser(
+        "recipe-revise", help="create the next version of a recipe"
+    )
+    recipe_revise.add_argument("recipe_id", type=int)
+    _add_recipe_arguments(recipe_revise)
+    add_actor(recipe_revise)
+
+    recipe_list = glaze_commands.add_parser("recipe-list", help="list glaze recipes")
+    recipe_list.add_argument("--name")
+    recipe_list.add_argument("--latest-only", action="store_true")
+
+    handlers: HandlerMap = {
         ("material", "add"): _add,
         ("material", "list"): _list,
         ("material", "purchase"): _purchase,
@@ -93,7 +107,46 @@ def register(sub: SubParsers) -> HandlerMap:
         ("material", "waste"): _waste,
         ("material", "retire"): _retire,
         ("material", "stock"): _stock,
+        ("glaze", "recipe-add"): _recipe_add,
+        ("glaze", "recipe-revise"): _recipe_revise,
+        ("glaze", "recipe-list"): _recipe_list,
     }
+    handlers.update(batch_cmds.register_into(glaze_commands))
+    return handlers
+
+
+def _add_recipe_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--ingredient",
+        action="append",
+        required=True,
+        help="MATERIAL_ID:BASIS_POINTS or MATERIAL_ID:BASIS_POINTS:addition",
+    )
+    parser.add_argument("--cone-min", default="")
+    parser.add_argument("--cone-max", default="")
+    parser.add_argument("--surface", choices=SURFACES, default="")
+    parser.add_argument("--food-safe", action="store_true")
+    parser.add_argument("--charge-markup-percent", type=int, default=0)
+    parser.add_argument("--notes", default="")
+
+
+def parse_ingredient(raw: str) -> RecipeIngredient:
+    parts = raw.split(":")
+    if len(parts) not in (2, 3):
+        raise ValidationError(
+            f"ingredient must be MATERIAL_ID:BASIS_POINTS[:addition], got {raw!r}"
+        )
+    try:
+        material_id = int(parts[0])
+        basis_points = int(parts[1])
+    except ValueError as exc:
+        raise ValidationError(f"ingredient ids and basis points must be integers: {raw!r}") from exc
+    role = "base"
+    if len(parts) == 3:
+        if parts[2] != "addition":
+            raise ValidationError(f"ingredient role must be 'addition' when given: {raw!r}")
+        role = "addition"
+    return RecipeIngredient(material_id=material_id, role=role, basis_points=basis_points)
 
 
 def _add(store: Store, args: argparse.Namespace) -> object:
@@ -109,6 +162,8 @@ def _add(store: Store, args: argparse.Namespace) -> object:
 
 
 def _list(store: Store, args: argparse.Namespace) -> object:
+    if args.low_stock:
+        return [entry.to_dict() for entry in low_stock_report(store)]
     return [material.to_dict() for material in list_materials(store, status=args.status)]
 
 
@@ -157,3 +212,42 @@ def _stock(store: Store, args: argparse.Namespace) -> object:
         "value_cents": stock_value_cents(store, material.id),
         "movements": [movement.to_dict() for movement in stock_movements(store, material.id)],
     }
+
+
+def _recipe_add(store: Store, args: argparse.Namespace) -> object:
+    recipe = create_recipe(
+        store,
+        name=args.name,
+        ingredients=[parse_ingredient(raw) for raw in args.ingredient],
+        actor=args.actor,
+        cone_min=args.cone_min,
+        cone_max=args.cone_max,
+        surface=args.surface,
+        food_safe=args.food_safe,
+        charge_markup_percent=args.charge_markup_percent,
+        notes=args.notes,
+    )
+    return recipe.to_dict()
+
+
+def _recipe_revise(store: Store, args: argparse.Namespace) -> object:
+    recipe = revise_recipe(
+        store,
+        args.recipe_id,
+        ingredients=[parse_ingredient(raw) for raw in args.ingredient],
+        actor=args.actor,
+        cone_min=args.cone_min or None,
+        cone_max=args.cone_max or None,
+        surface=args.surface or None,
+        food_safe=True if args.food_safe else None,
+        charge_markup_percent=args.charge_markup_percent or None,
+        notes=args.notes or None,
+    )
+    return recipe.to_dict()
+
+
+def _recipe_list(store: Store, args: argparse.Namespace) -> object:
+    return [
+        recipe.to_dict()
+        for recipe in list_recipes(store, name=args.name, latest_only=args.latest_only)
+    ]
