@@ -10,9 +10,12 @@ stay in the domain modules.
 from __future__ import annotations
 
 import argparse
+import re
 from collections.abc import Callable
+from decimal import Decimal, InvalidOperation
 from typing import Protocol
 
+from kilnkeeper.errors import ValidationError
 from kilnkeeper.store import Store
 
 Handler = Callable[[Store, argparse.Namespace], object]
@@ -30,3 +33,20 @@ class SubParsers(Protocol):
 def add_actor(parser: argparse.ArgumentParser) -> None:
     """Every mutation names its actor for the audit trail."""
     parser.add_argument("--actor", required=True, help="who is performing this change")
+
+
+_GRAMS_RE = re.compile(r"^-?\d+(?:\.\d+)?$")
+
+
+def parse_grams_to_mg(raw: str, *, field: str = "grams") -> int:
+    """Parse decimal grams to exact milligrams; fractional mg refused."""
+    text = raw.strip()
+    if not _GRAMS_RE.match(text):
+        raise ValidationError(f"{field} must be a plain decimal weight, got {raw!r}")
+    try:
+        milligrams = Decimal(text) * 1000
+    except InvalidOperation as exc:  # pragma: no cover - regex already guards
+        raise ValidationError(f"{field} is not a valid weight: {raw!r}") from exc
+    if milligrams != milligrams.to_integral_value():
+        raise ValidationError(f"{field} must not contain fractional milligrams: {raw!r}")
+    return int(milligrams)
