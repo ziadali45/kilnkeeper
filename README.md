@@ -54,7 +54,13 @@ Mutations require `--actor NAME`, recorded in the audit trail.
   pause coverage and extend the period; plan changes and cancellations
   refund the unelapsed term pro rata.
 - `material add|list|purchase|adjust|waste|retire|stock` — glaze
-  materials with a milligram stock ledger and weighted-average valuation.
+  materials with a milligram stock ledger and weighted-average valuation;
+  `material list --low-stock` reports reorder needs with days of cover.
+- `glaze recipe-add|recipe-revise|recipe-list|mix|batch-list|batch-show|batch-water|batch-adjust|batch-waste|batch-discard|batch-extend-expiry|apply|applications|void-application`
+  — versioned glaze recipes in exact basis points, batches mixed
+  atomically from material stock, a derived batch volume ledger, and
+  applications to bisque-fired pieces with per-piece cost tracking
+  (`piece cost`). Recipes may charge members cost plus a markup.
 
 Run `kilnkeeper <command> --help` for the flags of any command. Booking
 and load windows are ISO-8601 datetimes with a timezone, for example
