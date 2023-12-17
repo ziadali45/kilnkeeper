@@ -6,6 +6,17 @@ source of truth and packaging reads it from there.
 
 ## Unreleased
 
+## 0.6.0 — 2026-12-27
+
+- Glazes and materials: versioned recipes in exact basis points (base
+  sums to 10000, additions over-and-above, food-safe blocker refusal),
+  batches mixed atomically from milligram stock with largest-remainder
+  allocation and weighted-average cost, a derived batch volume ledger
+  (water top-ups, measurement adjustment, waste, discard, expiry), and
+  applications to bisque-fired pieces with optional per-recipe markup
+  charging. Piece cost read model and low-stock report with days of
+  cover. `glaze` CLI commands, `material list --low-stock`, `piece cost`.
+
 ## 0.5.0 — 2026-12-27
 
 - Memberships: plan templates, sold periods with snapshotted terms, and

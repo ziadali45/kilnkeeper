@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 
 from kilnkeeper.cli.common import HandlerMap, SubParsers, add_actor
+from kilnkeeper.glaze_reports import piece_cost
 from kilnkeeper.pieces import (
     STATES,
     create_piece,
@@ -48,6 +49,9 @@ def register(sub: SubParsers) -> HandlerMap:
 
     commands.add_parser("counts", help="count pieces by lifecycle state")
 
+    cost = commands.add_parser("cost", help="glaze and firing cost of one piece")
+    cost.add_argument("piece_id", type=int)
+
     return {
         ("piece", "create"): _create,
         ("piece", "list"): _list,
@@ -55,6 +59,7 @@ def register(sub: SubParsers) -> HandlerMap:
         ("piece", "transition"): _transition,
         ("piece", "history"): _history,
         ("piece", "counts"): _counts,
+        ("piece", "cost"): _cost,
     }
 
 
@@ -91,3 +96,7 @@ def _history(store: Store, args: argparse.Namespace) -> object:
 
 def _counts(store: Store, args: argparse.Namespace) -> object:
     return state_counts(store)
+
+
+def _cost(store: Store, args: argparse.Namespace) -> object:
+    return piece_cost(store, args.piece_id).to_dict()

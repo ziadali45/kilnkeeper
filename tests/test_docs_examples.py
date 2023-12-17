@@ -49,6 +49,7 @@ def test_readme_documents_every_top_level_command() -> None:
         "plan",
         "membership",
         "material",
+        "glaze",
     )
     for command in commands:
         assert command in documented, f"README does not document `{command}`"
