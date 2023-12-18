@@ -56,6 +56,28 @@ def _covered_inside(store: Store, period_id: int, window: Window) -> dict[str, l
     }
 
 
+def _refuse_future_covered(
+    store: Store, period: MembershipPeriod, effective: datetime, *, action: str
+) -> None:
+    """Refuse cancel/change while future covered usage would stay free.
+
+    The refund buys back the unelapsed term; bookings and load items
+    already priced with this period's allowance would otherwise keep
+    their coverage at net zero on top of the refund. The desk cancels
+    or moves them first, exactly as with a freeze.
+    """
+    start = max(effective, period.window.start)
+    if start >= period.window.end:
+        return
+    covered = _covered_inside(store, period.id, Window(start, period.window.end))
+    if covered["booking_ids"] or covered["load_item_ids"]:
+        raise ConflictError(
+            f"cannot {action} period {period.id}: covered bookings or kiln loads"
+            " start after the effective instant; cancel or move them first",
+            details=covered,  # type: ignore[arg-type]
+        )
+
+
 def freeze_period(
     store: Store,
     period_id: int,
@@ -253,6 +275,7 @@ def change_plan(
         new_plan = get_plan(store, new_plan_id)
         if new_plan.status != "active":
             raise ConflictError(f"plan {new_plan_id} is retired and cannot be sold")
+        _refuse_future_covered(store, period, effective, action="change")
         unused = {
             allowance: max(0, allowance_balance(store, period_id, allowance))
             for allowance in ALLOWANCES
@@ -322,8 +345,10 @@ def cancel_period(
     The refund is the unelapsed term's price share, reduced by the value
     of allowance consumed beyond the elapsed fraction — a member who used
     most of the included minutes in the first week does not also get most
-    of the money back. Consumption already recorded stands; the period
-    simply stops covering new bookings and loads.
+    of the money back. Consumption already recorded stands. Future
+    covered bookings or load items refuse the cancellation outright:
+    they were priced with this period's allowance and would otherwise
+    stay free on top of the refund.
     """
     actor = require_actor(actor)
     cleaned = reason.strip()
@@ -338,6 +363,7 @@ def cancel_period(
             raise StateTransitionError(f"period {period_id} has already expired")
         if _already_refunded(store, period_id):
             raise ConflictError(f"period {period_id} already had a refund adjustment")
+        _refuse_future_covered(store, period, effective, action="cancel")
         total_seconds = int((period.window.end - period.window.start).total_seconds())
         elapsed_seconds = int((effective - period.window.start).total_seconds())
         elapsed = Fraction(max(0, elapsed_seconds), total_seconds)
