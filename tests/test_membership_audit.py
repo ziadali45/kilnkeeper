@@ -6,11 +6,11 @@ from datetime import datetime, timezone
 
 import pytest
 
-from kilnkeeper.bookings import cancel_booking, create_booking
-from kilnkeeper.errors import ConflictError
+from kilnkeeper.bookings import cancel_booking, complete_booking, create_booking
+from kilnkeeper.errors import ConflictError, ValidationError
 from kilnkeeper.loads import add_piece_to_load, cancel_load, plan_load
 from kilnkeeper.members import create_member
-from kilnkeeper.membership_changes import cancel_period, change_plan
+from kilnkeeper.membership_changes import cancel_period, change_plan, freeze_period
 from kilnkeeper.membership_plans import create_plan
 from kilnkeeper.memberships import get_period, sell_period
 from kilnkeeper.pieces import create_piece, transition_piece
@@ -156,3 +156,48 @@ def test_cancel_refused_with_future_covered_load_item(
         ).status
         == "cancelled"
     )
+
+
+def test_freeze_in_the_past_refused(memory_store: Store, studio: dict[str, int]) -> None:
+    with pytest.raises(ValidationError):
+        freeze_period(
+            memory_store,
+            studio["period"],
+            Window(at(5), at(15)),
+            reason="holiday",
+            actor=ACTOR,
+            at=at(20),
+        )
+    # The period end must not have moved.
+    assert get_period(memory_store, studio["period"]).window.end == at(31)
+
+
+def test_freeze_starting_exactly_now_allowed(memory_store: Store, studio: dict[str, int]) -> None:
+    freeze = freeze_period(
+        memory_store,
+        studio["period"],
+        Window(at(10), at(17)),
+        reason="holiday",
+        actor=ACTOR,
+        at=at(10),
+    )
+    assert freeze.window.start == at(10)
+    # Seven frozen days extend the period end by seven days.
+    assert get_period(memory_store, studio["period"]).window.end.day == 7
+
+
+def test_freeze_over_completed_covered_booking_refused(
+    memory_store: Store, studio: dict[str, int]
+) -> None:
+    booking_id = covered_booking(memory_store, studio)
+    complete_booking(memory_store, booking_id, actor=ACTOR)
+    with pytest.raises(ConflictError) as caught:
+        freeze_period(
+            memory_store,
+            studio["period"],
+            Window(at(9), at(16)),
+            reason="holiday",
+            actor=ACTOR,
+            at=at(3),
+        )
+    assert caught.value.details["booking_ids"] == [booking_id]
