@@ -35,18 +35,35 @@ from kilnkeeper.store import Store
 from kilnkeeper.timewin import Window, format_instant, now_utc
 
 
-def _covered_inside(store: Store, period_id: int, window: Window) -> dict[str, list[int]]:
-    """Confirmed covered bookings / active covered load items starting inside."""
+def _covered_inside(
+    store: Store, period_id: int, window: Window, *, include_completed: bool = False
+) -> dict[str, list[int]]:
+    """Covered bookings / load items starting inside the window.
+
+    By default only live usage counts (confirmed bookings, active
+    loads). ``include_completed`` also counts usage already enjoyed,
+    which a freeze must never retroactively cover.
+    """
     start, end = format_instant(window.start), format_instant(window.end)
+    # Status lists are closed literals chosen here, never caller input;
+    # every value that varies is a bound parameter below.
+    booking_statuses = (
+        "('confirmed', 'completed', 'no_show')" if include_completed else "('confirmed')"
+    )
+    load_states = (
+        "('planned', 'firing', 'cooling', 'unloaded')"
+        if include_completed
+        else "('planned', 'firing', 'cooling')"
+    )
     bookings = store.all(
         "SELECT id FROM bookings WHERE membership_period_id = ? AND covered_minutes > 0"
-        " AND status = 'confirmed' AND starts_at >= ? AND starts_at < ? ORDER BY id",
+        f" AND status IN {booking_statuses} AND starts_at >= ? AND starts_at < ? ORDER BY id",
         (period_id, start, end),
     )
     items = store.all(
         "SELECT i.id AS id FROM kiln_load_items i JOIN kiln_loads l ON l.id = i.load_id"
         " WHERE i.membership_period_id = ? AND i.covered_units > 0"
-        " AND l.state IN ('planned', 'firing', 'cooling')"
+        f" AND l.state IN {load_states}"
         " AND l.starts_at >= ? AND l.starts_at < ? ORDER BY i.id",
         (period_id, start, end),
     )
@@ -85,12 +102,26 @@ def freeze_period(
     *,
     reason: str,
     actor: str,
+    at: datetime | None = None,
 ) -> MembershipFreeze:
+    """Freeze a future window; retroactive freezes are refused.
+
+    A freeze declared after the fact would extend the period for time
+    the member already had available — up to the whole freeze
+    allowance for free — so the window must start at or after ``at``
+    (default: now), and must not contain covered usage already enjoyed.
+    """
     actor = require_actor(actor)
     cleaned = reason.strip()
     if not cleaned:
         raise ValidationError("a freeze needs a reason")
+    moment = second_precision(at or now_utc())
     window = Window(second_precision(window.start), second_precision(window.end))
+    if window.start < moment:
+        raise ValidationError(
+            "a freeze must start in the future; retroactive freezes are refused",
+            details={"freeze_start": format_instant(window.start), "at": format_instant(moment)},
+        )
     with store.transaction():
         period = get_period(store, period_id)
         if period.status != "active":
@@ -121,7 +152,7 @@ def freeze_period(
                     "already_frozen_days": frozen_so_far.days,
                 },
             )
-        covered = _covered_inside(store, period_id, window)
+        covered = _covered_inside(store, period_id, window, include_completed=True)
         if covered["booking_ids"] or covered["load_item_ids"]:
             raise ConflictError(
                 "covered bookings or kiln loads start inside the freeze window;"
