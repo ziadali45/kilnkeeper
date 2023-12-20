@@ -6,6 +6,13 @@ source of truth and packaging reads it from there.
 
 ## Unreleased
 
+## 0.6.1 — 2026-12-27
+
+- Membership audit fixes: cancelling or changing a membership is
+  refused while future covered bookings or kiln load items would stay
+  free on top of the refund; freezes must start in the future and
+  cannot cover usage already enjoyed.
+
 ## 0.6.0 — 2026-12-27
 
 - Glazes and materials: versioned recipes in exact basis points (base
