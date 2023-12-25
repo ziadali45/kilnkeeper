@@ -1,0 +1,247 @@
+# Command reference
+
+Every leaf command, grouped by area. `kilnkeeper <command> --help` and
+`kilnkeeper <command> <subcommand> --help` print the authoritative flag
+list; this document explains what each command does and the rules behind
+it. There are 73 leaf commands including `init`.
+
+## Global form
+
+```text
+kilnkeeper [--db PATH] [--json] <command> [<subcommand>] [arguments]
+kilnkeeper --version
+```
+
+- `--db PATH` — studio database file (default `kilnkeeper.db`). It must
+  exist for every command except `init`, which creates it (mode `0600`)
+  and migrates it to the current schema.
+- `--json` — emit JSON instead of text. Errors are emitted as
+  `{"error": {"code": ..., "message": ..., "details": {...}}}` on stderr.
+- `--actor NAME` — required on every mutation, recorded in the audit
+  trail. Attribution, not authentication (see `SECURITY.md`).
+- Money arguments are decimal strings (`12.50`); fractional cents are
+  refused. Weights are decimal grams; fractional milligrams are refused.
+  Datetimes are ISO-8601 with a timezone (`2027-03-02T10:00:00Z`); naive
+  datetimes are refused. Windows are half-open: a booking ending at
+  12:00 and another starting at 12:00 do not conflict.
+
+## Exit codes and error codes
+
+| Exit | Meaning | Error codes |
+|---|---|---|
+| 0 | Answered | — |
+| 1 | Negative or partial answer | `conflict`, `not_found`, `invalid_state_transition`, `insufficient_stock`, `insufficient_allowance` |
+| 2 | Unusable input or environment | `validation_error`, `unknown_field`, `environment_error`, argument-parsing failures |
+
+## `init`
+
+Create the database if it does not exist and migrate it to the current
+schema. Safe to run again; reports the schema version.
+
+## `member`
+
+- `member add --name NAME --email EMAIL [--phone PHONE] --actor ACTOR` —
+  add a member. Email is unique and stored lower-cased; a duplicate is a
+  `conflict` naming the existing member id.
+- `member list [--status active|paused|left] [--search TEXT]` — list
+  members, optionally filtered; search matches name or email literally
+  (LIKE wildcards in the input are escaped).
+- `member show MEMBER_ID` — one member.
+- `member status MEMBER_ID STATUS --actor ACTOR` — set
+  `active`/`paused`/`left`. Members are never deleted; leaving is a
+  status, so history keeps pointing at them.
+
+## `resource`
+
+- `resource add --kind wheel|kiln|shelf|table|room --name NAME
+  [--capacity N] [--max-temp-c N] [--hourly-rate AMOUNT]
+  [--setup-minutes N] [--cleanup-minutes N] --actor ACTOR` — a wheel
+  seats exactly one; a kiln must declare its maximum temperature and
+  only kilns may; names are unique per kind.
+- `resource list [--kind KIND] [--status STATUS]` — list resources.
+
+Resource status changes and maintenance windows exist in the domain but
+have no CLI commands yet.
+
+## `booking`
+
+- `booking create --member ID --resource ID --start ISO --end ISO
+  [--quantity N] --actor ACTOR` — conflict-checked reservation. The
+  member must be active, the resource in service; setup/cleanup buffers
+  widen the window; capacity is peak concurrency, not a sum;
+  maintenance blocks the buffered window; a member cannot hold two
+  hands-on bookings (wheel/table/room) at once. Price is the hourly
+  rate prorated per minute; membership allowance covers first and only
+  the remainder is charged. The payload carries gross price, covered
+  minutes and net price.
+- `booking list [--member ID] [--resource ID] [--status STATUS]` —
+  list bookings.
+- `booking show BOOKING_ID` — one booking.
+- `booking cancel BOOKING_ID --actor ACTOR` — cancel a confirmed
+  booking. The price charge is voided; cancelling inside 24 hours of
+  the start keeps a 50% fee on the net price. Covered allowance is
+  released on an early cancel and forfeited on a late one.
+- `booking complete BOOKING_ID [--no-show] --actor ACTOR` — mark a
+  confirmed booking completed or no-show (no-show forfeits allowance).
+
+## `piece`
+
+- `piece create --member ID --title TITLE --clay-body BODY
+  --weight-grams N [--shelf-units N] [--shelf ID] --actor ACTOR` —
+  register a newly thrown piece.
+- `piece list [--member ID] [--state STATE]` — list pieces.
+- `piece show PIECE_ID` — one piece.
+- `piece transition PIECE_ID STATE [--note TEXT] --actor ACTOR` — move
+  along the lifecycle: `thrown → drying → trimmed → bisque_queued →
+  bisque_fired → glazing → glaze_queued → glaze_fired → ready →
+  picked_up`, with `cracked`/`discarded` exits. Illegal moves are
+  `invalid_state_transition` with the allowed next states. A piece
+  inside a kiln load cannot be moved by hand.
+- `piece history PIECE_ID` — every state change with actor and note.
+- `piece counts` — pieces per lifecycle state.
+- `piece cost PIECE_ID` — glaze cost, glaze charged, and gross/net
+  firing fees for one piece.
+
+## `program`
+
+- `program create --name NAME --kind bisque|glaze --target-temp-c N
+  --ramp-c-per-hour N [--hold-minutes N] [--cool-minutes N]
+  [--fee-per-unit AMOUNT] --actor ACTOR` — a firing program; duration
+  is derived from ramp, hold and cooling.
+- `program list [--kind KIND]` — list programs.
+
+## `load`
+
+- `load plan --kiln ID --program ID --start ISO --end ISO --actor
+  ACTOR` — plan a kiln load. The program's target temperature must not
+  exceed the kiln's rating, the window must fit the program, and the
+  kiln must be free (other loads, bookings and maintenance included).
+- `load list [--kiln ID] [--state STATE]` — list loads with item counts
+  and used shelf units.
+- `load show LOAD_ID` / `load items LOAD_ID` — one load / its pieces.
+- `load add-piece LOAD_ID PIECE_ID --actor ACTOR` — add a piece in the
+  state the program accepts (`trimmed` for bisque, `glazing` for
+  glaze); capacity is shelf units; firing allowance is reserved and
+  the net fee computed here.
+- `load remove-piece LOAD_ID PIECE_ID --actor ACTOR` — remove a piece
+  from a planned load, releasing its allowance.
+- `load start LOAD_ID --actor ACTOR` — start firing (empty loads are
+  refused). `load cool LOAD_ID --actor ACTOR` — move to cooling.
+- `load unload LOAD_ID [--outcome PIECE_ID=ok|cracked|melted|underfired
+  ...] --actor ACTOR` — unload a cooled kiln: pieces move to their
+  fired state (or `cracked`), net firing fees are charged to owners.
+- `load cancel LOAD_ID --actor ACTOR` — cancel a planned load, handing
+  every piece back to its pre-queue state and releasing allowance.
+
+## `billing`
+
+- `billing charge --member ID --amount AMOUNT --description TEXT
+  --actor ACTOR` — manual charge.
+- `billing adjust --member ID --amount ±AMOUNT --description TEXT
+  --actor ACTOR` — signed adjustment (the only negative charge kind).
+- `billing pay --member ID --amount AMOUNT
+  [--method cash|card|transfer|other] [--reference TEXT] --actor
+  ACTOR` — record a payment.
+- `billing balance MEMBER_ID` — charges minus payments, voided excluded.
+- `billing statement MEMBER_ID` — chronological ledger with running
+  balance.
+- `billing charges MEMBER_ID [--include-voided]` /
+  `billing payments MEMBER_ID [--include-voided]` — ledger entries.
+- `billing void-charge ID --reason TEXT --actor ACTOR` /
+  `billing void-payment ID --reason TEXT --actor ACTOR` — void with a
+  reason; entries are never deleted.
+
+Booking prices, cancellation fees, firing fees, membership fees and
+glaze markup charges are raised automatically as sourced charges, so a
+retried operation never bills twice.
+
+## `plan` and `membership`
+
+- `plan add --name NAME --price AMOUNT --period-days N
+  [--wheel-minutes N] [--firing-units N] [--max-freeze-days N]
+  [--grace-days N] --actor ACTOR` — a plan template. Terms are
+  snapshotted into each sold period, so editing plans never rewrites
+  what a member bought.
+- `plan list [--status STATUS]` / `plan retire PLAN_ID --actor ACTOR`.
+- `membership sell --member ID --plan ID [--starts-at ISO] --actor
+  ACTOR` — sell a period: fee charged, allowance granted. Overlapping
+  periods and members who have left are refused.
+- `membership renew --member ID [--plan ID] [--starts-at ISO] --actor
+  ACTOR` — renew from the previous period's end.
+- `membership show --member ID [--at ISO]` — the period covering an
+  instant, with remaining allowance.
+- `membership list [--member ID] [--expiring-within-days N]` — periods.
+- `membership freeze PERIOD_ID --from ISO --to ISO --reason TEXT
+  --actor ACTOR` — pause coverage and extend the end by the frozen
+  length, capped by the plan. The window must start in the future,
+  lie inside the period, and contain no covered usage.
+- `membership unfreeze PERIOD_ID --actor ACTOR` — lift a freeze early;
+  the end re-truncates.
+- `membership change-plan PERIOD_ID --plan ID [--at ISO] --actor
+  ACTOR` — truncate the old period, refund the unelapsed term, start
+  the new plan, carry unused allowance capped at the new grant.
+- `membership cancel PERIOD_ID --reason TEXT [--at ISO] --actor
+  ACTOR` — cancel with a prorated refund reduced by excess allowance
+  consumption, floored at zero.
+- `membership allowance PERIOD_ID` — the allowance ledger and balances.
+
+Cancel and change-plan are refused while future covered bookings or
+load items exist; cancel or move those first.
+
+## `material`
+
+- `material add --name NAME [--reorder-grams G] [--hazard HAZARD]
+  [--food-safe-blocker] --actor ACTOR` — lead/cadmium hazards imply the
+  food-safe blocker.
+- `material list [--status STATUS] [--low-stock]` — list materials, or
+  the low-stock report (balance, threshold, days of cover).
+- `material purchase ID --grams G --cost AMOUNT --actor ACTOR` —
+  record stock in at a total cost; valuation is weighted average.
+- `material adjust ID --grams ±G --note TEXT --actor ACTOR` —
+  stocktake correction; never below zero.
+- `material waste ID --grams G --note TEXT --actor ACTOR` — write off
+  spilled/contaminated stock.
+- `material retire ID --actor ACTOR` — retire a material (existing
+  recipes and batches are unaffected).
+- `material stock ID` — balance, inventory value and movements.
+
+## `glaze`
+
+- `glaze recipe-add --name NAME --ingredient MATERIAL_ID:BASIS_POINTS
+  [--ingredient MATERIAL_ID:BASIS_POINTS:addition ...] [--cone-min C]
+  [--cone-max C] [--surface gloss|satin|matte|crystalline]
+  [--food-safe] [--charge-markup-percent N] [--notes TEXT] --actor
+  ACTOR` — base ingredients must sum to exactly 10000 basis points;
+  additions are over-and-above. A food-safe recipe cannot contain
+  blocker materials.
+- `glaze recipe-revise RECIPE_ID --ingredient ... [options] --actor
+  ACTOR` — create the next version; the old version is untouched and
+  only the latest version can be revised.
+- `glaze recipe-list [--name NAME] [--latest-only]` — list recipes
+  with ingredients.
+- `glaze mix RECIPE_ID --dry-grams G --volume-ml N [--water-ml N]
+  [--specific-gravity 1.450] [--expires-on DATE] --actor ACTOR` — mix
+  a batch: exact milligram allocation, all ingredients pre-checked,
+  stock consumed atomically, batch cost recorded.
+- `glaze batch-list [--status active|depleted|discarded]` /
+  `glaze batch-show BATCH_ID` — batches; show includes volume events.
+- `glaze batch-water BATCH_ID --ml N [--specific-gravity S]
+  [--note TEXT] --actor ACTOR` — top up with water.
+- `glaze batch-adjust BATCH_ID --measured-ml N --note TEXT --actor
+  ACTOR` — correct the ledger to a measured volume.
+- `glaze batch-waste BATCH_ID --ml N --note TEXT --actor ACTOR` —
+  write off spilled/contaminated glaze.
+- `glaze batch-discard BATCH_ID --reason TEXT --actor ACTOR` —
+  discard, writing off the remainder.
+- `glaze batch-extend-expiry BATCH_ID --expires-on DATE --note TEXT
+  --actor ACTOR` — extend expiry with the reason on record.
+- `glaze apply --piece ID --batch ID --ml N [--coats N]
+  [--method dip|pour|brush|spray] --actor ACTOR` — apply glaze to
+  bisque-fired ware; first application moves the piece to `glazing`.
+  Expired or short batches are refused. Recipes with a markup charge
+  the piece owner cost plus markup.
+- `glaze applications [--piece ID] [--batch ID] [--include-voided]` —
+  list applications.
+- `glaze void-application ID --reason TEXT --actor ACTOR` — void a
+  mis-recorded application before the piece is queued; its charge is
+  voided, volume is not returned to the bucket.
