@@ -8,9 +8,11 @@ from pathlib import Path
 
 import pytest
 
-from kilnkeeper.cli import main
+from kilnkeeper.cli import build_parser, main
 
-README = Path(__file__).resolve().parent.parent / "README.md"
+ROOT = Path(__file__).resolve().parent.parent
+README = ROOT / "README.md"
+COMMAND_REFERENCE = ROOT / "docs" / "command-reference.md"
 
 
 def quick_start_commands() -> list[list[str]]:
@@ -53,3 +55,14 @@ def test_readme_documents_every_top_level_command() -> None:
     )
     for command in commands:
         assert command in documented, f"README does not document `{command}`"
+
+
+def test_command_reference_covers_every_leaf_command() -> None:
+    text = COMMAND_REFERENCE.read_text(encoding="utf-8")
+    _parser, handlers = build_parser()
+    missing = [
+        f"{command} {subcommand}".strip()
+        for command, subcommand in handlers
+        if f"`{command} {subcommand}".strip() not in text and f"`{command}`" not in text
+    ]
+    assert missing == []
