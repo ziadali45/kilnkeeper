@@ -6,6 +6,12 @@ source of truth and packaging reads it from there.
 
 ## Unreleased
 
+## 0.6.2 — 2026-12-27
+
+- Documentation: architecture, a command reference covering every leaf
+  command (pinned to the parser by a test), an operations runbook, and
+  a contributing guide. README links the set.
+
 ## 0.6.1 — 2026-12-27
 
 - Membership audit fixes: cancelling or changing a membership is

@@ -66,6 +66,18 @@ Run `kilnkeeper <command> --help` for the flags of any command. Booking
 and load windows are ISO-8601 datetimes with a timezone, for example
 `2027-03-02T10:00:00Z`.
 
+## Documentation
+
+- [Command reference](docs/command-reference.md) — every leaf command,
+  its flags, rules and error codes.
+- [Architecture](docs/architecture.md) — layering, transactions,
+  ledgers, and the deliberate no-server/no-telemetry decisions.
+- [Runbook](docs/runbook.md) — backup, restore, upgrade and incident
+  handling at the studio desk.
+- [Contributing](CONTRIBUTING.md) — setup, the quality gate, and
+  commit/release conventions.
+- [Security](SECURITY.md) — the local threat model.
+
 ## Development
 
 ```bash
