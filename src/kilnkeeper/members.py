@@ -13,7 +13,8 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import date
 
-from kilnkeeper.errors import ConflictError, NotFoundError, ValidationError, require_actor
+from kilnkeeper.errors import ConflictError, ValidationError, require_actor
+from kilnkeeper.query import ClauseBuilder, get_or_404
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import format_instant, now_utc
 
@@ -78,10 +79,7 @@ def clean_name(raw: str) -> str:
 
 
 def get_member(store: Store, member_id: int) -> Member:
-    row = store.one("SELECT * FROM members WHERE id = ?", (member_id,))
-    if row is None:
-        raise NotFoundError(f"no member with id {member_id}", details={"member_id": member_id})
-    return _from_row(row)
+    return _from_row(get_or_404(store, "member", member_id))
 
 
 def find_member_by_email(store: Store, email: str) -> Member | None:
@@ -180,17 +178,10 @@ def update_member_contact(
 def list_members(
     store: Store, *, status: str | None = None, search: str | None = None
 ) -> list[Member]:
-    clauses: list[str] = []
-    params: list[object] = []
-    if status is not None:
-        if status not in STATUSES:
-            raise ValidationError(f"status must be one of {STATUSES}, got {status!r}")
-        clauses.append("status = ?")
-        params.append(status)
+    builder = ClauseBuilder().choice("status", status, STATUSES)
     if search:
-        clauses.append("(name LIKE ? ESCAPE '\\' OR email LIKE ? ESCAPE '\\')")
         pattern = "%" + search.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
-        params.extend([pattern, pattern])
-    where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
-    rows = store.all(f"SELECT * FROM members{where} ORDER BY name COLLATE NOCASE, id", params)
+        builder.raw("(name LIKE ? ESCAPE '\\' OR email LIKE ? ESCAPE '\\')", pattern, pattern)
+    sql = f"SELECT * FROM members{builder.where()} ORDER BY name COLLATE NOCASE, id"
+    rows = store.all(sql, builder.params)
     return [_from_row(row) for row in rows]
