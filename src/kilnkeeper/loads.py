@@ -101,11 +101,17 @@ class LoadItem:
 
 def _load_from_row(store: Store, row: sqlite3.Row) -> KilnLoad:
     load_id = int(row["id"])
-    totals = store.one(
-        "SELECT COUNT(*) AS n, COALESCE(SUM(shelf_units), 0) AS units"
-        " FROM kiln_load_items WHERE load_id = ?",
-        (load_id,),
-    )
+    if "item_count" in set(row.keys()):
+        item_count = int(row["item_count"])
+        used_units = int(row["used_units"])
+    else:
+        totals = store.one(
+            "SELECT COUNT(*) AS n, COALESCE(SUM(shelf_units), 0) AS units"
+            " FROM kiln_load_items WHERE load_id = ?",
+            (load_id,),
+        )
+        item_count = int(totals["n"]) if totals else 0
+        used_units = int(totals["units"]) if totals else 0
     return KilnLoad(
         id=load_id,
         kiln_resource_id=int(row["kiln_resource_id"]),
@@ -113,8 +119,8 @@ def _load_from_row(store: Store, row: sqlite3.Row) -> KilnLoad:
         window=Window(parse_instant(str(row["starts_at"])), parse_instant(str(row["ends_at"]))),
         state=str(row["state"]),
         created_by=str(row["created_by"]),
-        item_count=int(totals["n"]) if totals else 0,
-        used_units=int(totals["units"]) if totals else 0,
+        item_count=item_count,
+        used_units=used_units,
     )
 
 
@@ -481,6 +487,11 @@ def list_loads(
 ) -> list[KilnLoad]:
     builder = ClauseBuilder().eq("kiln_resource_id", kiln_resource_id)
     builder.choice("state", state, STATES)
-    sql = f"SELECT * FROM kiln_loads{builder.where()} ORDER BY starts_at, id"
+    sql = (
+        "SELECT kiln_loads.*, COUNT(items.id) AS item_count,"
+        " COALESCE(SUM(items.shelf_units), 0) AS used_units"
+        " FROM kiln_loads LEFT JOIN kiln_load_items items ON items.load_id = kiln_loads.id"
+        f"{builder.where()} GROUP BY kiln_loads.id ORDER BY kiln_loads.starts_at, kiln_loads.id"
+    )
     rows = store.all(sql, builder.params)
     return [_load_from_row(store, row) for row in rows]
