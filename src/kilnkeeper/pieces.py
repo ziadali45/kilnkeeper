@@ -16,12 +16,12 @@ from dataclasses import dataclass
 
 from kilnkeeper.errors import (
     ConflictError,
-    NotFoundError,
     StateTransitionError,
     ValidationError,
     require_actor,
 )
 from kilnkeeper.members import get_member
+from kilnkeeper.query import ClauseBuilder, get_or_404
 from kilnkeeper.resources import get_resource
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import format_instant, now_utc
@@ -132,10 +132,7 @@ def _from_row(row: sqlite3.Row) -> Piece:
 
 
 def get_piece(store: Store, piece_id: int) -> Piece:
-    row = store.one("SELECT * FROM pieces WHERE id = ?", (piece_id,))
-    if row is None:
-        raise NotFoundError(f"no piece with id {piece_id}", details={"piece_id": piece_id})
-    return _from_row(row)
+    return _from_row(get_or_404(store, "piece", piece_id))
 
 
 def create_piece(
@@ -288,18 +285,9 @@ def piece_history(store: Store, piece_id: int) -> list[PieceEvent]:
 def list_pieces(
     store: Store, *, member_id: int | None = None, state: str | None = None
 ) -> list[Piece]:
-    clauses: list[str] = []
-    params: list[object] = []
-    if member_id is not None:
-        clauses.append("member_id = ?")
-        params.append(member_id)
-    if state is not None:
-        if state not in STATES:
-            raise ValidationError(f"state must be one of {STATES}, got {state!r}")
-        clauses.append("state = ?")
-        params.append(state)
-    where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
-    rows = store.all(f"SELECT * FROM pieces{where} ORDER BY updated_at, id", params)
+    builder = ClauseBuilder().eq("member_id", member_id).choice("state", state, STATES)
+    sql = f"SELECT * FROM pieces{builder.where()} ORDER BY updated_at, id"
+    rows = store.all(sql, builder.params)
     return [_from_row(row) for row in rows]
 
 
