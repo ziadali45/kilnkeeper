@@ -30,9 +30,10 @@ from datetime import datetime, timedelta
 
 from kilnkeeper.allowance import consume_allowance, release_allowance
 from kilnkeeper.billing import create_charge, find_source_charge, void_charge
-from kilnkeeper.errors import ConflictError, NotFoundError, ValidationError, require_actor
+from kilnkeeper.errors import ConflictError, ValidationError, require_actor
 from kilnkeeper.members import get_member
 from kilnkeeper.memberships import coverage
+from kilnkeeper.query import ClauseBuilder, get_or_404
 from kilnkeeper.resources import Resource, get_resource, maintenance_overlapping
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import Window, format_instant, now_utc, parse_instant
@@ -103,10 +104,7 @@ def _from_row(row: sqlite3.Row) -> Booking:
 
 
 def get_booking(store: Store, booking_id: int) -> Booking:
-    row = store.one("SELECT * FROM bookings WHERE id = ?", (booking_id,))
-    if row is None:
-        raise NotFoundError(f"no booking with id {booking_id}", details={"booking_id": booking_id})
-    return _from_row(row)
+    return _from_row(get_or_404(store, "booking", booking_id))
 
 
 def price_for_minutes(hourly_rate_cents: int, minutes: int, quantity: int) -> int:
@@ -411,22 +409,14 @@ def list_bookings(
     status: str | None = None,
     overlapping: Window | None = None,
 ) -> list[Booking]:
-    clauses: list[str] = []
-    params: list[object] = []
-    if member_id is not None:
-        clauses.append("member_id = ?")
-        params.append(member_id)
-    if resource_id is not None:
-        clauses.append("resource_id = ?")
-        params.append(resource_id)
-    if status is not None:
-        if status not in STATUSES:
-            raise ValidationError(f"status must be one of {STATUSES}, got {status!r}")
-        clauses.append("status = ?")
-        params.append(status)
+    builder = ClauseBuilder().eq("member_id", member_id).eq("resource_id", resource_id)
+    builder.choice("status", status, STATUSES)
     if overlapping is not None:
-        clauses.append("starts_at < ? AND ? < ends_at")
-        params.extend([format_instant(overlapping.end), format_instant(overlapping.start)])
-    where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
-    rows = store.all(f"SELECT * FROM bookings{where} ORDER BY starts_at, id", params)
+        builder.raw(
+            "starts_at < ? AND ? < ends_at",
+            format_instant(overlapping.end),
+            format_instant(overlapping.start),
+        )
+    sql = f"SELECT * FROM bookings{builder.where()} ORDER BY starts_at, id"
+    rows = store.all(sql, builder.params)
     return [_from_row(row) for row in rows]
