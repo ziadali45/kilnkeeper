@@ -14,8 +14,9 @@ from __future__ import annotations
 import sqlite3
 from dataclasses import dataclass
 
-from kilnkeeper.errors import ConflictError, NotFoundError, ValidationError, require_actor
+from kilnkeeper.errors import ConflictError, ValidationError, require_actor
 from kilnkeeper.materials import Material, get_material
+from kilnkeeper.query import ClauseBuilder, get_or_404
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import format_instant, now_utc
 
@@ -114,12 +115,7 @@ def _recipe_from_row(store: Store, row: sqlite3.Row) -> GlazeRecipe:
 
 
 def get_recipe(store: Store, recipe_id: int) -> GlazeRecipe:
-    row = store.one("SELECT * FROM glaze_recipes WHERE id = ?", (recipe_id,))
-    if row is None:
-        raise NotFoundError(
-            f"no glaze recipe with id {recipe_id}", details={"recipe_id": recipe_id}
-        )
-    return _recipe_from_row(store, row)
+    return _recipe_from_row(store, get_or_404(store, "glaze recipe", recipe_id))
 
 
 def _validate_ingredients(
@@ -333,18 +329,12 @@ def revise_recipe(
 def list_recipes(
     store: Store, *, name: str | None = None, latest_only: bool = False
 ) -> list[GlazeRecipe]:
-    clauses: list[str] = []
-    params: list[object] = []
-    if name is not None:
-        clauses.append("name = ?")
-        params.append(" ".join(name.split()))
+    builder = ClauseBuilder().eq("name", " ".join(name.split()) if name is not None else None)
     if latest_only:
-        clauses.append(
+        builder.raw(
             "version = (SELECT MAX(version) FROM glaze_recipes newer"
             " WHERE newer.name = glaze_recipes.name)"
         )
-    where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
-    rows = store.all(
-        f"SELECT * FROM glaze_recipes{where} ORDER BY name COLLATE NOCASE, version", params
-    )
+    sql = f"SELECT * FROM glaze_recipes{builder.where()} ORDER BY name COLLATE NOCASE, version"
+    rows = store.all(sql, builder.params)
     return [_recipe_from_row(store, row) for row in rows]
