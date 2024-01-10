@@ -19,9 +19,10 @@ from datetime import datetime, timedelta
 
 from kilnkeeper.allowance import ALLOWANCES, allowance_balance, record_allowance_event
 from kilnkeeper.billing import create_charge
-from kilnkeeper.errors import ConflictError, NotFoundError, ValidationError, require_actor
+from kilnkeeper.errors import ConflictError, ValidationError, require_actor
 from kilnkeeper.members import get_member
 from kilnkeeper.membership_plans import get_plan
+from kilnkeeper.query import ClauseBuilder, get_or_404
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import Window, format_instant, now_utc, parse_instant
 
@@ -136,12 +137,7 @@ def freeze_from_row(row: sqlite3.Row) -> MembershipFreeze:
 
 
 def get_period(store: Store, period_id: int) -> MembershipPeriod:
-    row = store.one("SELECT * FROM membership_periods WHERE id = ?", (period_id,))
-    if row is None:
-        raise NotFoundError(
-            f"no membership period with id {period_id}", details={"period_id": period_id}
-        )
-    return period_from_row(row)
+    return period_from_row(get_or_404(store, "membership period", period_id))
 
 
 def list_freezes(store: Store, period_id: int) -> list[MembershipFreeze]:
@@ -318,30 +314,21 @@ def list_periods(
     expiring_within_days: int | None = None,
     at: datetime | None = None,
 ) -> list[MembershipPeriod]:
-    clauses: list[str] = []
-    params: list[object] = []
     if member_id is not None:
         get_member(store, member_id)
-        clauses.append("member_id = ?")
-        params.append(member_id)
-    if status is not None:
-        if status not in PERIOD_STATUSES:
-            raise ValidationError(f"status must be one of {PERIOD_STATUSES}, got {status!r}")
-        clauses.append("status = ?")
-        params.append(status)
+    builder = ClauseBuilder().eq("member_id", member_id)
+    builder.choice("status", status, PERIOD_STATUSES)
     if expiring_within_days is not None:
         if expiring_within_days < 0:
             raise ValidationError("expiring_within_days must not be negative")
         moment = second_precision(at or now_utc())
-        clauses.append("status = 'active' AND ends_at > ? AND ends_at <= ?")
-        params.extend(
-            [
-                format_instant(moment),
-                format_instant(moment + timedelta(days=expiring_within_days)),
-            ]
+        builder.raw(
+            "status = 'active' AND ends_at > ? AND ends_at <= ?",
+            format_instant(moment),
+            format_instant(moment + timedelta(days=expiring_within_days)),
         )
-    where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
-    rows = store.all(f"SELECT * FROM membership_periods{where} ORDER BY ends_at, id", params)
+    sql = f"SELECT * FROM membership_periods{builder.where()} ORDER BY ends_at, id"
+    rows = store.all(sql, builder.params)
     return [period_from_row(row) for row in rows]
 
 
