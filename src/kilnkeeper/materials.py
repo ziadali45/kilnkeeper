@@ -17,10 +17,10 @@ from dataclasses import dataclass
 from kilnkeeper.errors import (
     ConflictError,
     InsufficientStockError,
-    NotFoundError,
     ValidationError,
     require_actor,
 )
+from kilnkeeper.query import ClauseBuilder, get_or_404
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import format_instant, now_utc
 
@@ -104,12 +104,7 @@ def _movement_from_row(row: sqlite3.Row) -> StockMovement:
 
 
 def get_material(store: Store, material_id: int) -> Material:
-    row = store.one("SELECT * FROM materials WHERE id = ?", (material_id,))
-    if row is None:
-        raise NotFoundError(
-            f"no material with id {material_id}", details={"material_id": material_id}
-        )
-    return _material_from_row(row)
+    return _material_from_row(get_or_404(store, "material", material_id))
 
 
 def create_material(
@@ -173,15 +168,9 @@ def retire_material(store: Store, material_id: int, *, actor: str) -> Material:
 
 
 def list_materials(store: Store, *, status: str | None = None) -> list[Material]:
-    if status is not None and status not in MATERIAL_STATUSES:
-        raise ValidationError(f"status must be one of {MATERIAL_STATUSES}, got {status!r}")
-    if status is None:
-        rows = store.all("SELECT * FROM materials ORDER BY name COLLATE NOCASE, id")
-    else:
-        rows = store.all(
-            "SELECT * FROM materials WHERE status = ? ORDER BY name COLLATE NOCASE, id",
-            (status,),
-        )
+    builder = ClauseBuilder().choice("status", status, MATERIAL_STATUSES)
+    sql = f"SELECT * FROM materials{builder.where()} ORDER BY name COLLATE NOCASE, id"
+    rows = store.all(sql, builder.params)
     return [_material_from_row(row) for row in rows]
 
 
