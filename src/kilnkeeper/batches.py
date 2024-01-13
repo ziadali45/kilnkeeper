@@ -20,13 +20,13 @@ from datetime import date
 from kilnkeeper.errors import (
     ConflictError,
     InsufficientStockError,
-    NotFoundError,
     ValidationError,
     require_actor,
 )
 from kilnkeeper.glazes import GlazeRecipe, get_recipe
 from kilnkeeper.materials import consume_material, get_material, stock_balance_mg
 from kilnkeeper.money import split_cents
+from kilnkeeper.query import ClauseBuilder, get_or_404
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import format_instant, now_utc
 
@@ -129,19 +129,13 @@ def _batch_from_row(store: Store, row: sqlite3.Row) -> GlazeBatch:
 
 
 def get_batch(store: Store, batch_id: int) -> GlazeBatch:
-    row = store.one("SELECT * FROM glaze_batches WHERE id = ?", (batch_id,))
-    if row is None:
-        raise NotFoundError(f"no glaze batch with id {batch_id}", details={"batch_id": batch_id})
-    return _batch_from_row(store, row)
+    return _batch_from_row(store, get_or_404(store, "glaze batch", batch_id))
 
 
 def list_batches(store: Store, *, status: str | None = None) -> list[GlazeBatch]:
-    if status is not None and status not in BATCH_STATUSES:
-        raise ValidationError(f"status must be one of {BATCH_STATUSES}, got {status!r}")
-    if status is None:
-        rows = store.all("SELECT * FROM glaze_batches ORDER BY id")
-    else:
-        rows = store.all("SELECT * FROM glaze_batches WHERE status = ? ORDER BY id", (status,))
+    builder = ClauseBuilder().choice("status", status, BATCH_STATUSES)
+    sql = f"SELECT * FROM glaze_batches{builder.where()} ORDER BY id"
+    rows = store.all(sql, builder.params)
     return [_batch_from_row(store, row) for row in rows]
 
 
