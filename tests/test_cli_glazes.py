@@ -1,20 +1,14 @@
 import json
-from pathlib import Path
 
 import pytest
 
+from conftest import run_cli as run
 from kilnkeeper.cli import main
 
 
 @pytest.fixture()
-def db(tmp_path: Path) -> str:
-    path = str(tmp_path / "studio.db")
-    assert main(["--db", path, "init"]) == 0
-    return path
-
-
-def run(db: str, *argv: str) -> int:
-    return main(["--db", db, *argv])
+def db(cli_db: str) -> str:
+    return cli_db
 
 
 def run_json(db: str, capsys: pytest.CaptureFixture[str], *argv: str) -> object:
