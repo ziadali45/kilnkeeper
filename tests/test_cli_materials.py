@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 
 import pytest
 
@@ -11,10 +10,8 @@ from kilnkeeper.cli import main
 
 
 @pytest.fixture()
-def db(tmp_path: Path) -> str:
-    path = str(tmp_path / "studio.db")
-    assert main(["--db", path, "init"]) == 0
-    return path
+def db(cli_db: str) -> str:
+    return cli_db
 
 
 def test_material_flow(db: str, capsys: pytest.CaptureFixture[str]) -> None:
