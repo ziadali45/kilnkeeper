@@ -1,5 +1,4 @@
 import json
-from pathlib import Path
 
 import pytest
 
@@ -7,27 +6,8 @@ from kilnkeeper.cli import main
 
 
 @pytest.fixture()
-def db(tmp_path: Path) -> str:
-    path = str(tmp_path / "studio.db")
-    assert main(["--db", path, "init"]) == 0
-    assert (
-        main(
-            [
-                "--db",
-                path,
-                "member",
-                "add",
-                "--name",
-                "Ada",
-                "--email",
-                "ada@example.org",
-                "--actor",
-                "desk",
-            ]
-        )
-        == 0
-    )
-    return path
+def db(cli_db_with_member: str) -> str:
+    return cli_db_with_member
 
 
 def create_piece(db: str) -> int:
