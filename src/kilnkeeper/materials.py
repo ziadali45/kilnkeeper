@@ -439,10 +439,26 @@ def waste_stock(
         return movement
 
 
+def returnable_mg(store: Store, material_id: int) -> int:
+    """Consumed milligrams not yet returned; the cap on ``return_stock``."""
+    row = store.one(
+        "SELECT COALESCE(SUM(CASE WHEN kind = 'consume' THEN -amount_mg"
+        " WHEN kind = 'return' THEN -amount_mg ELSE 0 END), 0) AS mg"
+        " FROM stock_movements WHERE material_id = ?",
+        (material_id,),
+    )
+    return int(row["mg"]) if row is not None else 0
+
+
 def return_stock(
     store: Store, material_id: int, *, amount_mg: int, note: str, actor: str
 ) -> StockMovement:
-    """Return unused dry material to stock, valued at the average cost."""
+    """Return unused dry material, capped at prior consumption.
+
+    A return restores material that left stock through consumption, so it
+    can never exceed consumed-minus-already-returned; value comes back at
+    the average cost of what was consumed, not invented from thin air.
+    """
     actor = require_actor(actor)
     if amount_mg <= 0:
         raise ValidationError("return amount must be greater than zero")
@@ -450,10 +466,22 @@ def return_stock(
         raise ValidationError("returning stock needs a note")
     with store.transaction():
         get_material(store, material_id)
-        balance = stock_balance_mg(store, material_id)
-        value_delta = _proportional_value_cents(
-            stock_value_cents(store, material_id), balance, amount_mg
+        cap = returnable_mg(store, material_id)
+        if amount_mg > cap:
+            raise ConflictError(
+                f"cannot return {amount_mg} mg of material {material_id}:"
+                f" only {cap} mg was consumed and not yet returned",
+                details={"material_id": material_id, "returnable_mg": cap},
+            )
+        consumed = store.one(
+            "SELECT COALESCE(SUM(-amount_mg), 0) AS mg,"
+            " COALESCE(SUM(-value_cents), 0) AS cents"
+            " FROM stock_movements WHERE material_id = ? AND kind = 'consume'",
+            (material_id,),
         )
+        consumed_mg = int(consumed["mg"]) if consumed is not None else 0
+        consumed_cents = int(consumed["cents"]) if consumed is not None else 0
+        value_delta = _proportional_value_cents(consumed_cents, consumed_mg, amount_mg)
         movement = _record_movement(
             store,
             material_id=material_id,
