@@ -13,7 +13,8 @@ import math
 import sqlite3
 from dataclasses import dataclass
 
-from kilnkeeper.errors import ConflictError, NotFoundError, ValidationError, require_actor
+from kilnkeeper.errors import ConflictError, ValidationError, require_actor
+from kilnkeeper.query import ClauseBuilder, get_or_404
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import format_instant, now_utc
 
@@ -69,12 +70,7 @@ def _from_row(row: sqlite3.Row) -> FiringProgram:
 
 
 def get_program(store: Store, program_id: int) -> FiringProgram:
-    row = store.one("SELECT * FROM firing_programs WHERE id = ?", (program_id,))
-    if row is None:
-        raise NotFoundError(
-            f"no firing program with id {program_id}", details={"program_id": program_id}
-        )
-    return _from_row(row)
+    return _from_row(get_or_404(store, "firing program", program_id))
 
 
 def create_program(
@@ -137,13 +133,8 @@ def create_program(
 
 
 def list_programs(store: Store, *, kind: str | None = None) -> list[FiringProgram]:
-    if kind is not None and kind not in KINDS:
-        raise ValidationError(f"kind must be one of {KINDS}, got {kind!r}")
-    if kind is None:
-        rows = store.all("SELECT * FROM firing_programs ORDER BY kind, name COLLATE NOCASE, id")
-    else:
-        rows = store.all(
-            "SELECT * FROM firing_programs WHERE kind = ? ORDER BY name COLLATE NOCASE, id",
-            (kind,),
-        )
+    builder = ClauseBuilder().choice("kind", kind, KINDS)
+    order = "kind, name COLLATE NOCASE, id" if kind is None else "name COLLATE NOCASE, id"
+    sql = f"SELECT * FROM firing_programs{builder.where()} ORDER BY {order}"
+    rows = store.all(sql, builder.params)
     return [_from_row(row) for row in rows]

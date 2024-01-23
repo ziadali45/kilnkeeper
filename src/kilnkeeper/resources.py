@@ -14,7 +14,8 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import timedelta
 
-from kilnkeeper.errors import ConflictError, NotFoundError, ValidationError, require_actor
+from kilnkeeper.errors import ConflictError, ValidationError, require_actor
+from kilnkeeper.query import ClauseBuilder, get_or_404
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import Window, format_instant, now_utc, parse_instant
 
@@ -91,12 +92,7 @@ def _from_row(row: sqlite3.Row) -> Resource:
 
 
 def get_resource(store: Store, resource_id: int) -> Resource:
-    row = store.one("SELECT * FROM resources WHERE id = ?", (resource_id,))
-    if row is None:
-        raise NotFoundError(
-            f"no resource with id {resource_id}", details={"resource_id": resource_id}
-        )
-    return _from_row(row)
+    return _from_row(get_or_404(store, "resource", resource_id))
 
 
 def create_resource(
@@ -195,21 +191,9 @@ def set_resource_status(store: Store, resource_id: int, status: str, *, actor: s
 def list_resources(
     store: Store, *, kind: str | None = None, status: str | None = None
 ) -> list[Resource]:
-    clauses: list[str] = []
-    params: list[object] = []
-    if kind is not None:
-        if kind not in KINDS:
-            raise ValidationError(f"kind must be one of {KINDS}, got {kind!r}")
-        clauses.append("kind = ?")
-        params.append(kind)
-    if status is not None:
-        if status not in STATUSES:
-            raise ValidationError(f"status must be one of {STATUSES}, got {status!r}")
-        clauses.append("status = ?")
-        params.append(status)
-    where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
-    sql = f"SELECT * FROM resources{where} ORDER BY kind, name COLLATE NOCASE, id"
-    rows = store.all(sql, params)
+    builder = ClauseBuilder().choice("kind", kind, KINDS).choice("status", status, STATUSES)
+    sql = f"SELECT * FROM resources{builder.where()} ORDER BY kind, name COLLATE NOCASE, id"
+    rows = store.all(sql, builder.params)
     return [_from_row(row) for row in rows]
 
 

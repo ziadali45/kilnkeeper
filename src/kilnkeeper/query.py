@@ -1,0 +1,95 @@
+"""Shared query plumbing: get-by-id and filter-clause building.
+
+Every entity module used to hand-roll the same two shapes — fetch one row
+by id or raise :class:`NotFoundError`, and accumulate ``WHERE`` clauses
+from optional filters. Those shapes live here once. Table and column
+names only ever come from the closed allowlists below or from literal
+strings in domain code; values are always bound parameters.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from collections.abc import Sequence
+
+from kilnkeeper.errors import NotFoundError, ValidationError
+from kilnkeeper.store import Store
+
+# entity label -> (table, details key). Closed: adding an entity is a
+# deliberate edit here, never a caller-supplied table name.
+_ENTITIES: dict[str, tuple[str, str]] = {
+    "member": ("members", "member_id"),
+    "resource": ("resources", "resource_id"),
+    "piece": ("pieces", "piece_id"),
+    "booking": ("bookings", "booking_id"),
+    "kiln load": ("kiln_loads", "load_id"),
+    "firing program": ("firing_programs", "program_id"),
+    "charge": ("charges", "charge_id"),
+    "payment": ("payments", "payment_id"),
+    "membership plan": ("membership_plans", "plan_id"),
+    "membership period": ("membership_periods", "period_id"),
+    "material": ("materials", "material_id"),
+    "glaze recipe": ("glaze_recipes", "recipe_id"),
+    "glaze batch": ("glaze_batches", "batch_id"),
+    "glaze application": ("glaze_applications", "application_id"),
+}
+
+_COLUMNS = frozenset(
+    {
+        "batch_id",
+        "kiln_resource_id",
+        "kind",
+        "member_id",
+        "name",
+        "piece_id",
+        "state",
+        "status",
+    }
+)
+
+
+def get_or_404(store: Store, entity: str, row_id: int) -> sqlite3.Row:
+    """Fetch one row by id, or raise the typed not-found error."""
+    table, key = _ENTITIES[entity]
+    row = store.one(f"SELECT * FROM {table} WHERE id = ?", (row_id,))
+    if row is None:
+        raise NotFoundError(f"no {entity} with id {row_id}", details={key: row_id})
+    return row
+
+
+class ClauseBuilder:
+    """Accumulates allowlisted ``WHERE`` clauses with bound parameters."""
+
+    def __init__(self) -> None:
+        self._clauses: list[str] = []
+        self.params: list[object] = []
+
+    def eq(self, column: str, value: object) -> ClauseBuilder:
+        """Add ``column = ?`` unless ``value`` is None (filter absent)."""
+        if value is not None:
+            self._check(column)
+            self._clauses.append(f"{column} = ?")
+            self.params.append(value)
+        return self
+
+    def choice(self, column: str, value: str | None, allowed: Sequence[str]) -> ClauseBuilder:
+        """Add an equality filter after validating against ``allowed``."""
+        if value is not None and value not in allowed:
+            raise ValidationError(f"{column} must be one of {tuple(allowed)}, got {value!r}")
+        return self.eq(column, value)
+
+    def raw(self, clause: str, *params: object) -> ClauseBuilder:
+        """Add a literal clause from domain code with bound parameters."""
+        self._clauses.append(clause)
+        self.params.extend(params)
+        return self
+
+    def where(self) -> str:
+        if not self._clauses:
+            return ""
+        return f" WHERE {' AND '.join(self._clauses)}"
+
+    @staticmethod
+    def _check(column: str) -> None:
+        if column not in _COLUMNS:
+            raise ValidationError(f"filter column is not allowlisted: {column!r}")

@@ -33,6 +33,7 @@ from kilnkeeper.errors import (
 from kilnkeeper.memberships import coverage
 from kilnkeeper.pieces import active_load_id, get_piece, transition_piece
 from kilnkeeper.programs import INPUT_STATE, OUTPUT_STATE, QUEUED_STATE, get_program
+from kilnkeeper.query import ClauseBuilder, get_or_404
 from kilnkeeper.resources import get_resource, maintenance_overlapping
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import Window, format_instant, now_utc, parse_instant
@@ -100,11 +101,17 @@ class LoadItem:
 
 def _load_from_row(store: Store, row: sqlite3.Row) -> KilnLoad:
     load_id = int(row["id"])
-    totals = store.one(
-        "SELECT COUNT(*) AS n, COALESCE(SUM(shelf_units), 0) AS units"
-        " FROM kiln_load_items WHERE load_id = ?",
-        (load_id,),
-    )
+    if "item_count" in set(row.keys()):
+        item_count = int(row["item_count"])
+        used_units = int(row["used_units"])
+    else:
+        totals = store.one(
+            "SELECT COUNT(*) AS n, COALESCE(SUM(shelf_units), 0) AS units"
+            " FROM kiln_load_items WHERE load_id = ?",
+            (load_id,),
+        )
+        item_count = int(totals["n"]) if totals else 0
+        used_units = int(totals["units"]) if totals else 0
     return KilnLoad(
         id=load_id,
         kiln_resource_id=int(row["kiln_resource_id"]),
@@ -112,16 +119,13 @@ def _load_from_row(store: Store, row: sqlite3.Row) -> KilnLoad:
         window=Window(parse_instant(str(row["starts_at"])), parse_instant(str(row["ends_at"]))),
         state=str(row["state"]),
         created_by=str(row["created_by"]),
-        item_count=int(totals["n"]) if totals else 0,
-        used_units=int(totals["units"]) if totals else 0,
+        item_count=item_count,
+        used_units=used_units,
     )
 
 
 def get_load(store: Store, load_id: int) -> KilnLoad:
-    row = store.one("SELECT * FROM kiln_loads WHERE id = ?", (load_id,))
-    if row is None:
-        raise NotFoundError(f"no kiln load with id {load_id}", details={"load_id": load_id})
-    return _load_from_row(store, row)
+    return _load_from_row(store, get_or_404(store, "kiln load", load_id))
 
 
 def _item_from_row(row: sqlite3.Row) -> LoadItem:
@@ -481,16 +485,13 @@ def cancel_load(store: Store, load_id: int, *, actor: str) -> KilnLoad:
 def list_loads(
     store: Store, *, kiln_resource_id: int | None = None, state: str | None = None
 ) -> list[KilnLoad]:
-    clauses: list[str] = []
-    params: list[object] = []
-    if kiln_resource_id is not None:
-        clauses.append("kiln_resource_id = ?")
-        params.append(kiln_resource_id)
-    if state is not None:
-        if state not in STATES:
-            raise ValidationError(f"state must be one of {STATES}, got {state!r}")
-        clauses.append("state = ?")
-        params.append(state)
-    where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
-    rows = store.all(f"SELECT * FROM kiln_loads{where} ORDER BY starts_at, id", params)
+    builder = ClauseBuilder().eq("kiln_resource_id", kiln_resource_id)
+    builder.choice("state", state, STATES)
+    sql = (
+        "SELECT kiln_loads.*, COUNT(items.id) AS item_count,"
+        " COALESCE(SUM(items.shelf_units), 0) AS used_units"
+        " FROM kiln_loads LEFT JOIN kiln_load_items items ON items.load_id = kiln_loads.id"
+        f"{builder.where()} GROUP BY kiln_loads.id ORDER BY kiln_loads.starts_at, kiln_loads.id"
+    )
+    rows = store.all(sql, builder.params)
     return [_load_from_row(store, row) for row in rows]

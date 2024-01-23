@@ -1,34 +1,13 @@
 import json
-from pathlib import Path
 
 import pytest
 
-from kilnkeeper.cli import main
-
-
-def run(db: str, *argv: str) -> int:
-    return main(["--db", db, *argv])
+from conftest import run_cli as run
 
 
 @pytest.fixture()
-def db(tmp_path: Path) -> str:
-    path = str(tmp_path / "studio.db")
-    assert run(path, "init") == 0
-    assert (
-        run(
-            path,
-            "member",
-            "add",
-            "--name",
-            "Ada",
-            "--email",
-            "ada@example.org",
-            "--actor",
-            "desk",
-        )
-        == 0
-    )
-    return path
+def db(cli_db_with_member: str) -> str:
+    return cli_db_with_member
 
 
 def test_charge_pay_balance_statement(db: str, capsys: pytest.CaptureFixture[str]) -> None:

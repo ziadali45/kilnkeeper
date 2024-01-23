@@ -18,9 +18,10 @@ from __future__ import annotations
 import sqlite3
 from dataclasses import dataclass
 
-from kilnkeeper.errors import ConflictError, NotFoundError, ValidationError, require_actor
+from kilnkeeper.errors import ConflictError, ValidationError, require_actor
 from kilnkeeper.members import get_member
 from kilnkeeper.money import format_cents
+from kilnkeeper.query import ClauseBuilder, get_or_404
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import now_utc
 
@@ -139,17 +140,11 @@ def _payment_from_row(row: sqlite3.Row) -> Payment:
 
 
 def get_charge(store: Store, charge_id: int) -> Charge:
-    row = store.one("SELECT * FROM charges WHERE id = ?", (charge_id,))
-    if row is None:
-        raise NotFoundError(f"no charge with id {charge_id}", details={"charge_id": charge_id})
-    return _charge_from_row(row)
+    return _charge_from_row(get_or_404(store, "charge", charge_id))
 
 
 def get_payment(store: Store, payment_id: int) -> Payment:
-    row = store.one("SELECT * FROM payments WHERE id = ?", (payment_id,))
-    if row is None:
-        raise NotFoundError(f"no payment with id {payment_id}", details={"payment_id": payment_id})
-    return _payment_from_row(row)
+    return _payment_from_row(get_or_404(store, "payment", payment_id))
 
 
 def find_source_charge(
@@ -325,17 +320,19 @@ def member_balance_cents(store: Store, member_id: int) -> int:
 
 def list_charges(store: Store, *, member_id: int, include_voided: bool = False) -> list[Charge]:
     get_member(store, member_id)
-    sql = "SELECT * FROM charges WHERE member_id = ?"
+    builder = ClauseBuilder().eq("member_id", member_id)
     if not include_voided:
-        sql += " AND voided_at IS NULL"
-    rows = store.all(sql + " ORDER BY created_at, id", (member_id,))
+        builder.raw("voided_at IS NULL")
+    sql = f"SELECT * FROM charges{builder.where()} ORDER BY created_at, id"
+    rows = store.all(sql, builder.params)
     return [_charge_from_row(row) for row in rows]
 
 
 def list_payments(store: Store, *, member_id: int, include_voided: bool = False) -> list[Payment]:
     get_member(store, member_id)
-    sql = "SELECT * FROM payments WHERE member_id = ?"
+    builder = ClauseBuilder().eq("member_id", member_id)
     if not include_voided:
-        sql += " AND voided_at IS NULL"
-    rows = store.all(sql + " ORDER BY created_at, id", (member_id,))
+        builder.raw("voided_at IS NULL")
+    sql = f"SELECT * FROM payments{builder.where()} ORDER BY created_at, id"
+    rows = store.all(sql, builder.params)
     return [_payment_from_row(row) for row in rows]

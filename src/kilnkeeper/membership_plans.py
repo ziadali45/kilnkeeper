@@ -11,8 +11,9 @@ from __future__ import annotations
 import sqlite3
 from dataclasses import dataclass
 
-from kilnkeeper.errors import ConflictError, NotFoundError, ValidationError, require_actor
+from kilnkeeper.errors import ConflictError, ValidationError, require_actor
 from kilnkeeper.money import format_cents
+from kilnkeeper.query import ClauseBuilder, get_or_404
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import format_instant, now_utc
 
@@ -63,10 +64,7 @@ def plan_from_row(row: sqlite3.Row) -> MembershipPlan:
 
 
 def get_plan(store: Store, plan_id: int) -> MembershipPlan:
-    row = store.one("SELECT * FROM membership_plans WHERE id = ?", (plan_id,))
-    if row is None:
-        raise NotFoundError(f"no membership plan with id {plan_id}", details={"plan_id": plan_id})
-    return plan_from_row(row)
+    return plan_from_row(get_or_404(store, "membership plan", plan_id))
 
 
 def create_plan(
@@ -149,13 +147,7 @@ def retire_plan(store: Store, plan_id: int, *, actor: str) -> MembershipPlan:
 
 
 def list_plans(store: Store, *, status: str | None = None) -> list[MembershipPlan]:
-    if status is not None and status not in PLAN_STATUSES:
-        raise ValidationError(f"status must be one of {PLAN_STATUSES}, got {status!r}")
-    if status is None:
-        rows = store.all("SELECT * FROM membership_plans ORDER BY name COLLATE NOCASE, id")
-    else:
-        rows = store.all(
-            "SELECT * FROM membership_plans WHERE status = ? ORDER BY name COLLATE NOCASE, id",
-            (status,),
-        )
+    builder = ClauseBuilder().choice("status", status, PLAN_STATUSES)
+    sql = f"SELECT * FROM membership_plans{builder.where()} ORDER BY name COLLATE NOCASE, id"
+    rows = store.all(sql, builder.params)
     return [plan_from_row(row) for row in rows]

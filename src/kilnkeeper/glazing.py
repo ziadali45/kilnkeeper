@@ -26,13 +26,13 @@ from kilnkeeper.billing import create_charge, find_source_charge, void_charge
 from kilnkeeper.errors import (
     ConflictError,
     InsufficientStockError,
-    NotFoundError,
     StateTransitionError,
     ValidationError,
     require_actor,
 )
 from kilnkeeper.glazes import get_recipe
 from kilnkeeper.pieces import get_piece, transition_piece
+from kilnkeeper.query import ClauseBuilder, get_or_404
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import format_instant, now_utc
 
@@ -94,13 +94,7 @@ def _application_from_row(row: sqlite3.Row) -> GlazeApplication:
 
 
 def get_application(store: Store, application_id: int) -> GlazeApplication:
-    row = store.one("SELECT * FROM glaze_applications WHERE id = ?", (application_id,))
-    if row is None:
-        raise NotFoundError(
-            f"no glaze application with id {application_id}",
-            details={"application_id": application_id},
-        )
-    return _application_from_row(row)
+    return _application_from_row(get_or_404(store, "glaze application", application_id))
 
 
 def list_applications(
@@ -110,18 +104,11 @@ def list_applications(
     batch_id: int | None = None,
     include_voided: bool = False,
 ) -> list[GlazeApplication]:
-    clauses: list[str] = []
-    params: list[object] = []
-    if piece_id is not None:
-        clauses.append("piece_id = ?")
-        params.append(piece_id)
-    if batch_id is not None:
-        clauses.append("batch_id = ?")
-        params.append(batch_id)
+    builder = ClauseBuilder().eq("piece_id", piece_id).eq("batch_id", batch_id)
     if not include_voided:
-        clauses.append("voided_at IS NULL")
-    where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
-    rows = store.all(f"SELECT * FROM glaze_applications{where} ORDER BY id", params)
+        builder.raw("voided_at IS NULL")
+    sql = f"SELECT * FROM glaze_applications{builder.where()} ORDER BY id"
+    rows = store.all(sql, builder.params)
     return [_application_from_row(row) for row in rows]
 
 
