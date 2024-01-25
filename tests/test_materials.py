@@ -152,3 +152,20 @@ def test_return_stock_valued_at_average_cost(memory_store: Store) -> None:
     assert stock_value_cents(memory_store, silica.id) == 70
     with pytest.raises(ValidationError):
         return_stock(memory_store, silica.id, amount_mg=100, note=" ", actor=ACTOR)
+
+
+def test_return_stock_capped_at_prior_consumption(memory_store: Store) -> None:
+    silica = create_material(memory_store, name="Silica", actor=ACTOR)
+    # Nothing consumed yet: a return would create inventory from nothing.
+    with pytest.raises(ConflictError) as caught:
+        return_stock(memory_store, silica.id, amount_mg=5_000_000, note="found", actor=ACTOR)
+    assert caught.value.details["returnable_mg"] == 0
+    record_purchase(memory_store, silica.id, amount_mg=10_000, total_cost_cents=100, actor=ACTOR)
+    consume_material(memory_store, silica.id, amount_mg=4000, actor=ACTOR)
+    return_stock(memory_store, silica.id, amount_mg=3000, note="unused", actor=ACTOR)
+    # 4000 consumed, 3000 already back: only 1000 more may return.
+    with pytest.raises(ConflictError):
+        return_stock(memory_store, silica.id, amount_mg=1001, note="more", actor=ACTOR)
+    return_stock(memory_store, silica.id, amount_mg=1000, note="rest", actor=ACTOR)
+    assert stock_balance_mg(memory_store, silica.id) == 10_000
+    assert stock_value_cents(memory_store, silica.id) == 100
