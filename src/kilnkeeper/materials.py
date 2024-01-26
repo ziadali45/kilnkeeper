@@ -6,7 +6,9 @@ integer cents. Both are derived from an append-only movement ledger —
 purchase / consume / adjust / waste / return — so the balance can never
 drift from the movements that explain it. Consumption is valued at the
 weighted-average cost of what is on hand, and the rounding residue stays
-in inventory: cents are never invented. Stock may never go negative.
+in inventory: cents are never invented. Found stock from a positive
+adjustment enters at zero value until a purchase gives it a cost basis.
+Stock may never go negative.
 """
 
 from __future__ import annotations
@@ -374,8 +376,15 @@ def adjust_stock(
                     "requested_mg": -amount_mg,
                 },
             )
-        value_delta = _proportional_value_cents(
-            stock_value_cents(store, material_id), balance, amount_mg
+        # Found stock has no cost basis: a positive adjustment adds
+        # milligrams at zero value rather than inventing cents at the
+        # average cost of stock that was actually paid for.
+        value_delta = (
+            0
+            if amount_mg > 0
+            else _proportional_value_cents(
+                stock_value_cents(store, material_id), balance, amount_mg
+            )
         )
         movement = _record_movement(
             store,
