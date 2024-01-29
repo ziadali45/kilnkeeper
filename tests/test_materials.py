@@ -169,3 +169,14 @@ def test_return_stock_capped_at_prior_consumption(memory_store: Store) -> None:
     return_stock(memory_store, silica.id, amount_mg=1000, note="rest", actor=ACTOR)
     assert stock_balance_mg(memory_store, silica.id) == 10_000
     assert stock_value_cents(memory_store, silica.id) == 100
+
+
+def test_positive_adjustment_invents_no_value(memory_store: Store) -> None:
+    silica = create_material(memory_store, name="Silica", actor=ACTOR)
+    record_purchase(memory_store, silica.id, amount_mg=10_000, total_cost_cents=1000, actor=ACTOR)
+    movement = adjust_stock(
+        memory_store, silica.id, amount_mg=6000, note="stocktake found a bag", actor=ACTOR
+    )
+    assert movement.value_cents == 0
+    assert stock_balance_mg(memory_store, silica.id) == 16_000
+    assert stock_value_cents(memory_store, silica.id) == 1000
