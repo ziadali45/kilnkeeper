@@ -224,6 +224,7 @@ def _record_movement(
 
 
 def stock_balance_mg(store: Store, material_id: int) -> int:
+    get_material(store, material_id)
     total = store.scalar(
         "SELECT COALESCE(SUM(amount_mg), 0) FROM stock_movements WHERE material_id = ?",
         (material_id,),
@@ -232,6 +233,7 @@ def stock_balance_mg(store: Store, material_id: int) -> int:
 
 
 def stock_value_cents(store: Store, material_id: int) -> int:
+    get_material(store, material_id)
     total = store.scalar(
         "SELECT COALESCE(SUM(value_cents), 0) FROM stock_movements WHERE material_id = ?",
         (material_id,),
