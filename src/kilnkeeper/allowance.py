@@ -14,7 +14,8 @@ from __future__ import annotations
 import sqlite3
 from dataclasses import dataclass
 
-from kilnkeeper.errors import ConflictError, NotFoundError, ValidationError
+from kilnkeeper.errors import ConflictError, ValidationError
+from kilnkeeper.query import get_or_404
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import format_instant, now_utc
 
@@ -121,6 +122,7 @@ def record_allowance_event(
 def allowance_balance(store: Store, period_id: int, allowance: str) -> int:
     """Remaining allowance, derived from the event ledger."""
     _require_allowance(allowance)
+    get_or_404(store, "membership period", period_id)
     total = store.scalar(
         "SELECT COALESCE(SUM(amount), 0) FROM allowance_events"
         " WHERE period_id = ? AND allowance = ?",
@@ -130,11 +132,7 @@ def allowance_balance(store: Store, period_id: int, allowance: str) -> int:
 
 
 def allowance_events(store: Store, period_id: int) -> list[AllowanceEvent]:
-    exists = store.one("SELECT id FROM membership_periods WHERE id = ?", (period_id,))
-    if exists is None:
-        raise NotFoundError(
-            f"no membership period with id {period_id}", details={"period_id": period_id}
-        )
+    get_or_404(store, "membership period", period_id)
     rows = store.all("SELECT * FROM allowance_events WHERE period_id = ? ORDER BY id", (period_id,))
     return [_event_from_row(row) for row in rows]
 
