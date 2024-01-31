@@ -1,6 +1,11 @@
 import pytest
 
-from kilnkeeper.errors import ConflictError, InsufficientStockError, ValidationError
+from kilnkeeper.errors import (
+    ConflictError,
+    InsufficientStockError,
+    NotFoundError,
+    ValidationError,
+)
 from kilnkeeper.materials import (
     adjust_stock,
     consume_material,
@@ -180,3 +185,10 @@ def test_positive_adjustment_invents_no_value(memory_store: Store) -> None:
     assert movement.value_cents == 0
     assert stock_balance_mg(memory_store, silica.id) == 16_000
     assert stock_value_cents(memory_store, silica.id) == 1000
+
+
+def test_stock_balance_unknown_material_errors(memory_store: Store) -> None:
+    with pytest.raises(NotFoundError):
+        stock_balance_mg(memory_store, 999)
+    with pytest.raises(NotFoundError):
+        stock_value_cents(memory_store, 999)

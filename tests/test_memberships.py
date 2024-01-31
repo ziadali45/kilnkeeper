@@ -9,7 +9,7 @@ from kilnkeeper.allowance import (
     release_allowance,
 )
 from kilnkeeper.billing import list_charges, member_balance_cents
-from kilnkeeper.errors import ConflictError, ValidationError
+from kilnkeeper.errors import ConflictError, NotFoundError, ValidationError
 from kilnkeeper.members import create_member, set_member_status
 from kilnkeeper.membership_plans import create_plan, retire_plan
 from kilnkeeper.memberships import (
@@ -269,3 +269,8 @@ def test_membership_status_and_expiring_list(memory_store: Store, studio: dict[s
     assert [p.id for p in list_periods(memory_store, member_id=studio["member"])] == [period.id]
     with pytest.raises(ValidationError):
         list_periods(memory_store, status="paused")
+
+
+def test_allowance_balance_unknown_period_errors(memory_store: Store) -> None:
+    with pytest.raises(NotFoundError):
+        allowance_balance(memory_store, 999, "wheel_minutes")
