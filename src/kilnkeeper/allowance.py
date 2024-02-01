@@ -20,6 +20,9 @@ from kilnkeeper.store import Store
 from kilnkeeper.timewin import format_instant, now_utc
 
 ALLOWANCES = ("wheel_minutes", "firing_units")
+EVENT_KINDS = ("grant", "consume", "release", "adjust")
+# Sign each kind must carry; adjust is the only signed-either-way kind.
+_KIND_SIGNS = {"grant": 1, "consume": -1, "release": 1}
 
 
 @dataclass(frozen=True)
@@ -83,8 +86,15 @@ def record_allowance_event(
     note: str = "",
 ) -> AllowanceEvent:
     _require_allowance(allowance)
+    if kind not in EVENT_KINDS:
+        raise ValidationError(f"allowance event kind must be one of {EVENT_KINDS}, got {kind!r}")
     if amount == 0:
         raise ValidationError("an allowance event of zero explains nothing; skip it")
+    sign = _KIND_SIGNS.get(kind)
+    if sign is not None and (amount > 0) != (sign > 0):
+        raise ValidationError(
+            f"a {kind} allowance event must be {'positive' if sign > 0 else 'negative'}"
+        )
     if source_type is not None and source_id is not None:
         existing = store.one(
             "SELECT * FROM allowance_events WHERE source_type = ? AND source_id = ?"
