@@ -221,9 +221,28 @@ def release_allowance(
 def adjust_allowance(
     store: Store, *, period_id: int, allowance: str, amount: int, actor: str, note: str
 ) -> AllowanceEvent:
-    """Signed manual correction; a note explaining it is mandatory."""
+    """Signed manual correction; a note explaining it is mandatory.
+
+    Bounded so a correction cannot mint allowance: one adjustment may not
+    exceed the period's sold grant for that allowance, may not drive the
+    balance below zero, and is refused on a cancelled period.
+    """
     if not note.strip():
         raise ValidationError("an allowance adjustment needs a note")
+    _require_allowance(allowance)
+    period = get_or_404(store, "membership period", period_id)
+    if str(period["status"]) == "cancelled":
+        raise ConflictError(f"period {period_id} is cancelled; its allowance is closed")
+    grant_column = (
+        "included_wheel_minutes" if allowance == "wheel_minutes" else "included_firing_units"
+    )
+    grant = int(period[grant_column])
+    if amount > grant:
+        raise ValidationError(
+            f"an allowance adjustment may not exceed the sold grant of {grant} {allowance}"
+        )
+    if allowance_balance(store, period_id, allowance) + amount < 0:
+        raise ValidationError("an allowance adjustment may not drive the balance below zero")
     return record_allowance_event(
         store,
         period_id=period_id,
