@@ -14,7 +14,7 @@ from __future__ import annotations
 import sqlite3
 from dataclasses import dataclass
 
-from kilnkeeper.errors import ConflictError, ValidationError
+from kilnkeeper.errors import ConflictError, InsufficientAllowanceError, ValidationError
 from kilnkeeper.query import get_or_404
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import format_instant, now_utc
@@ -157,9 +157,26 @@ def consume_allowance(
     source_id: int,
     actor: str,
 ) -> AllowanceEvent:
-    """Record consumption of ``amount`` units; idempotent per source."""
+    """Record consumption of ``amount`` units; idempotent per source.
+
+    The balance guard lives here, not only in callers' coverage checks:
+    a fresh consumption may never drive the ledger below zero. A replay
+    of an already-recorded source skips the guard (it already happened).
+    """
     if amount <= 0:
         raise ValidationError("consumption amount must be greater than zero")
+    existing = store.one(
+        "SELECT id FROM allowance_events WHERE source_type = ? AND source_id = ?"
+        " AND allowance = ? AND kind = 'consume'",
+        (source_type, source_id, allowance),
+    )
+    if existing is None:
+        balance = allowance_balance(store, period_id, allowance)
+        if amount > balance:
+            raise InsufficientAllowanceError(
+                f"period {period_id} has {balance} {allowance} left, {amount} requested",
+                details={"period_id": period_id, "allowance": allowance, "available": balance},
+            )
     return record_allowance_event(
         store,
         period_id=period_id,
