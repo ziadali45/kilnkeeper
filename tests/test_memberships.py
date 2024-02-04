@@ -3,13 +3,20 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from kilnkeeper.allowance import (
+    adjust_allowance,
     allowance_balance,
     allowance_events,
     consume_allowance,
+    record_allowance_event,
     release_allowance,
 )
 from kilnkeeper.billing import list_charges, member_balance_cents
-from kilnkeeper.errors import ConflictError, NotFoundError, ValidationError
+from kilnkeeper.errors import (
+    ConflictError,
+    InsufficientAllowanceError,
+    NotFoundError,
+    ValidationError,
+)
 from kilnkeeper.members import create_member, set_member_status
 from kilnkeeper.membership_plans import create_plan, retire_plan
 from kilnkeeper.memberships import (
@@ -274,3 +281,89 @@ def test_membership_status_and_expiring_list(memory_store: Store, studio: dict[s
 def test_allowance_balance_unknown_period_errors(memory_store: Store) -> None:
     with pytest.raises(NotFoundError):
         allowance_balance(memory_store, 999, "wheel_minutes")
+
+
+def test_allowance_event_kind_and_sign_validated(
+    memory_store: Store, studio: dict[str, int]
+) -> None:
+    period = sell_period(
+        memory_store,
+        member_id=studio["member"],
+        plan_id=studio["plan"],
+        actor=ACTOR,
+        starts_at=START,
+    )
+    with pytest.raises(ValidationError):
+        record_allowance_event(
+            memory_store,
+            period_id=period.id,
+            allowance="wheel_minutes",
+            kind="gift",
+            amount=10,
+            actor=ACTOR,
+        )
+    with pytest.raises(ValidationError):
+        record_allowance_event(
+            memory_store,
+            period_id=period.id,
+            allowance="wheel_minutes",
+            kind="grant",
+            amount=-10,
+            actor=ACTOR,
+        )
+    with pytest.raises(ValidationError):
+        record_allowance_event(
+            memory_store,
+            period_id=period.id,
+            allowance="wheel_minutes",
+            kind="consume",
+            amount=10,
+            actor=ACTOR,
+        )
+
+
+def test_allowance_consume_and_adjust_bounds(memory_store: Store, studio: dict[str, int]) -> None:
+    period = sell_period(
+        memory_store,
+        member_id=studio["member"],
+        plan_id=studio["plan"],
+        actor=ACTOR,
+        starts_at=START,
+    )
+    with pytest.raises(InsufficientAllowanceError):
+        consume_allowance(
+            memory_store,
+            period_id=period.id,
+            allowance="wheel_minutes",
+            amount=601,
+            source_type="booking",
+            source_id=1,
+            actor=ACTOR,
+        )
+    with pytest.raises(ValidationError):
+        adjust_allowance(
+            memory_store,
+            period_id=period.id,
+            allowance="wheel_minutes",
+            amount=100_000,
+            actor=ACTOR,
+            note="generous",
+        )
+    with pytest.raises(ValidationError):
+        adjust_allowance(
+            memory_store,
+            period_id=period.id,
+            allowance="wheel_minutes",
+            amount=-601,
+            actor=ACTOR,
+            note="claw back",
+        )
+    adjust_allowance(
+        memory_store,
+        period_id=period.id,
+        allowance="wheel_minutes",
+        amount=-600,
+        actor=ACTOR,
+        note="used off-system",
+    )
+    assert allowance_balance(memory_store, period.id, "wheel_minutes") == 0
