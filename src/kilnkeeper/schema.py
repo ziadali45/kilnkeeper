@@ -480,4 +480,13 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
         "CREATE INDEX glaze_applications_piece_idx ON glaze_applications (piece_id, id)",
         "CREATE INDEX glaze_applications_batch_idx ON glaze_applications (batch_id, id)",
     ),
+    # 12: snapshot plan grace_days onto sold periods. Existing periods
+    # were sold under plans advertising grace, so backfill from the plan.
+    (
+        "ALTER TABLE membership_periods ADD COLUMN grace_days"
+        " INTEGER NOT NULL DEFAULT 0 CHECK (grace_days >= 0)",
+        "UPDATE membership_periods SET grace_days = COALESCE("
+        " (SELECT grace_days FROM membership_plans"
+        "  WHERE membership_plans.id = membership_periods.plan_id), 0)",
+    ),
 )
