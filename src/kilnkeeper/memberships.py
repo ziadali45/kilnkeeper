@@ -46,6 +46,7 @@ class MembershipPeriod:
     included_wheel_minutes: int
     included_firing_units: int
     max_freeze_days: int
+    grace_days: int
     window: Window
     status: str
     cancelled_at: str | None
@@ -69,6 +70,7 @@ class MembershipPeriod:
             "included_wheel_minutes": self.included_wheel_minutes,
             "included_firing_units": self.included_firing_units,
             "max_freeze_days": self.max_freeze_days,
+            "grace_days": self.grace_days,
             "window": self.window.to_dict(),
             "status": self.status,
             "cancelled_at": self.cancelled_at,
@@ -117,6 +119,7 @@ def period_from_row(row: sqlite3.Row) -> MembershipPeriod:
         included_wheel_minutes=int(row["included_wheel_minutes"]),
         included_firing_units=int(row["included_firing_units"]),
         max_freeze_days=int(row["max_freeze_days"]),
+        grace_days=int(row["grace_days"]),
         window=Window(parse_instant(str(row["starts_at"])), parse_instant(str(row["ends_at"]))),
         status=str(row["status"]),
         cancelled_at=row["cancelled_at"],
@@ -192,9 +195,9 @@ def sell_period(
         stamp = format_instant(now_utc())
         cursor = store.execute(
             "INSERT INTO membership_periods (member_id, plan_id, price_cents, period_days,"
-            " included_wheel_minutes, included_firing_units, max_freeze_days, starts_at,"
-            " ends_at, status, created_by, created_at, updated_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?)",
+            " included_wheel_minutes, included_firing_units, max_freeze_days, grace_days,"
+            " starts_at, ends_at, status, created_by, created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?)",
             (
                 member_id,
                 plan_id,
@@ -203,6 +206,7 @@ def sell_period(
                 plan.included_wheel_minutes,
                 plan.included_firing_units,
                 plan.max_freeze_days,
+                plan.grace_days,
                 format_instant(start),
                 format_instant(end),
                 actor,
