@@ -272,8 +272,14 @@ def test_membership_status_and_expiring_list(memory_store: Store, studio: dict[s
     assert isinstance(remaining, dict)
     assert remaining == {"wheel_minutes": 510, "firing_units": 10}
 
-    expired = membership_status(memory_store, studio["member"], at=START + timedelta(days=31))
+    in_grace = membership_status(memory_store, studio["member"], at=START + timedelta(days=31))
+    assert in_grace["in_grace"] is True
+    assert in_grace["days_left"] == 6
+    assert in_grace["remaining"] == {"wheel_minutes": 510, "firing_units": 10}
+
+    expired = membership_status(memory_store, studio["member"], at=START + timedelta(days=38))
     assert expired["period"] is None
+    assert expired["in_grace"] is False
     assert expired["days_left"] == 0
 
     expiring = list_periods(memory_store, expiring_within_days=7, at=START + timedelta(days=24))

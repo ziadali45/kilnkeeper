@@ -370,21 +370,28 @@ def membership_status(
     get_member(store, member_id)
     moment = second_precision(at or now_utc())
     period = period_at(store, member_id, moment)
+    in_grace = False
+    if period is None:
+        period = grace_period_at(store, member_id, moment)
+        in_grace = period is not None
     if period is None:
         return {
             "member_id": member_id,
             "at": format_instant(moment),
             "period": None,
             "frozen": False,
+            "in_grace": False,
             "remaining": {allowance: 0 for allowance in ALLOWANCES},
             "days_left": 0,
         }
-    remaining_seconds = int((period.window.end - moment).total_seconds())
+    coverage_end = period.grace_end if in_grace else period.window.end
+    remaining_seconds = int((coverage_end - moment).total_seconds())
     return {
         "member_id": member_id,
         "at": format_instant(moment),
         "period": period.to_dict(),
         "frozen": frozen_at(store, period.id, moment),
+        "in_grace": in_grace,
         "remaining": {
             allowance: allowance_balance(store, period.id, allowance) for allowance in ALLOWANCES
         },
