@@ -53,6 +53,14 @@ class MembershipPeriod:
     cancel_reason: str | None
     created_by: str
 
+    @property
+    def grace_end(self) -> datetime:
+        """Coverage continues until here, ``grace_days`` past the term."""
+        return self.window.end + timedelta(days=self.grace_days)
+
+    def in_grace_at(self, instant: datetime) -> bool:
+        return self.window.end <= instant < self.grace_end
+
     def grant_for(self, allowance: str) -> int:
         if allowance == "wheel_minutes":
             return self.included_wheel_minutes
@@ -289,10 +297,29 @@ def period_at(store: Store, member_id: int, instant: datetime) -> MembershipPeri
     return None if row is None else period_from_row(row)
 
 
+def grace_period_at(store: Store, member_id: int, instant: datetime) -> MembershipPeriod | None:
+    """The period whose post-term grace window contains ``instant``."""
+    moment = format_instant(second_precision(instant))
+    row = store.one(
+        "SELECT * FROM membership_periods WHERE member_id = ? AND status = 'active'"
+        " AND grace_days > 0 AND datetime(ends_at) <= datetime(?)"
+        " AND datetime(?) < datetime(ends_at, '+' || grace_days || ' days')"
+        " ORDER BY ends_at DESC, id DESC",
+        (member_id, moment, moment),
+    )
+    return None if row is None else period_from_row(row)
+
+
 def applicable_period(store: Store, member_id: int, instant: datetime) -> MembershipPeriod | None:
-    """The period that covers pricing at ``instant``: containing, not frozen."""
+    """The period that covers pricing at ``instant``: containing, not frozen.
+
+    A period inside its grace window still covers (allowance remains
+    usable); a newer containing period always wins over an older grace.
+    """
     period = period_at(store, member_id, instant)
-    if period is None or frozen_at(store, period.id, instant):
+    if period is None:
+        return grace_period_at(store, member_id, instant)
+    if frozen_at(store, period.id, instant):
         return None
     return period
 

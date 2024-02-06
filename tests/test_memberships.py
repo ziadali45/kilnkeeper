@@ -238,7 +238,13 @@ def test_applicable_period_half_open_boundaries(
     assert applicable_period(memory_store, studio["member"], START - timedelta(seconds=1)) is None
     end = START + timedelta(days=30)
     assert applicable_period(memory_store, studio["member"], end - timedelta(seconds=1))
-    assert applicable_period(memory_store, studio["member"], end) is None
+    # The plan sold 7 grace days: coverage continues past the term end,
+    # half-open at the grace end.
+    assert period.grace_days == 7
+    assert applicable_period(memory_store, studio["member"], end) is not None
+    grace_end = end + timedelta(days=7)
+    assert applicable_period(memory_store, studio["member"], grace_end - timedelta(seconds=1))
+    assert applicable_period(memory_store, studio["member"], grace_end) is None
     assert period_at(memory_store, studio["member"], START).id == period.id  # type: ignore[union-attr]
 
 
