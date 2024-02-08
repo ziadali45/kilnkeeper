@@ -103,7 +103,13 @@ balances so a balance can never drift from the entries explaining it:
   and net price, so coverage is explainable after the fact. Cancelling
   or changing a membership is refused while future covered usage would
   otherwise stay free on top of the refund, and freezes must start in
-  the future.
+  the future. Coverage is judged at the booking or load start instant
+  only: a booking that starts inside the term (or inside the plan's
+  grace window after the term) is covered for its whole length even if
+  it ends after the term. Grace days are snapshotted at sale; during
+  grace the remaining allowance stays usable and `membership show`
+  reports `in_grace`. Refunds prorate over the freeze-extended window,
+  because the extension is part of what the member bought.
 - **Material stock** — signed milligram movements valued at weighted
   average cost; rounding residue stays in inventory, stock never goes
   negative, and a short ingredient aborts a batch mix before anything

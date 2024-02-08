@@ -169,7 +169,9 @@ retried operation never bills twice.
 - `membership renew --member ID [--plan ID] [--starts-at ISO] --actor
   ACTOR` — renew from the previous period's end.
 - `membership show --member ID [--at ISO]` — the period covering an
-  instant, with remaining allowance.
+  instant, with remaining allowance. After the term ends, coverage
+  continues through the plan's grace days; the report then carries
+  `in_grace: true` and counts days left to the grace end.
 - `membership list [--member ID] [--expiring-within-days N]` — periods.
 - `membership freeze PERIOD_ID --from ISO --to ISO --reason TEXT
   --actor ACTOR` — pause coverage and extend the end by the frozen

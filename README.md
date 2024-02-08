@@ -47,11 +47,13 @@ Mutations require `--actor NAME`, recorded in the audit trail.
   — member ledger. Booking prices, cancellation fees and firing fees are
   charged automatically; balances are charges minus payments.
 - `plan add|list|retire` — membership plan templates (price, term,
-  included wheel minutes and firing units, freeze allowance).
+  included wheel minutes and firing units, freeze allowance, grace
+  days).
 - `membership sell|renew|show|list|freeze|unfreeze|change-plan|cancel|allowance`
   — membership periods. Wheel bookings and kiln load items draw on the
   included allowance first and only the remainder is charged; freezes
-  pause coverage and extend the period; plan changes and cancellations
+  pause coverage and extend the period; coverage continues through
+  the grace days after the term; plan changes and cancellations
   refund the unelapsed term pro rata.
 - `material add|list|purchase|adjust|waste|retire|stock` — glaze
   materials with a milligram stock ledger and weighted-average valuation;
