@@ -379,3 +379,43 @@ def test_allowance_consume_and_adjust_bounds(memory_store: Store, studio: dict[s
         note="used off-system",
     )
     assert allowance_balance(memory_store, period.id, "wheel_minutes") == 0
+
+
+def test_release_redirects_from_ended_period(memory_store: Store, studio: dict[str, int]) -> None:
+    from kilnkeeper.timewin import now_utc
+
+    now = now_utc()
+    old = sell_period(
+        memory_store,
+        member_id=studio["member"],
+        plan_id=studio["plan"],
+        actor=ACTOR,
+        starts_at=now - timedelta(days=60),
+    )
+    consume_allowance(
+        memory_store,
+        period_id=old.id,
+        allowance="wheel_minutes",
+        amount=120,
+        source_type="booking",
+        source_id=42,
+        actor=ACTOR,
+    )
+    current = sell_period(
+        memory_store,
+        member_id=studio["member"],
+        plan_id=studio["plan"],
+        actor=ACTOR,
+        starts_at=now - timedelta(days=1),
+    )
+    event = release_allowance(
+        memory_store,
+        allowance="wheel_minutes",
+        source_type="booking",
+        source_id=42,
+        actor=ACTOR,
+    )
+    assert event is not None
+    assert event.period_id == current.id
+    assert allowance_balance(memory_store, current.id, "wheel_minutes") == 720
+    assert allowance_balance(memory_store, old.id, "wheel_minutes") == 480
