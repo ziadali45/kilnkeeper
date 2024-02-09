@@ -13,11 +13,12 @@ from __future__ import annotations
 
 import sqlite3
 from dataclasses import dataclass
+from datetime import timedelta
 
 from kilnkeeper.errors import ConflictError, InsufficientAllowanceError, ValidationError
 from kilnkeeper.query import get_or_404
 from kilnkeeper.store import Store
-from kilnkeeper.timewin import format_instant, now_utc
+from kilnkeeper.timewin import format_instant, now_utc, parse_instant
 
 ALLOWANCES = ("wheel_minutes", "firing_units")
 EVENT_KINDS = ("grant", "consume", "release", "adjust")
@@ -189,6 +190,23 @@ def consume_allowance(
     )
 
 
+def _release_target_period_id(store: Store, period_id: int) -> int:
+    period = get_or_404(store, "membership period", period_id)
+    now = now_utc()
+    moment = format_instant(now)
+    grace_end = parse_instant(str(period["ends_at"])) + timedelta(days=int(period["grace_days"]))
+    if str(period["status"]) == "active" and grace_end > now:
+        return period_id
+    current = store.one(
+        "SELECT id FROM membership_periods WHERE member_id = ? AND status = 'active'"
+        " AND starts_at <= ?"
+        " AND datetime(?) < datetime(ends_at, '+' || grace_days || ' days')"
+        " ORDER BY starts_at DESC, id DESC",
+        (int(period["member_id"]), moment, moment),
+    )
+    return period_id if current is None else int(current["id"])
+
+
 def release_allowance(
     store: Store,
     *,
@@ -197,7 +215,14 @@ def release_allowance(
     source_id: int,
     actor: str,
 ) -> AllowanceEvent | None:
-    """Hand back a source's consumption; ``None`` when nothing was consumed."""
+    """Hand back a source's consumption; ``None`` when nothing was consumed.
+
+    The credit lands in the consuming period while that period is still
+    live. If it has since been cancelled or has ended (plan change,
+    expiry) and the member now holds a current period, the release is
+    redirected there instead of stranding usable-looking balance in a
+    dead period; with no current period it stays in the original ledger.
+    """
     _require_allowance(allowance)
     consume = store.one(
         "SELECT * FROM allowance_events WHERE source_type = ? AND source_id = ?"
@@ -208,7 +233,7 @@ def release_allowance(
         return None
     return record_allowance_event(
         store,
-        period_id=int(consume["period_id"]),
+        period_id=_release_target_period_id(store, int(consume["period_id"])),
         allowance=allowance,
         kind="release",
         amount=-int(consume["amount"]),

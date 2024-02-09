@@ -312,8 +312,11 @@ def change_plan(
             for allowance in ALLOWANCES
         }
         refund = _prorated_refund_cents(period, effective)
+        # Truncation ends the old plan outright: no grace tail, or its
+        # allowance would shadow/stranding against the new period.
         store.execute(
-            "UPDATE membership_periods SET ends_at = ?, updated_at = ? WHERE id = ?",
+            "UPDATE membership_periods SET ends_at = ?, grace_days = 0,"
+            " updated_at = ? WHERE id = ?",
             (format_instant(effective), format_instant(now_utc()), period_id),
         )
         new_period = sell_period(
