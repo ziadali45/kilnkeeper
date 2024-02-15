@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 
 from kilnkeeper.errors import ConflictError, ValidationError, require_actor
-from kilnkeeper.query import ClauseBuilder, get_or_404
+from kilnkeeper.query import ClauseBuilder, get_or_404, page_clause
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import Window, format_instant, now_utc, parse_instant
 
@@ -189,11 +189,17 @@ def set_resource_status(store: Store, resource_id: int, status: str, *, actor: s
 
 
 def list_resources(
-    store: Store, *, kind: str | None = None, status: str | None = None
+    store: Store,
+    *,
+    kind: str | None = None,
+    status: str | None = None,
+    limit: int | None = None,
+    offset: int = 0,
 ) -> list[Resource]:
     builder = ClauseBuilder().choice("kind", kind, KINDS).choice("status", status, STATUSES)
-    sql = f"SELECT * FROM resources{builder.where()} ORDER BY kind, name COLLATE NOCASE, id"
-    rows = store.all(sql, builder.params)
+    page, page_params = page_clause(limit, offset)
+    sql = f"SELECT * FROM resources{builder.where()} ORDER BY kind, name COLLATE NOCASE, id{page}"
+    rows = store.all(sql, [*builder.params, *page_params])
     return [_from_row(row) for row in rows]
 
 
