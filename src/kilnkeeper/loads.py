@@ -33,7 +33,7 @@ from kilnkeeper.errors import (
 from kilnkeeper.memberships import coverage
 from kilnkeeper.pieces import active_load_id, get_piece, transition_piece
 from kilnkeeper.programs import INPUT_STATE, OUTPUT_STATE, QUEUED_STATE, get_program
-from kilnkeeper.query import ClauseBuilder, get_or_404
+from kilnkeeper.query import ClauseBuilder, get_or_404, page_clause
 from kilnkeeper.resources import get_resource, maintenance_overlapping
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import Window, format_instant, now_utc, parse_instant
@@ -483,15 +483,22 @@ def cancel_load(store: Store, load_id: int, *, actor: str) -> KilnLoad:
 
 
 def list_loads(
-    store: Store, *, kiln_resource_id: int | None = None, state: str | None = None
+    store: Store,
+    *,
+    kiln_resource_id: int | None = None,
+    state: str | None = None,
+    limit: int | None = None,
+    offset: int = 0,
 ) -> list[KilnLoad]:
     builder = ClauseBuilder().eq("kiln_resource_id", kiln_resource_id)
     builder.choice("state", state, STATES)
+    page, page_params = page_clause(limit, offset)
     sql = (
         "SELECT kiln_loads.*, COUNT(items.id) AS item_count,"
         " COALESCE(SUM(items.shelf_units), 0) AS used_units"
         " FROM kiln_loads LEFT JOIN kiln_load_items items ON items.load_id = kiln_loads.id"
-        f"{builder.where()} GROUP BY kiln_loads.id ORDER BY kiln_loads.starts_at, kiln_loads.id"
+        f"{builder.where()} GROUP BY kiln_loads.id"
+        f" ORDER BY kiln_loads.starts_at, kiln_loads.id{page}"
     )
-    rows = store.all(sql, builder.params)
+    rows = store.all(sql, [*builder.params, *page_params])
     return [_load_from_row(store, row) for row in rows]
