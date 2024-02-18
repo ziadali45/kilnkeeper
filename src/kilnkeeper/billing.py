@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from kilnkeeper.errors import ConflictError, ValidationError, require_actor
 from kilnkeeper.members import get_member
 from kilnkeeper.money import format_cents
-from kilnkeeper.query import ClauseBuilder, get_or_404
+from kilnkeeper.query import ClauseBuilder, get_or_404, page_clause
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import now_utc
 
@@ -318,21 +318,37 @@ def member_balance_cents(store: Store, member_id: int) -> int:
     return charges_total - payments_total
 
 
-def list_charges(store: Store, *, member_id: int, include_voided: bool = False) -> list[Charge]:
+def list_charges(
+    store: Store,
+    *,
+    member_id: int,
+    include_voided: bool = False,
+    limit: int | None = None,
+    offset: int = 0,
+) -> list[Charge]:
     get_member(store, member_id)
     builder = ClauseBuilder().eq("member_id", member_id)
     if not include_voided:
         builder.raw("voided_at IS NULL")
-    sql = f"SELECT * FROM charges{builder.where()} ORDER BY created_at, id"
-    rows = store.all(sql, builder.params)
+    page, page_params = page_clause(limit, offset)
+    sql = f"SELECT * FROM charges{builder.where()} ORDER BY created_at, id{page}"
+    rows = store.all(sql, [*builder.params, *page_params])
     return [_charge_from_row(row) for row in rows]
 
 
-def list_payments(store: Store, *, member_id: int, include_voided: bool = False) -> list[Payment]:
+def list_payments(
+    store: Store,
+    *,
+    member_id: int,
+    include_voided: bool = False,
+    limit: int | None = None,
+    offset: int = 0,
+) -> list[Payment]:
     get_member(store, member_id)
     builder = ClauseBuilder().eq("member_id", member_id)
     if not include_voided:
         builder.raw("voided_at IS NULL")
-    sql = f"SELECT * FROM payments{builder.where()} ORDER BY created_at, id"
-    rows = store.all(sql, builder.params)
+    page, page_params = page_clause(limit, offset)
+    sql = f"SELECT * FROM payments{builder.where()} ORDER BY created_at, id{page}"
+    rows = store.all(sql, [*builder.params, *page_params])
     return [_payment_from_row(row) for row in rows]
