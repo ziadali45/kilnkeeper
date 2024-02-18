@@ -22,7 +22,7 @@ from kilnkeeper.billing import create_charge
 from kilnkeeper.errors import ConflictError, ValidationError, require_actor
 from kilnkeeper.members import get_member
 from kilnkeeper.membership_plans import get_plan
-from kilnkeeper.query import ClauseBuilder, get_or_404
+from kilnkeeper.query import ClauseBuilder, get_or_404, page_clause
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import Window, format_instant, now_utc, parse_instant
 
@@ -151,11 +151,14 @@ def get_period(store: Store, period_id: int) -> MembershipPeriod:
     return period_from_row(get_or_404(store, "membership period", period_id))
 
 
-def list_freezes(store: Store, period_id: int) -> list[MembershipFreeze]:
+def list_freezes(
+    store: Store, period_id: int, *, limit: int | None = None, offset: int = 0
+) -> list[MembershipFreeze]:
     get_period(store, period_id)
+    page, page_params = page_clause(limit, offset)
     rows = store.all(
-        "SELECT * FROM membership_freezes WHERE period_id = ? ORDER BY starts_at, id",
-        (period_id,),
+        f"SELECT * FROM membership_freezes WHERE period_id = ? ORDER BY starts_at, id{page}",
+        (period_id, *page_params),
     )
     return [freeze_from_row(row) for row in rows]
 
@@ -344,6 +347,8 @@ def list_periods(
     status: str | None = None,
     expiring_within_days: int | None = None,
     at: datetime | None = None,
+    limit: int | None = None,
+    offset: int = 0,
 ) -> list[MembershipPeriod]:
     if member_id is not None:
         get_member(store, member_id)
@@ -358,8 +363,9 @@ def list_periods(
             format_instant(moment),
             format_instant(moment + timedelta(days=expiring_within_days)),
         )
-    sql = f"SELECT * FROM membership_periods{builder.where()} ORDER BY ends_at, id"
-    rows = store.all(sql, builder.params)
+    page, page_params = page_clause(limit, offset)
+    sql = f"SELECT * FROM membership_periods{builder.where()} ORDER BY ends_at, id{page}"
+    rows = store.all(sql, [*builder.params, *page_params])
     return [period_from_row(row) for row in rows]
 
 
