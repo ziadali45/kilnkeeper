@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 
 from kilnkeeper.errors import ConflictError, InsufficientAllowanceError, ValidationError
-from kilnkeeper.query import get_or_404
+from kilnkeeper.query import get_or_404, page_clause
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import format_instant, now_utc, parse_instant
 
@@ -142,9 +142,15 @@ def allowance_balance(store: Store, period_id: int, allowance: str) -> int:
     return total if isinstance(total, int) else 0
 
 
-def allowance_events(store: Store, period_id: int) -> list[AllowanceEvent]:
+def allowance_events(
+    store: Store, period_id: int, *, limit: int | None = None, offset: int = 0
+) -> list[AllowanceEvent]:
     get_or_404(store, "membership period", period_id)
-    rows = store.all("SELECT * FROM allowance_events WHERE period_id = ? ORDER BY id", (period_id,))
+    page, page_params = page_clause(limit, offset)
+    rows = store.all(
+        f"SELECT * FROM allowance_events WHERE period_id = ? ORDER BY id{page}",
+        (period_id, *page_params),
+    )
     return [_event_from_row(row) for row in rows]
 
 
