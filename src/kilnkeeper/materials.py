@@ -22,7 +22,7 @@ from kilnkeeper.errors import (
     ValidationError,
     require_actor,
 )
-from kilnkeeper.query import ClauseBuilder, get_or_404
+from kilnkeeper.query import ClauseBuilder, get_or_404, page_clause
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import format_instant, now_utc
 
@@ -169,10 +169,13 @@ def retire_material(store: Store, material_id: int, *, actor: str) -> Material:
         return get_material(store, material_id)
 
 
-def list_materials(store: Store, *, status: str | None = None) -> list[Material]:
+def list_materials(
+    store: Store, *, status: str | None = None, limit: int | None = None, offset: int = 0
+) -> list[Material]:
     builder = ClauseBuilder().choice("status", status, MATERIAL_STATUSES)
-    sql = f"SELECT * FROM materials{builder.where()} ORDER BY name COLLATE NOCASE, id"
-    rows = store.all(sql, builder.params)
+    page, page_params = page_clause(limit, offset)
+    sql = f"SELECT * FROM materials{builder.where()} ORDER BY name COLLATE NOCASE, id{page}"
+    rows = store.all(sql, [*builder.params, *page_params])
     return [_material_from_row(row) for row in rows]
 
 
@@ -241,10 +244,14 @@ def stock_value_cents(store: Store, material_id: int) -> int:
     return total if isinstance(total, int) else 0
 
 
-def stock_movements(store: Store, material_id: int) -> list[StockMovement]:
+def stock_movements(
+    store: Store, material_id: int, *, limit: int | None = None, offset: int = 0
+) -> list[StockMovement]:
     get_material(store, material_id)
+    page, page_params = page_clause(limit, offset)
     rows = store.all(
-        "SELECT * FROM stock_movements WHERE material_id = ? ORDER BY id", (material_id,)
+        f"SELECT * FROM stock_movements WHERE material_id = ? ORDER BY id{page}",
+        (material_id, *page_params),
     )
     return [_movement_from_row(row) for row in rows]
 
