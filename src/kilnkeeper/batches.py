@@ -26,7 +26,7 @@ from kilnkeeper.errors import (
 from kilnkeeper.glazes import GlazeRecipe, get_recipe
 from kilnkeeper.materials import consume_material, get_material, stock_balance_mg
 from kilnkeeper.money import split_cents
-from kilnkeeper.query import ClauseBuilder, get_or_404
+from kilnkeeper.query import ClauseBuilder, get_or_404, page_clause
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import format_instant, now_utc
 
@@ -132,16 +132,25 @@ def get_batch(store: Store, batch_id: int) -> GlazeBatch:
     return _batch_from_row(store, get_or_404(store, "glaze batch", batch_id))
 
 
-def list_batches(store: Store, *, status: str | None = None) -> list[GlazeBatch]:
+def list_batches(
+    store: Store, *, status: str | None = None, limit: int | None = None, offset: int = 0
+) -> list[GlazeBatch]:
     builder = ClauseBuilder().choice("status", status, BATCH_STATUSES)
-    sql = f"SELECT * FROM glaze_batches{builder.where()} ORDER BY id"
-    rows = store.all(sql, builder.params)
+    page, page_params = page_clause(limit, offset)
+    sql = f"SELECT * FROM glaze_batches{builder.where()} ORDER BY id{page}"
+    rows = store.all(sql, [*builder.params, *page_params])
     return [_batch_from_row(store, row) for row in rows]
 
 
-def batch_events(store: Store, batch_id: int) -> list[BatchEvent]:
+def batch_events(
+    store: Store, batch_id: int, *, limit: int | None = None, offset: int = 0
+) -> list[BatchEvent]:
     get_batch(store, batch_id)
-    rows = store.all("SELECT * FROM glaze_batch_events WHERE batch_id = ? ORDER BY id", (batch_id,))
+    page, page_params = page_clause(limit, offset)
+    rows = store.all(
+        f"SELECT * FROM glaze_batch_events WHERE batch_id = ? ORDER BY id{page}",
+        (batch_id, *page_params),
+    )
     return [
         BatchEvent(
             id=int(row["id"]),
