@@ -16,7 +16,7 @@ from dataclasses import dataclass
 
 from kilnkeeper.errors import ConflictError, ValidationError, require_actor
 from kilnkeeper.materials import Material, get_material
-from kilnkeeper.query import ClauseBuilder, get_or_404
+from kilnkeeper.query import ClauseBuilder, get_or_404, page_clause
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import format_instant, now_utc
 
@@ -327,7 +327,12 @@ def revise_recipe(
 
 
 def list_recipes(
-    store: Store, *, name: str | None = None, latest_only: bool = False
+    store: Store,
+    *,
+    name: str | None = None,
+    latest_only: bool = False,
+    limit: int | None = None,
+    offset: int = 0,
 ) -> list[GlazeRecipe]:
     builder = ClauseBuilder().eq("name", " ".join(name.split()) if name is not None else None)
     if latest_only:
@@ -335,6 +340,9 @@ def list_recipes(
             "version = (SELECT MAX(version) FROM glaze_recipes newer"
             " WHERE newer.name = glaze_recipes.name)"
         )
-    sql = f"SELECT * FROM glaze_recipes{builder.where()} ORDER BY name COLLATE NOCASE, version"
-    rows = store.all(sql, builder.params)
+    page, page_params = page_clause(limit, offset)
+    sql = (
+        f"SELECT * FROM glaze_recipes{builder.where()} ORDER BY name COLLATE NOCASE, version{page}"
+    )
+    rows = store.all(sql, [*builder.params, *page_params])
     return [_recipe_from_row(store, row) for row in rows]
