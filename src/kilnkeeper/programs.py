@@ -14,7 +14,7 @@ import sqlite3
 from dataclasses import dataclass
 
 from kilnkeeper.errors import ConflictError, ValidationError, require_actor
-from kilnkeeper.query import ClauseBuilder, get_or_404
+from kilnkeeper.query import ClauseBuilder, get_or_404, page_clause
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import format_instant, now_utc
 
@@ -132,9 +132,12 @@ def create_program(
         return get_program(store, program_id)
 
 
-def list_programs(store: Store, *, kind: str | None = None) -> list[FiringProgram]:
+def list_programs(
+    store: Store, *, kind: str | None = None, limit: int | None = None, offset: int = 0
+) -> list[FiringProgram]:
     builder = ClauseBuilder().choice("kind", kind, KINDS)
     order = "kind, name COLLATE NOCASE, id" if kind is None else "name COLLATE NOCASE, id"
-    sql = f"SELECT * FROM firing_programs{builder.where()} ORDER BY {order}"
-    rows = store.all(sql, builder.params)
+    page, page_params = page_clause(limit, offset)
+    sql = f"SELECT * FROM firing_programs{builder.where()} ORDER BY {order}{page}"
+    rows = store.all(sql, [*builder.params, *page_params])
     return [_from_row(row) for row in rows]
