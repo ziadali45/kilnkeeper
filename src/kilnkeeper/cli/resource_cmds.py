@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import argparse
 
-from kilnkeeper.cli.common import HandlerMap, SubParsers, add_actor
+from kilnkeeper.cli.common import HandlerMap, SubParsers, add_actor, add_page_args
 from kilnkeeper.money import parse_cents
 from kilnkeeper.resources import KINDS, create_resource, list_resources
 from kilnkeeper.store import Store
@@ -27,6 +27,7 @@ def register(sub: SubParsers) -> HandlerMap:
     listing = commands.add_parser("list", help="list resources")
     listing.add_argument("--kind", choices=KINDS)
     listing.add_argument("--status")
+    add_page_args(listing)
 
     return {
         ("resource", "add"): _add,
@@ -50,4 +51,7 @@ def _add(store: Store, args: argparse.Namespace) -> object:
 
 
 def _list(store: Store, args: argparse.Namespace) -> object:
-    return [r.to_dict() for r in list_resources(store, kind=args.kind, status=args.status)]
+    resources = list_resources(
+        store, kind=args.kind, status=args.status, limit=args.limit, offset=args.offset
+    )
+    return [r.to_dict() for r in resources]
