@@ -12,7 +12,7 @@ from kilnkeeper.bookings import (
     get_booking,
     list_bookings,
 )
-from kilnkeeper.cli.common import HandlerMap, SubParsers, add_actor
+from kilnkeeper.cli.common import HandlerMap, SubParsers, add_actor, add_page_args
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import parse_window
 
@@ -33,6 +33,7 @@ def register(sub: SubParsers) -> HandlerMap:
     listing.add_argument("--member", type=int)
     listing.add_argument("--resource", type=int)
     listing.add_argument("--status", choices=STATUSES)
+    add_page_args(listing)
 
     show = commands.add_parser("show", help="show one booking")
     show.add_argument("booking_id", type=int)
@@ -69,7 +70,12 @@ def _create(store: Store, args: argparse.Namespace) -> object:
 
 def _list(store: Store, args: argparse.Namespace) -> object:
     bookings = list_bookings(
-        store, member_id=args.member, resource_id=args.resource, status=args.status
+        store,
+        member_id=args.member,
+        resource_id=args.resource,
+        status=args.status,
+        limit=args.limit,
+        offset=args.offset,
     )
     return [booking.to_dict() for booking in bookings]
 
