@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import argparse
 
-from kilnkeeper.cli.common import HandlerMap, SubParsers, add_actor
+from kilnkeeper.cli.common import HandlerMap, SubParsers, add_actor, add_page_args
 from kilnkeeper.glaze_reports import piece_cost
 from kilnkeeper.pieces import (
     STATES,
@@ -34,6 +34,7 @@ def register(sub: SubParsers) -> HandlerMap:
     listing = commands.add_parser("list", help="list pieces")
     listing.add_argument("--member", type=int)
     listing.add_argument("--state", choices=STATES)
+    add_page_args(listing)
 
     show = commands.add_parser("show", help="show one piece")
     show.add_argument("piece_id", type=int)
@@ -46,6 +47,7 @@ def register(sub: SubParsers) -> HandlerMap:
 
     history = commands.add_parser("history", help="show a piece's state history")
     history.add_argument("piece_id", type=int)
+    add_page_args(history)
 
     commands.add_parser("counts", help="count pieces by lifecycle state")
 
@@ -78,7 +80,10 @@ def _create(store: Store, args: argparse.Namespace) -> object:
 
 
 def _list(store: Store, args: argparse.Namespace) -> object:
-    return [p.to_dict() for p in list_pieces(store, member_id=args.member, state=args.state)]
+    pieces = list_pieces(
+        store, member_id=args.member, state=args.state, limit=args.limit, offset=args.offset
+    )
+    return [p.to_dict() for p in pieces]
 
 
 def _show(store: Store, args: argparse.Namespace) -> object:
@@ -91,7 +96,8 @@ def _transition(store: Store, args: argparse.Namespace) -> object:
 
 
 def _history(store: Store, args: argparse.Namespace) -> object:
-    return [event.to_dict() for event in piece_history(store, args.piece_id)]
+    events = piece_history(store, args.piece_id, limit=args.limit, offset=args.offset)
+    return [event.to_dict() for event in events]
 
 
 def _counts(store: Store, args: argparse.Namespace) -> object:
