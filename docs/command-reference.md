@@ -19,6 +19,9 @@ kilnkeeper --version
   `{"error": {"code": ..., "message": ..., "details": {...}}}` on stderr.
 - `--actor NAME` — required on every mutation, recorded in the audit
   trail. Attribution, not authentication (see `SECURITY.md`).
+- List commands accept `--limit N --offset N`. Output is bounded by
+  default (200 rows, at most 1000) so a long history is paged through
+  explicitly instead of loaded whole.
 - Money arguments are decimal strings (`12.50`); fractional cents are
   refused. Weights are decimal grams; fractional milligrams are refused.
   Datetimes are ISO-8601 with a timezone (`2027-03-02T10:00:00Z`); naive
