@@ -101,6 +101,33 @@ def test_invalid_kiln_temperature_is_exit_2_not_traceback(
     assert "Traceback" not in capsys.readouterr().err
 
 
+def test_member_list_pagination(db: str, capsys: pytest.CaptureFixture[str]) -> None:
+    assert run(db, "init") == 0
+    for name in ("Ada", "Bea", "Cyd"):
+        assert (
+            run(
+                db,
+                "member",
+                "add",
+                "--name",
+                name,
+                "--email",
+                f"{name.lower()}@example.org",
+                "--actor",
+                "desk",
+            )
+            == 0
+        )
+    capsys.readouterr()
+    assert run(db, "--json", "member", "list", "--limit", "2") == 0
+    page = json.loads(capsys.readouterr().out)
+    assert [member["name"] for member in page] == ["Ada", "Bea"]
+    assert run(db, "--json", "member", "list", "--limit", "2", "--offset", "2") == 0
+    page = json.loads(capsys.readouterr().out)
+    assert [member["name"] for member in page] == ["Cyd"]
+    assert run(db, "member", "list", "--limit", "0") == 2
+
+
 def test_corrupt_database_is_exit_2_not_traceback(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
