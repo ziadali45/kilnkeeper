@@ -10,7 +10,13 @@ from __future__ import annotations
 import argparse
 
 from kilnkeeper.cli import batch_cmds
-from kilnkeeper.cli.common import HandlerMap, SubParsers, add_actor, parse_grams_to_mg
+from kilnkeeper.cli.common import (
+    HandlerMap,
+    SubParsers,
+    add_actor,
+    add_page_args,
+    parse_grams_to_mg,
+)
 from kilnkeeper.errors import ValidationError
 from kilnkeeper.glaze_reports import low_stock_report
 from kilnkeeper.glazes import (
@@ -35,6 +41,7 @@ from kilnkeeper.materials import (
     waste_stock,
 )
 from kilnkeeper.money import parse_cents
+from kilnkeeper.query import page_clause
 from kilnkeeper.store import Store
 
 
@@ -54,6 +61,7 @@ def register(sub: SubParsers) -> HandlerMap:
     listing.add_argument(
         "--low-stock", action="store_true", help="only materials at/below reorder threshold"
     )
+    add_page_args(listing)
 
     purchase = commands.add_parser("purchase", help="record a stock purchase")
     purchase.add_argument("material_id", type=int)
@@ -79,6 +87,7 @@ def register(sub: SubParsers) -> HandlerMap:
 
     stock = commands.add_parser("stock", help="balance, value and movements for a material")
     stock.add_argument("material_id", type=int)
+    add_page_args(stock)
 
     glaze = sub.add_parser("glaze", help="glaze recipes, batches and applications")
     glaze_commands = glaze.add_subparsers(dest="glaze_command", required=True)
@@ -98,6 +107,7 @@ def register(sub: SubParsers) -> HandlerMap:
     recipe_list = glaze_commands.add_parser("recipe-list", help="list glaze recipes")
     recipe_list.add_argument("--name")
     recipe_list.add_argument("--latest-only", action="store_true")
+    add_page_args(recipe_list)
 
     handlers: HandlerMap = {
         ("material", "add"): _add,
@@ -163,8 +173,12 @@ def _add(store: Store, args: argparse.Namespace) -> object:
 
 def _list(store: Store, args: argparse.Namespace) -> object:
     if args.low_stock:
-        return [entry.to_dict() for entry in low_stock_report(store)]
-    return [material.to_dict() for material in list_materials(store, status=args.status)]
+        entries = low_stock_report(store)
+        page, (limit, offset) = page_clause(args.limit, args.offset)
+        del page  # validation only; the report is already materialised
+        return [entry.to_dict() for entry in entries[offset : offset + limit]]
+    materials = list_materials(store, status=args.status, limit=args.limit, offset=args.offset)
+    return [material.to_dict() for material in materials]
 
 
 def _purchase(store: Store, args: argparse.Namespace) -> object:
@@ -210,7 +224,12 @@ def _stock(store: Store, args: argparse.Namespace) -> object:
         "material": material.to_dict(),
         "balance_mg": stock_balance_mg(store, material.id),
         "value_cents": stock_value_cents(store, material.id),
-        "movements": [movement.to_dict() for movement in stock_movements(store, material.id)],
+        "movements": [
+            movement.to_dict()
+            for movement in stock_movements(
+                store, material.id, limit=args.limit, offset=args.offset
+            )
+        ],
     }
 
 
@@ -247,7 +266,11 @@ def _recipe_revise(store: Store, args: argparse.Namespace) -> object:
 
 
 def _recipe_list(store: Store, args: argparse.Namespace) -> object:
-    return [
-        recipe.to_dict()
-        for recipe in list_recipes(store, name=args.name, latest_only=args.latest_only)
-    ]
+    recipes = list_recipes(
+        store,
+        name=args.name,
+        latest_only=args.latest_only,
+        limit=args.limit,
+        offset=args.offset,
+    )
+    return [recipe.to_dict() for recipe in recipes]
