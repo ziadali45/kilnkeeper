@@ -21,7 +21,13 @@ from kilnkeeper.batch_ledger import (
     waste_batch_volume,
 )
 from kilnkeeper.batches import BATCH_STATUSES, batch_events, get_batch, list_batches, mix_batch
-from kilnkeeper.cli.common import HandlerMap, SubParsers, add_actor, parse_grams_to_mg
+from kilnkeeper.cli.common import (
+    HandlerMap,
+    SubParsers,
+    add_actor,
+    add_page_args,
+    parse_grams_to_mg,
+)
 from kilnkeeper.errors import ValidationError
 from kilnkeeper.glazing import METHODS, apply_glaze, list_applications, void_application
 from kilnkeeper.store import Store
@@ -68,9 +74,11 @@ def register_into(commands: SubParsers) -> HandlerMap:
 
     batch_list = commands.add_parser("batch-list", help="list glaze batches")
     batch_list.add_argument("--status", choices=BATCH_STATUSES)
+    add_page_args(batch_list)
 
     batch_show = commands.add_parser("batch-show", help="show a batch and its volume events")
     batch_show.add_argument("batch_id", type=int)
+    add_page_args(batch_show)
 
     water = commands.add_parser("batch-water", help="top a batch up with water")
     water.add_argument("batch_id", type=int)
@@ -114,6 +122,7 @@ def register_into(commands: SubParsers) -> HandlerMap:
     applications.add_argument("--piece", type=int)
     applications.add_argument("--batch", type=int)
     applications.add_argument("--include-voided", action="store_true")
+    add_page_args(applications)
 
     void = commands.add_parser("void-application", help="void a mis-recorded application")
     void.add_argument("application_id", type=int)
@@ -150,14 +159,18 @@ def _mix(store: Store, args: argparse.Namespace) -> object:
 
 
 def _batch_list(store: Store, args: argparse.Namespace) -> object:
-    return [batch.to_dict() for batch in list_batches(store, status=args.status)]
+    batches = list_batches(store, status=args.status, limit=args.limit, offset=args.offset)
+    return [batch.to_dict() for batch in batches]
 
 
 def _batch_show(store: Store, args: argparse.Namespace) -> object:
     batch = get_batch(store, args.batch_id)
     return {
         "batch": batch.to_dict(),
-        "events": [event.to_dict() for event in batch_events(store, batch.id)],
+        "events": [
+            event.to_dict()
+            for event in batch_events(store, batch.id, limit=args.limit, offset=args.offset)
+        ],
     }
 
 
@@ -221,6 +234,8 @@ def _applications(store: Store, args: argparse.Namespace) -> object:
             piece_id=args.piece,
             batch_id=args.batch,
             include_voided=args.include_voided,
+            limit=args.limit,
+            offset=args.offset,
         )
     ]
 
