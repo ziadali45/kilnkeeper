@@ -13,7 +13,7 @@ from dataclasses import dataclass
 
 from kilnkeeper.errors import ConflictError, ValidationError, require_actor
 from kilnkeeper.money import format_cents
-from kilnkeeper.query import ClauseBuilder, get_or_404
+from kilnkeeper.query import ClauseBuilder, get_or_404, page_clause
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import format_instant, now_utc
 
@@ -146,8 +146,11 @@ def retire_plan(store: Store, plan_id: int, *, actor: str) -> MembershipPlan:
         return get_plan(store, plan_id)
 
 
-def list_plans(store: Store, *, status: str | None = None) -> list[MembershipPlan]:
+def list_plans(
+    store: Store, *, status: str | None = None, limit: int | None = None, offset: int = 0
+) -> list[MembershipPlan]:
     builder = ClauseBuilder().choice("status", status, PLAN_STATUSES)
-    sql = f"SELECT * FROM membership_plans{builder.where()} ORDER BY name COLLATE NOCASE, id"
-    rows = store.all(sql, builder.params)
+    page, page_params = page_clause(limit, offset)
+    sql = f"SELECT * FROM membership_plans{builder.where()} ORDER BY name COLLATE NOCASE, id{page}"
+    rows = store.all(sql, [*builder.params, *page_params])
     return [plan_from_row(row) for row in rows]

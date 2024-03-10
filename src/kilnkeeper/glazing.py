@@ -32,7 +32,7 @@ from kilnkeeper.errors import (
 )
 from kilnkeeper.glazes import get_recipe
 from kilnkeeper.pieces import get_piece, transition_piece
-from kilnkeeper.query import ClauseBuilder, get_or_404
+from kilnkeeper.query import ClauseBuilder, get_or_404, page_clause
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import format_instant, now_utc
 
@@ -103,12 +103,15 @@ def list_applications(
     piece_id: int | None = None,
     batch_id: int | None = None,
     include_voided: bool = False,
+    limit: int | None = None,
+    offset: int = 0,
 ) -> list[GlazeApplication]:
     builder = ClauseBuilder().eq("piece_id", piece_id).eq("batch_id", batch_id)
     if not include_voided:
         builder.raw("voided_at IS NULL")
-    sql = f"SELECT * FROM glaze_applications{builder.where()} ORDER BY id"
-    rows = store.all(sql, builder.params)
+    page, page_params = page_clause(limit, offset)
+    sql = f"SELECT * FROM glaze_applications{builder.where()} ORDER BY id{page}"
+    rows = store.all(sql, [*builder.params, *page_params])
     return [_application_from_row(row) for row in rows]
 
 

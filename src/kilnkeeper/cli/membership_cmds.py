@@ -6,7 +6,7 @@ import argparse
 from datetime import datetime
 
 from kilnkeeper.allowance import ALLOWANCES, allowance_balance, allowance_events
-from kilnkeeper.cli.common import HandlerMap, SubParsers, add_actor
+from kilnkeeper.cli.common import HandlerMap, SubParsers, add_actor, add_page_args
 from kilnkeeper.membership_changes import cancel_period, change_plan, freeze_period, unfreeze_period
 from kilnkeeper.membership_plans import PLAN_STATUSES, create_plan, list_plans, retire_plan
 from kilnkeeper.memberships import (
@@ -41,6 +41,7 @@ def register(sub: SubParsers) -> HandlerMap:
 
     plan_list = plan_commands.add_parser("list", help="list membership plans")
     plan_list.add_argument("--status", choices=PLAN_STATUSES)
+    add_page_args(plan_list)
 
     plan_retire = plan_commands.add_parser("retire", help="retire a plan from new sales")
     plan_retire.add_argument("plan_id", type=int)
@@ -68,6 +69,7 @@ def register(sub: SubParsers) -> HandlerMap:
     listing = commands.add_parser("list", help="list membership periods")
     listing.add_argument("--member", type=int)
     listing.add_argument("--expiring-within-days", type=int)
+    add_page_args(listing)
 
     freeze = commands.add_parser("freeze", help="freeze a period, extending its end")
     freeze.add_argument("period_id", type=int)
@@ -94,6 +96,7 @@ def register(sub: SubParsers) -> HandlerMap:
 
     allowance = commands.add_parser("allowance", help="allowance ledger for a period")
     allowance.add_argument("period_id", type=int)
+    add_page_args(allowance)
 
     return {
         ("plan", "add"): _plan_add,
@@ -127,7 +130,8 @@ def _plan_add(store: Store, args: argparse.Namespace) -> object:
 
 
 def _plan_list(store: Store, args: argparse.Namespace) -> object:
-    return [plan.to_dict() for plan in list_plans(store, status=args.status)]
+    plans = list_plans(store, status=args.status, limit=args.limit, offset=args.offset)
+    return [plan.to_dict() for plan in plans]
 
 
 def _plan_retire(store: Store, args: argparse.Namespace) -> object:
@@ -162,7 +166,11 @@ def _show(store: Store, args: argparse.Namespace) -> object:
 
 def _list(store: Store, args: argparse.Namespace) -> object:
     periods = list_periods(
-        store, member_id=args.member, expiring_within_days=args.expiring_within_days
+        store,
+        member_id=args.member,
+        expiring_within_days=args.expiring_within_days,
+        limit=args.limit,
+        offset=args.offset,
     )
     return [period.to_dict() for period in periods]
 
@@ -201,5 +209,8 @@ def _allowance(store: Store, args: argparse.Namespace) -> object:
         "remaining": {
             allowance: allowance_balance(store, period.id, allowance) for allowance in ALLOWANCES
         },
-        "events": [event.to_dict() for event in allowance_events(store, period.id)],
+        "events": [
+            event.to_dict()
+            for event in allowance_events(store, period.id, limit=args.limit, offset=args.offset)
+        ],
     }

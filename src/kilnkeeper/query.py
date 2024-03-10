@@ -48,6 +48,24 @@ _COLUMNS = frozenset(
 )
 
 
+DEFAULT_LIMIT = 200
+MAX_LIMIT = 1000
+
+
+def page_clause(limit: int | None = None, offset: int = 0) -> tuple[str, tuple[int, int]]:
+    """Validated ``LIMIT ? OFFSET ?`` suffix for list queries.
+
+    Lists are bounded by default so a decade of studio history cannot be
+    loaded into memory by one call; callers page with limit/offset.
+    """
+    effective = DEFAULT_LIMIT if limit is None else limit
+    if not 1 <= effective <= MAX_LIMIT:
+        raise ValidationError(f"limit must be between 1 and {MAX_LIMIT}, got {effective}")
+    if offset < 0:
+        raise ValidationError(f"offset must not be negative, got {offset}")
+    return " LIMIT ? OFFSET ?", (effective, offset)
+
+
 def get_or_404(store: Store, entity: str, row_id: int) -> sqlite3.Row:
     """Fetch one row by id, or raise the typed not-found error."""
     table, key = _ENTITIES[entity]

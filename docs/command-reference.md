@@ -19,6 +19,9 @@ kilnkeeper --version
   `{"error": {"code": ..., "message": ..., "details": {...}}}` on stderr.
 - `--actor NAME` — required on every mutation, recorded in the audit
   trail. Attribution, not authentication (see `SECURITY.md`).
+- List commands accept `--limit N --offset N`. Output is bounded by
+  default (200 rows, at most 1000) so a long history is paged through
+  explicitly instead of loaded whole.
 - Money arguments are decimal strings (`12.50`); fractional cents are
   refused. Weights are decimal grams; fractional milligrams are refused.
   Datetimes are ISO-8601 with a timezone (`2027-03-02T10:00:00Z`); naive
@@ -169,7 +172,9 @@ retried operation never bills twice.
 - `membership renew --member ID [--plan ID] [--starts-at ISO] --actor
   ACTOR` — renew from the previous period's end.
 - `membership show --member ID [--at ISO]` — the period covering an
-  instant, with remaining allowance.
+  instant, with remaining allowance. After the term ends, coverage
+  continues through the plan's grace days; the report then carries
+  `in_grace: true` and counts days left to the grace end.
 - `membership list [--member ID] [--expiring-within-days N]` — periods.
 - `membership freeze PERIOD_ID --from ISO --to ISO --reason TEXT
   --actor ACTOR` — pause coverage and extend the end by the frozen

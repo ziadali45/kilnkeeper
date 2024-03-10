@@ -6,7 +6,9 @@ integer cents. Both are derived from an append-only movement ledger —
 purchase / consume / adjust / waste / return — so the balance can never
 drift from the movements that explain it. Consumption is valued at the
 weighted-average cost of what is on hand, and the rounding residue stays
-in inventory: cents are never invented. Stock may never go negative.
+in inventory: cents are never invented. Found stock from a positive
+adjustment enters at zero value until a purchase gives it a cost basis.
+Stock may never go negative.
 """
 
 from __future__ import annotations
@@ -20,7 +22,7 @@ from kilnkeeper.errors import (
     ValidationError,
     require_actor,
 )
-from kilnkeeper.query import ClauseBuilder, get_or_404
+from kilnkeeper.query import ClauseBuilder, get_or_404, page_clause
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import format_instant, now_utc
 
@@ -167,10 +169,13 @@ def retire_material(store: Store, material_id: int, *, actor: str) -> Material:
         return get_material(store, material_id)
 
 
-def list_materials(store: Store, *, status: str | None = None) -> list[Material]:
+def list_materials(
+    store: Store, *, status: str | None = None, limit: int | None = None, offset: int = 0
+) -> list[Material]:
     builder = ClauseBuilder().choice("status", status, MATERIAL_STATUSES)
-    sql = f"SELECT * FROM materials{builder.where()} ORDER BY name COLLATE NOCASE, id"
-    rows = store.all(sql, builder.params)
+    page, page_params = page_clause(limit, offset)
+    sql = f"SELECT * FROM materials{builder.where()} ORDER BY name COLLATE NOCASE, id{page}"
+    rows = store.all(sql, [*builder.params, *page_params])
     return [_material_from_row(row) for row in rows]
 
 
@@ -222,6 +227,7 @@ def _record_movement(
 
 
 def stock_balance_mg(store: Store, material_id: int) -> int:
+    get_material(store, material_id)
     total = store.scalar(
         "SELECT COALESCE(SUM(amount_mg), 0) FROM stock_movements WHERE material_id = ?",
         (material_id,),
@@ -230,6 +236,7 @@ def stock_balance_mg(store: Store, material_id: int) -> int:
 
 
 def stock_value_cents(store: Store, material_id: int) -> int:
+    get_material(store, material_id)
     total = store.scalar(
         "SELECT COALESCE(SUM(value_cents), 0) FROM stock_movements WHERE material_id = ?",
         (material_id,),
@@ -237,10 +244,14 @@ def stock_value_cents(store: Store, material_id: int) -> int:
     return total if isinstance(total, int) else 0
 
 
-def stock_movements(store: Store, material_id: int) -> list[StockMovement]:
+def stock_movements(
+    store: Store, material_id: int, *, limit: int | None = None, offset: int = 0
+) -> list[StockMovement]:
     get_material(store, material_id)
+    page, page_params = page_clause(limit, offset)
     rows = store.all(
-        "SELECT * FROM stock_movements WHERE material_id = ? ORDER BY id", (material_id,)
+        f"SELECT * FROM stock_movements WHERE material_id = ? ORDER BY id{page}",
+        (material_id, *page_params),
     )
     return [_movement_from_row(row) for row in rows]
 
@@ -374,8 +385,15 @@ def adjust_stock(
                     "requested_mg": -amount_mg,
                 },
             )
-        value_delta = _proportional_value_cents(
-            stock_value_cents(store, material_id), balance, amount_mg
+        # Found stock has no cost basis: a positive adjustment adds
+        # milligrams at zero value rather than inventing cents at the
+        # average cost of stock that was actually paid for.
+        value_delta = (
+            0
+            if amount_mg > 0
+            else _proportional_value_cents(
+                stock_value_cents(store, material_id), balance, amount_mg
+            )
         )
         movement = _record_movement(
             store,
@@ -439,10 +457,26 @@ def waste_stock(
         return movement
 
 
+def returnable_mg(store: Store, material_id: int) -> int:
+    """Consumed milligrams not yet returned; the cap on ``return_stock``."""
+    row = store.one(
+        "SELECT COALESCE(SUM(CASE WHEN kind = 'consume' THEN -amount_mg"
+        " WHEN kind = 'return' THEN -amount_mg ELSE 0 END), 0) AS mg"
+        " FROM stock_movements WHERE material_id = ?",
+        (material_id,),
+    )
+    return int(row["mg"]) if row is not None else 0
+
+
 def return_stock(
     store: Store, material_id: int, *, amount_mg: int, note: str, actor: str
 ) -> StockMovement:
-    """Return unused dry material to stock, valued at the average cost."""
+    """Return unused dry material, capped at prior consumption.
+
+    A return restores material that left stock through consumption, so it
+    can never exceed consumed-minus-already-returned; value comes back at
+    the average cost of what was consumed, not invented from thin air.
+    """
     actor = require_actor(actor)
     if amount_mg <= 0:
         raise ValidationError("return amount must be greater than zero")
@@ -450,10 +484,22 @@ def return_stock(
         raise ValidationError("returning stock needs a note")
     with store.transaction():
         get_material(store, material_id)
-        balance = stock_balance_mg(store, material_id)
-        value_delta = _proportional_value_cents(
-            stock_value_cents(store, material_id), balance, amount_mg
+        cap = returnable_mg(store, material_id)
+        if amount_mg > cap:
+            raise ConflictError(
+                f"cannot return {amount_mg} mg of material {material_id}:"
+                f" only {cap} mg was consumed and not yet returned",
+                details={"material_id": material_id, "returnable_mg": cap},
+            )
+        consumed = store.one(
+            "SELECT COALESCE(SUM(-amount_mg), 0) AS mg,"
+            " COALESCE(SUM(-value_cents), 0) AS cents"
+            " FROM stock_movements WHERE material_id = ? AND kind = 'consume'",
+            (material_id,),
         )
+        consumed_mg = int(consumed["mg"]) if consumed is not None else 0
+        consumed_cents = int(consumed["cents"]) if consumed is not None else 0
+        value_delta = _proportional_value_cents(consumed_cents, consumed_mg, amount_mg)
         movement = _record_movement(
             store,
             material_id=material_id,

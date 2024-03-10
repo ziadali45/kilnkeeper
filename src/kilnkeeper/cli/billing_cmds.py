@@ -14,7 +14,7 @@ from kilnkeeper.billing import (
     void_charge,
     void_payment,
 )
-from kilnkeeper.cli.common import HandlerMap, SubParsers, add_actor
+from kilnkeeper.cli.common import HandlerMap, SubParsers, add_actor, add_page_args
 from kilnkeeper.money import format_cents, parse_cents
 from kilnkeeper.statements import member_statement
 from kilnkeeper.store import Store
@@ -52,10 +52,12 @@ def register(sub: SubParsers) -> HandlerMap:
     charges = commands.add_parser("charges", help="list a member's charges")
     charges.add_argument("member_id", type=int)
     charges.add_argument("--include-voided", action="store_true")
+    add_page_args(charges)
 
     payments = commands.add_parser("payments", help="list a member's payments")
     payments.add_argument("member_id", type=int)
     payments.add_argument("--include-voided", action="store_true")
+    add_page_args(payments)
 
     for name, help_text in (
         ("void-charge", "void a charge with a reason"),
@@ -125,12 +127,24 @@ def _statement(store: Store, args: argparse.Namespace) -> object:
 
 
 def _charges(store: Store, args: argparse.Namespace) -> object:
-    charges = list_charges(store, member_id=args.member_id, include_voided=args.include_voided)
+    charges = list_charges(
+        store,
+        member_id=args.member_id,
+        include_voided=args.include_voided,
+        limit=args.limit,
+        offset=args.offset,
+    )
     return [charge.to_dict() for charge in charges]
 
 
 def _payments(store: Store, args: argparse.Namespace) -> object:
-    payments = list_payments(store, member_id=args.member_id, include_voided=args.include_voided)
+    payments = list_payments(
+        store,
+        member_id=args.member_id,
+        include_voided=args.include_voided,
+        limit=args.limit,
+        offset=args.offset,
+    )
     return [payment.to_dict() for payment in payments]
 
 

@@ -21,7 +21,7 @@ from kilnkeeper.errors import (
     require_actor,
 )
 from kilnkeeper.members import get_member
-from kilnkeeper.query import ClauseBuilder, get_or_404
+from kilnkeeper.query import ClauseBuilder, get_or_404, page_clause
 from kilnkeeper.resources import get_resource
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import format_instant, now_utc
@@ -265,9 +265,15 @@ def transition_piece(
         return get_piece(store, piece_id)
 
 
-def piece_history(store: Store, piece_id: int) -> list[PieceEvent]:
+def piece_history(
+    store: Store, piece_id: int, *, limit: int | None = None, offset: int = 0
+) -> list[PieceEvent]:
     get_piece(store, piece_id)
-    rows = store.all("SELECT * FROM piece_events WHERE piece_id = ? ORDER BY id", (piece_id,))
+    page, page_params = page_clause(limit, offset)
+    rows = store.all(
+        f"SELECT * FROM piece_events WHERE piece_id = ? ORDER BY id{page}",
+        (piece_id, *page_params),
+    )
     return [
         PieceEvent(
             id=int(row["id"]),
@@ -283,11 +289,17 @@ def piece_history(store: Store, piece_id: int) -> list[PieceEvent]:
 
 
 def list_pieces(
-    store: Store, *, member_id: int | None = None, state: str | None = None
+    store: Store,
+    *,
+    member_id: int | None = None,
+    state: str | None = None,
+    limit: int | None = None,
+    offset: int = 0,
 ) -> list[Piece]:
     builder = ClauseBuilder().eq("member_id", member_id).choice("state", state, STATES)
-    sql = f"SELECT * FROM pieces{builder.where()} ORDER BY updated_at, id"
-    rows = store.all(sql, builder.params)
+    page, page_params = page_clause(limit, offset)
+    sql = f"SELECT * FROM pieces{builder.where()} ORDER BY updated_at, id{page}"
+    rows = store.all(sql, [*builder.params, *page_params])
     return [_from_row(row) for row in rows]
 
 

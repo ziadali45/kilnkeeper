@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from kilnkeeper.errors import ConflictError, ValidationError, require_actor
-from kilnkeeper.query import ClauseBuilder, get_or_404
+from kilnkeeper.query import ClauseBuilder, get_or_404, page_clause
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import format_instant, now_utc
 
@@ -176,12 +176,18 @@ def update_member_contact(
 
 
 def list_members(
-    store: Store, *, status: str | None = None, search: str | None = None
+    store: Store,
+    *,
+    status: str | None = None,
+    search: str | None = None,
+    limit: int | None = None,
+    offset: int = 0,
 ) -> list[Member]:
     builder = ClauseBuilder().choice("status", status, STATUSES)
     if search:
         pattern = "%" + search.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
         builder.raw("(name LIKE ? ESCAPE '\\' OR email LIKE ? ESCAPE '\\')", pattern, pattern)
-    sql = f"SELECT * FROM members{builder.where()} ORDER BY name COLLATE NOCASE, id"
-    rows = store.all(sql, builder.params)
+    page, page_params = page_clause(limit, offset)
+    sql = f"SELECT * FROM members{builder.where()} ORDER BY name COLLATE NOCASE, id{page}"
+    rows = store.all(sql, [*builder.params, *page_params])
     return [_from_row(row) for row in rows]

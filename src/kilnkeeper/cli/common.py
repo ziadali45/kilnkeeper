@@ -35,6 +35,12 @@ def add_actor(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--actor", required=True, help="who is performing this change")
 
 
+def add_page_args(parser: argparse.ArgumentParser) -> None:
+    """Bounded list output: page through long histories explicitly."""
+    parser.add_argument("--limit", type=int, help="max rows to return (default 200, max 1000)")
+    parser.add_argument("--offset", type=int, default=0, help="rows to skip")
+
+
 _GRAMS_RE = re.compile(r"^-?\d+(?:\.\d+)?$")
 
 

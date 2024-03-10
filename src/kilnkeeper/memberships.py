@@ -22,7 +22,7 @@ from kilnkeeper.billing import create_charge
 from kilnkeeper.errors import ConflictError, ValidationError, require_actor
 from kilnkeeper.members import get_member
 from kilnkeeper.membership_plans import get_plan
-from kilnkeeper.query import ClauseBuilder, get_or_404
+from kilnkeeper.query import ClauseBuilder, get_or_404, page_clause
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import Window, format_instant, now_utc, parse_instant
 
@@ -46,11 +46,20 @@ class MembershipPeriod:
     included_wheel_minutes: int
     included_firing_units: int
     max_freeze_days: int
+    grace_days: int
     window: Window
     status: str
     cancelled_at: str | None
     cancel_reason: str | None
     created_by: str
+
+    @property
+    def grace_end(self) -> datetime:
+        """Coverage continues until here, ``grace_days`` past the term."""
+        return self.window.end + timedelta(days=self.grace_days)
+
+    def in_grace_at(self, instant: datetime) -> bool:
+        return self.window.end <= instant < self.grace_end
 
     def grant_for(self, allowance: str) -> int:
         if allowance == "wheel_minutes":
@@ -69,6 +78,7 @@ class MembershipPeriod:
             "included_wheel_minutes": self.included_wheel_minutes,
             "included_firing_units": self.included_firing_units,
             "max_freeze_days": self.max_freeze_days,
+            "grace_days": self.grace_days,
             "window": self.window.to_dict(),
             "status": self.status,
             "cancelled_at": self.cancelled_at,
@@ -117,6 +127,7 @@ def period_from_row(row: sqlite3.Row) -> MembershipPeriod:
         included_wheel_minutes=int(row["included_wheel_minutes"]),
         included_firing_units=int(row["included_firing_units"]),
         max_freeze_days=int(row["max_freeze_days"]),
+        grace_days=int(row["grace_days"]),
         window=Window(parse_instant(str(row["starts_at"])), parse_instant(str(row["ends_at"]))),
         status=str(row["status"]),
         cancelled_at=row["cancelled_at"],
@@ -140,11 +151,14 @@ def get_period(store: Store, period_id: int) -> MembershipPeriod:
     return period_from_row(get_or_404(store, "membership period", period_id))
 
 
-def list_freezes(store: Store, period_id: int) -> list[MembershipFreeze]:
+def list_freezes(
+    store: Store, period_id: int, *, limit: int | None = None, offset: int = 0
+) -> list[MembershipFreeze]:
     get_period(store, period_id)
+    page, page_params = page_clause(limit, offset)
     rows = store.all(
-        "SELECT * FROM membership_freezes WHERE period_id = ? ORDER BY starts_at, id",
-        (period_id,),
+        f"SELECT * FROM membership_freezes WHERE period_id = ? ORDER BY starts_at, id{page}",
+        (period_id, *page_params),
     )
     return [freeze_from_row(row) for row in rows]
 
@@ -192,9 +206,9 @@ def sell_period(
         stamp = format_instant(now_utc())
         cursor = store.execute(
             "INSERT INTO membership_periods (member_id, plan_id, price_cents, period_days,"
-            " included_wheel_minutes, included_firing_units, max_freeze_days, starts_at,"
-            " ends_at, status, created_by, created_at, updated_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?)",
+            " included_wheel_minutes, included_firing_units, max_freeze_days, grace_days,"
+            " starts_at, ends_at, status, created_by, created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?)",
             (
                 member_id,
                 plan_id,
@@ -203,6 +217,7 @@ def sell_period(
                 plan.included_wheel_minutes,
                 plan.included_firing_units,
                 plan.max_freeze_days,
+                plan.grace_days,
                 format_instant(start),
                 format_instant(end),
                 actor,
@@ -285,10 +300,29 @@ def period_at(store: Store, member_id: int, instant: datetime) -> MembershipPeri
     return None if row is None else period_from_row(row)
 
 
+def grace_period_at(store: Store, member_id: int, instant: datetime) -> MembershipPeriod | None:
+    """The period whose post-term grace window contains ``instant``."""
+    moment = format_instant(second_precision(instant))
+    row = store.one(
+        "SELECT * FROM membership_periods WHERE member_id = ? AND status = 'active'"
+        " AND grace_days > 0 AND datetime(ends_at) <= datetime(?)"
+        " AND datetime(?) < datetime(ends_at, '+' || grace_days || ' days')"
+        " ORDER BY ends_at DESC, id DESC",
+        (member_id, moment, moment),
+    )
+    return None if row is None else period_from_row(row)
+
+
 def applicable_period(store: Store, member_id: int, instant: datetime) -> MembershipPeriod | None:
-    """The period that covers pricing at ``instant``: containing, not frozen."""
+    """The period that covers pricing at ``instant``: containing, not frozen.
+
+    A period inside its grace window still covers (allowance remains
+    usable); a newer containing period always wins over an older grace.
+    """
     period = period_at(store, member_id, instant)
-    if period is None or frozen_at(store, period.id, instant):
+    if period is None:
+        return grace_period_at(store, member_id, instant)
+    if frozen_at(store, period.id, instant):
         return None
     return period
 
@@ -313,6 +347,8 @@ def list_periods(
     status: str | None = None,
     expiring_within_days: int | None = None,
     at: datetime | None = None,
+    limit: int | None = None,
+    offset: int = 0,
 ) -> list[MembershipPeriod]:
     if member_id is not None:
         get_member(store, member_id)
@@ -327,8 +363,9 @@ def list_periods(
             format_instant(moment),
             format_instant(moment + timedelta(days=expiring_within_days)),
         )
-    sql = f"SELECT * FROM membership_periods{builder.where()} ORDER BY ends_at, id"
-    rows = store.all(sql, builder.params)
+    page, page_params = page_clause(limit, offset)
+    sql = f"SELECT * FROM membership_periods{builder.where()} ORDER BY ends_at, id{page}"
+    rows = store.all(sql, [*builder.params, *page_params])
     return [period_from_row(row) for row in rows]
 
 
@@ -339,21 +376,28 @@ def membership_status(
     get_member(store, member_id)
     moment = second_precision(at or now_utc())
     period = period_at(store, member_id, moment)
+    in_grace = False
+    if period is None:
+        period = grace_period_at(store, member_id, moment)
+        in_grace = period is not None
     if period is None:
         return {
             "member_id": member_id,
             "at": format_instant(moment),
             "period": None,
             "frozen": False,
+            "in_grace": False,
             "remaining": {allowance: 0 for allowance in ALLOWANCES},
             "days_left": 0,
         }
-    remaining_seconds = int((period.window.end - moment).total_seconds())
+    coverage_end = period.grace_end if in_grace else period.window.end
+    remaining_seconds = int((coverage_end - moment).total_seconds())
     return {
         "member_id": member_id,
         "at": format_instant(moment),
         "period": period.to_dict(),
         "frozen": frozen_at(store, period.id, moment),
+        "in_grace": in_grace,
         "remaining": {
             allowance: allowance_balance(store, period.id, allowance) for allowance in ALLOWANCES
         },

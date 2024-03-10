@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import argparse
 
-from kilnkeeper.cli.common import HandlerMap, SubParsers, add_actor
+from kilnkeeper.cli.common import HandlerMap, SubParsers, add_actor, add_page_args
 from kilnkeeper.errors import ValidationError
 from kilnkeeper.loads import (
     OUTCOMES,
@@ -39,6 +39,7 @@ def register(sub: SubParsers) -> HandlerMap:
     add_actor(create)
     listing = program_cmds.add_parser("list", help="list firing programs")
     listing.add_argument("--kind", choices=KINDS)
+    add_page_args(listing)
 
     load = sub.add_parser("load", help="manage kiln loads")
     load_cmds = load.add_subparsers(dest="load_command", required=True)
@@ -52,6 +53,7 @@ def register(sub: SubParsers) -> HandlerMap:
     load_listing = load_cmds.add_parser("list", help="list kiln loads")
     load_listing.add_argument("--kiln", type=int)
     load_listing.add_argument("--state")
+    add_page_args(load_listing)
 
     show = load_cmds.add_parser("show", help="show one kiln load")
     show.add_argument("load_id", type=int)
@@ -120,7 +122,8 @@ def _program_create(store: Store, args: argparse.Namespace) -> object:
 
 
 def _program_list(store: Store, args: argparse.Namespace) -> object:
-    return [p.to_dict() for p in list_programs(store, kind=args.kind)]
+    programs = list_programs(store, kind=args.kind, limit=args.limit, offset=args.offset)
+    return [p.to_dict() for p in programs]
 
 
 def _load_plan(store: Store, args: argparse.Namespace) -> object:
@@ -135,7 +138,9 @@ def _load_plan(store: Store, args: argparse.Namespace) -> object:
 
 
 def _load_list(store: Store, args: argparse.Namespace) -> object:
-    loads = list_loads(store, kiln_resource_id=args.kiln, state=args.state)
+    loads = list_loads(
+        store, kiln_resource_id=args.kiln, state=args.state, limit=args.limit, offset=args.offset
+    )
     return [load.to_dict() for load in loads]
 
 

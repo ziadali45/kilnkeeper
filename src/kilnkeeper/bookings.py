@@ -33,7 +33,7 @@ from kilnkeeper.billing import create_charge, find_source_charge, void_charge
 from kilnkeeper.errors import ConflictError, ValidationError, require_actor
 from kilnkeeper.members import get_member
 from kilnkeeper.memberships import coverage
-from kilnkeeper.query import ClauseBuilder, get_or_404
+from kilnkeeper.query import ClauseBuilder, get_or_404, page_clause
 from kilnkeeper.resources import Resource, get_resource, maintenance_overlapping
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import Window, format_instant, now_utc, parse_instant
@@ -408,6 +408,8 @@ def list_bookings(
     resource_id: int | None = None,
     status: str | None = None,
     overlapping: Window | None = None,
+    limit: int | None = None,
+    offset: int = 0,
 ) -> list[Booking]:
     builder = ClauseBuilder().eq("member_id", member_id).eq("resource_id", resource_id)
     builder.choice("status", status, STATUSES)
@@ -417,6 +419,7 @@ def list_bookings(
             format_instant(overlapping.end),
             format_instant(overlapping.start),
         )
-    sql = f"SELECT * FROM bookings{builder.where()} ORDER BY starts_at, id"
-    rows = store.all(sql, builder.params)
+    page, page_params = page_clause(limit, offset)
+    sql = f"SELECT * FROM bookings{builder.where()} ORDER BY starts_at, id{page}"
+    rows = store.all(sql, [*builder.params, *page_params])
     return [_from_row(row) for row in rows]

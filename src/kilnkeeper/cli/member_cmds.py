@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import argparse
 
-from kilnkeeper.cli.common import HandlerMap, SubParsers, add_actor
+from kilnkeeper.cli.common import HandlerMap, SubParsers, add_actor, add_page_args
 from kilnkeeper.members import create_member, get_member, list_members, set_member_status
 from kilnkeeper.store import Store
 
@@ -22,6 +22,7 @@ def register(sub: SubParsers) -> HandlerMap:
     listing = commands.add_parser("list", help="list members")
     listing.add_argument("--status")
     listing.add_argument("--search")
+    add_page_args(listing)
 
     show = commands.add_parser("show", help="show one member")
     show.add_argument("member_id", type=int)
@@ -47,7 +48,10 @@ def _add(store: Store, args: argparse.Namespace) -> object:
 
 
 def _list(store: Store, args: argparse.Namespace) -> object:
-    return [m.to_dict() for m in list_members(store, status=args.status, search=args.search)]
+    members = list_members(
+        store, status=args.status, search=args.search, limit=args.limit, offset=args.offset
+    )
+    return [m.to_dict() for m in members]
 
 
 def _show(store: Store, args: argparse.Namespace) -> object:

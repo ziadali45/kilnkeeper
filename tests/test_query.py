@@ -2,7 +2,7 @@ import pytest
 
 from kilnkeeper.errors import NotFoundError, ValidationError
 from kilnkeeper.members import create_member
-from kilnkeeper.query import ClauseBuilder, get_or_404
+from kilnkeeper.query import DEFAULT_LIMIT, MAX_LIMIT, ClauseBuilder, get_or_404, page_clause
 from kilnkeeper.store import Store
 
 
@@ -41,3 +41,13 @@ def test_clause_builder_rejects_bad_choice_and_column() -> None:
         ClauseBuilder().choice("state", "levitating", ("ready",))
     with pytest.raises(ValidationError):
         ClauseBuilder().eq("email; DROP TABLE members", "x")
+
+
+def test_page_clause_defaults_and_bounds() -> None:
+    assert page_clause() == (" LIMIT ? OFFSET ?", (DEFAULT_LIMIT, 0))
+    assert page_clause(10, 20) == (" LIMIT ? OFFSET ?", (10, 20))
+    for bad in (0, -1, MAX_LIMIT + 1):
+        with pytest.raises(ValidationError):
+            page_clause(bad)
+    with pytest.raises(ValidationError):
+        page_clause(10, -1)

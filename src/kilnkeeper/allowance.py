@@ -13,12 +13,17 @@ from __future__ import annotations
 
 import sqlite3
 from dataclasses import dataclass
+from datetime import timedelta
 
-from kilnkeeper.errors import ConflictError, NotFoundError, ValidationError
+from kilnkeeper.errors import ConflictError, InsufficientAllowanceError, ValidationError
+from kilnkeeper.query import get_or_404, page_clause
 from kilnkeeper.store import Store
-from kilnkeeper.timewin import format_instant, now_utc
+from kilnkeeper.timewin import format_instant, now_utc, parse_instant
 
 ALLOWANCES = ("wheel_minutes", "firing_units")
+EVENT_KINDS = ("grant", "consume", "release", "adjust")
+# Sign each kind must carry; adjust is the only signed-either-way kind.
+_KIND_SIGNS = {"grant": 1, "consume": -1, "release": 1}
 
 
 @dataclass(frozen=True)
@@ -82,8 +87,15 @@ def record_allowance_event(
     note: str = "",
 ) -> AllowanceEvent:
     _require_allowance(allowance)
+    if kind not in EVENT_KINDS:
+        raise ValidationError(f"allowance event kind must be one of {EVENT_KINDS}, got {kind!r}")
     if amount == 0:
         raise ValidationError("an allowance event of zero explains nothing; skip it")
+    sign = _KIND_SIGNS.get(kind)
+    if sign is not None and (amount > 0) != (sign > 0):
+        raise ValidationError(
+            f"a {kind} allowance event must be {'positive' if sign > 0 else 'negative'}"
+        )
     if source_type is not None and source_id is not None:
         existing = store.one(
             "SELECT * FROM allowance_events WHERE source_type = ? AND source_id = ?"
@@ -121,6 +133,7 @@ def record_allowance_event(
 def allowance_balance(store: Store, period_id: int, allowance: str) -> int:
     """Remaining allowance, derived from the event ledger."""
     _require_allowance(allowance)
+    get_or_404(store, "membership period", period_id)
     total = store.scalar(
         "SELECT COALESCE(SUM(amount), 0) FROM allowance_events"
         " WHERE period_id = ? AND allowance = ?",
@@ -129,13 +142,15 @@ def allowance_balance(store: Store, period_id: int, allowance: str) -> int:
     return total if isinstance(total, int) else 0
 
 
-def allowance_events(store: Store, period_id: int) -> list[AllowanceEvent]:
-    exists = store.one("SELECT id FROM membership_periods WHERE id = ?", (period_id,))
-    if exists is None:
-        raise NotFoundError(
-            f"no membership period with id {period_id}", details={"period_id": period_id}
-        )
-    rows = store.all("SELECT * FROM allowance_events WHERE period_id = ? ORDER BY id", (period_id,))
+def allowance_events(
+    store: Store, period_id: int, *, limit: int | None = None, offset: int = 0
+) -> list[AllowanceEvent]:
+    get_or_404(store, "membership period", period_id)
+    page, page_params = page_clause(limit, offset)
+    rows = store.all(
+        f"SELECT * FROM allowance_events WHERE period_id = ? ORDER BY id{page}",
+        (period_id, *page_params),
+    )
     return [_event_from_row(row) for row in rows]
 
 
@@ -149,9 +164,26 @@ def consume_allowance(
     source_id: int,
     actor: str,
 ) -> AllowanceEvent:
-    """Record consumption of ``amount`` units; idempotent per source."""
+    """Record consumption of ``amount`` units; idempotent per source.
+
+    The balance guard lives here, not only in callers' coverage checks:
+    a fresh consumption may never drive the ledger below zero. A replay
+    of an already-recorded source skips the guard (it already happened).
+    """
     if amount <= 0:
         raise ValidationError("consumption amount must be greater than zero")
+    existing = store.one(
+        "SELECT id FROM allowance_events WHERE source_type = ? AND source_id = ?"
+        " AND allowance = ? AND kind = 'consume'",
+        (source_type, source_id, allowance),
+    )
+    if existing is None:
+        balance = allowance_balance(store, period_id, allowance)
+        if amount > balance:
+            raise InsufficientAllowanceError(
+                f"period {period_id} has {balance} {allowance} left, {amount} requested",
+                details={"period_id": period_id, "allowance": allowance, "available": balance},
+            )
     return record_allowance_event(
         store,
         period_id=period_id,
@@ -164,6 +196,23 @@ def consume_allowance(
     )
 
 
+def _release_target_period_id(store: Store, period_id: int) -> int:
+    period = get_or_404(store, "membership period", period_id)
+    now = now_utc()
+    moment = format_instant(now)
+    grace_end = parse_instant(str(period["ends_at"])) + timedelta(days=int(period["grace_days"]))
+    if str(period["status"]) == "active" and grace_end > now:
+        return period_id
+    current = store.one(
+        "SELECT id FROM membership_periods WHERE member_id = ? AND status = 'active'"
+        " AND starts_at <= ?"
+        " AND datetime(?) < datetime(ends_at, '+' || grace_days || ' days')"
+        " ORDER BY starts_at DESC, id DESC",
+        (int(period["member_id"]), moment, moment),
+    )
+    return period_id if current is None else int(current["id"])
+
+
 def release_allowance(
     store: Store,
     *,
@@ -172,7 +221,14 @@ def release_allowance(
     source_id: int,
     actor: str,
 ) -> AllowanceEvent | None:
-    """Hand back a source's consumption; ``None`` when nothing was consumed."""
+    """Hand back a source's consumption; ``None`` when nothing was consumed.
+
+    The credit lands in the consuming period while that period is still
+    live. If it has since been cancelled or has ended (plan change,
+    expiry) and the member now holds a current period, the release is
+    redirected there instead of stranding usable-looking balance in a
+    dead period; with no current period it stays in the original ledger.
+    """
     _require_allowance(allowance)
     consume = store.one(
         "SELECT * FROM allowance_events WHERE source_type = ? AND source_id = ?"
@@ -183,7 +239,7 @@ def release_allowance(
         return None
     return record_allowance_event(
         store,
-        period_id=int(consume["period_id"]),
+        period_id=_release_target_period_id(store, int(consume["period_id"])),
         allowance=allowance,
         kind="release",
         amount=-int(consume["amount"]),
@@ -196,9 +252,28 @@ def release_allowance(
 def adjust_allowance(
     store: Store, *, period_id: int, allowance: str, amount: int, actor: str, note: str
 ) -> AllowanceEvent:
-    """Signed manual correction; a note explaining it is mandatory."""
+    """Signed manual correction; a note explaining it is mandatory.
+
+    Bounded so a correction cannot mint allowance: one adjustment may not
+    exceed the period's sold grant for that allowance, may not drive the
+    balance below zero, and is refused on a cancelled period.
+    """
     if not note.strip():
         raise ValidationError("an allowance adjustment needs a note")
+    _require_allowance(allowance)
+    period = get_or_404(store, "membership period", period_id)
+    if str(period["status"]) == "cancelled":
+        raise ConflictError(f"period {period_id} is cancelled; its allowance is closed")
+    grant_column = (
+        "included_wheel_minutes" if allowance == "wheel_minutes" else "included_firing_units"
+    )
+    grant = int(period[grant_column])
+    if amount > grant:
+        raise ValidationError(
+            f"an allowance adjustment may not exceed the sold grant of {grant} {allowance}"
+        )
+    if allowance_balance(store, period_id, allowance) + amount < 0:
+        raise ValidationError("an allowance adjustment may not drive the balance below zero")
     return record_allowance_event(
         store,
         period_id=period_id,
