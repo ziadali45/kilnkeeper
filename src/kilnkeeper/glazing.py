@@ -2,9 +2,12 @@
 
 Only bisque-fired ware takes glaze: the first application moves the
 piece to ``glazing`` in the same transaction, later applications layer
-on top. Cost per millilitre is fixed at mix time (batch cost over
-initial volume), so water top-ups never rewrite the cost of glaze
-already on a piece. Charging the member is opt-in per recipe via its
+on top. Application cost is allocated cumulatively: after each
+application, allocated cost equals batch cost times allocated volume
+over allocated-plus-remaining volume, rounded half-up. Diluting a
+batch therefore lowers the cost of later millilitres, total allocated
+cost can never exceed batch cost, and many tiny applications sum to
+the same cost as one large one. Charging the member is opt-in per recipe via its
 markup percent; the default is cost tracking only. Voiding an
 application voids its charge but never returns volume to the bucket —
 dipped glaze is not recoverable.
@@ -119,6 +122,34 @@ def _half_up(numerator: int, denominator: int) -> int:
     return (2 * numerator + denominator) // (2 * denominator)
 
 
+def _allocated(store: Store, batch_id: int) -> tuple[int, int, int]:
+    """(allocated ml, allocated cost, live allocated cost) for a batch.
+
+    Voided applications still count as allocated: their volume left the
+    bucket and their cost is sunk, so later members do not re-pay it.
+    """
+    row = store.one(
+        "SELECT COALESCE(SUM(volume_ml), 0) AS ml,"
+        " COALESCE(SUM(cost_cents), 0) AS cost,"
+        " COALESCE(SUM(CASE WHEN voided_at IS NULL THEN cost_cents ELSE 0 END), 0) AS live_cost"
+        " FROM glaze_applications WHERE batch_id = ?",
+        (batch_id,),
+    )
+    assert row is not None  # aggregate always returns one row
+    return int(row["ml"]), int(row["cost"]), int(row["live_cost"])
+
+
+def _application_cost(
+    store: Store, *, batch_id: int, batch_cost_cents: int, remaining_ml: int, volume_ml: int
+) -> int:
+    allocated_ml, allocated_cost, _live = _allocated(store, batch_id)
+    total_ml = allocated_ml + remaining_ml
+    if total_ml <= 0:
+        return 0
+    target = _half_up(batch_cost_cents * (allocated_ml + volume_ml), total_ml)
+    return max(0, min(target - allocated_cost, batch_cost_cents - allocated_cost))
+
+
 def apply_glaze(
     store: Store,
     *,
@@ -165,7 +196,13 @@ def apply_glaze(
                 },
             )
         recipe = get_recipe(store, batch.recipe_id)
-        cost_cents = _half_up(batch.cost_cents * volume_ml, batch.initial_volume_ml)
+        cost_cents = _application_cost(
+            store,
+            batch_id=batch_id,
+            batch_cost_cents=batch.cost_cents,
+            remaining_ml=batch.remaining_volume_ml,
+            volume_ml=volume_ml,
+        )
         cursor = store.execute(
             "INSERT INTO glaze_applications (piece_id, batch_id, volume_ml, coats,"
             " method, cost_cents, applied_by, applied_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
