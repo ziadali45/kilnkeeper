@@ -231,7 +231,23 @@ def apply_glaze(
         if piece.state == "bisque_fired":
             transition_piece(store, piece_id, "glazing", actor=actor, note="glaze applied")
         if recipe.charge_markup_percent > 0:
-            charge_cents = _half_up(cost_cents * (100 + recipe.charge_markup_percent), 100)
+            # Cumulative like cost: fragmented applications charge the
+            # same total as one application of the combined volume.
+            # The application row is already inserted, so live cost
+            # includes this application's cost.
+            _ml, _cost, live_cost_total = _allocated(store, batch_id)
+            charged_row = store.one(
+                "SELECT COALESCE(SUM(charges.amount_cents), 0) AS charged"
+                " FROM charges JOIN glaze_applications"
+                " ON charges.source_type = 'glaze_application'"
+                " AND charges.source_id = glaze_applications.id"
+                " WHERE glaze_applications.batch_id = ? AND charges.kind = 'glaze'"
+                " AND charges.voided_at IS NULL",
+                (batch_id,),
+            )
+            assert charged_row is not None
+            target_charge = _half_up(live_cost_total * (100 + recipe.charge_markup_percent), 100)
+            charge_cents = max(0, target_charge - int(charged_row["charged"]))
             if charge_cents > 0:
                 create_charge(
                     store,
