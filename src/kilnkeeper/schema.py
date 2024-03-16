@@ -489,4 +489,6 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
         " (SELECT grace_days FROM membership_plans"
         "  WHERE membership_plans.id = membership_periods.plan_id), 0)",
     ),
+    # 13: toxic materials block food-safe recipes, like lead/cadmium.
+    ("UPDATE materials SET food_safe_blocker = 1 WHERE hazard IN ('toxic', 'lead', 'cadmium')",),
 )

@@ -126,9 +126,10 @@ def create_material(
         raise ValidationError(f"hazard must be one of {HAZARDS}, got {hazard!r}")
     if reorder_threshold_mg < 0:
         raise ValidationError("reorder_threshold_mg must not be negative")
-    # Lead and cadmium compounds can never be in a food-safe glaze; the
-    # blocker follows from the hazard rather than trusting a second flag.
-    blocker = food_safe_blocker or hazard in ("lead", "cadmium")
+    # Toxic, lead and cadmium compounds can never be in a food-safe
+    # glaze; the blocker follows from the hazard rather than trusting
+    # a second flag. Silica dust is a handling hazard, not a food one.
+    blocker = food_safe_blocker or hazard in ("toxic", "lead", "cadmium")
     stamp = format_instant(now_utc())
     with store.transaction():
         clash = store.one("SELECT id FROM materials WHERE name = ?", (cleaned,))
