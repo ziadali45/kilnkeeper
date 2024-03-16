@@ -47,7 +47,7 @@ TRANSITIONS: dict[str, tuple[str, ...]] = {
     "trimmed": ("bisque_queued", "cracked", "discarded"),
     "bisque_queued": ("bisque_fired", "trimmed", "cracked"),
     "bisque_fired": ("glazing", "cracked", "discarded"),
-    "glazing": ("glaze_queued", "cracked", "discarded"),
+    "glazing": ("glaze_queued", "bisque_fired", "cracked", "discarded"),
     "glaze_queued": ("glaze_fired", "glazing", "cracked"),
     "glaze_fired": ("ready", "glazing", "cracked"),
     "ready": ("picked_up", "cracked", "discarded"),

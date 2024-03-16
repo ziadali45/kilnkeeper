@@ -297,6 +297,18 @@ def void_application(
         )
         if charge is not None and not charge.is_voided:
             void_charge(store, charge.id, actor=actor, reason=reason)
+        live = store.one(
+            "SELECT COUNT(*) AS n FROM glaze_applications WHERE piece_id = ? AND voided_at IS NULL",
+            (piece.id,),
+        )
+        if piece.state == "glazing" and live is not None and int(live["n"]) == 0:
+            transition_piece(
+                store,
+                piece.id,
+                "bisque_fired",
+                actor=actor,
+                note="last glaze application voided",
+            )
         store.audit(
             actor=actor,
             action="glaze.application_voided",
