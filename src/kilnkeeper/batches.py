@@ -214,8 +214,13 @@ def mix_batch(
     actor: str,
     specific_gravity_milli: int | None = None,
     expires_on: date | None = None,
+    today: date | None = None,
 ) -> GlazeBatch:
     actor = require_actor(actor)
+    if expires_on is not None and expires_on < (today or now_utc().date()):
+        raise ValidationError(
+            f"expires_on {expires_on} is in the past; a batch cannot be born expired"
+        )
     if dry_weight_mg <= 0:
         raise ValidationError("dry_weight_mg must be greater than zero")
     if water_ml < 0:

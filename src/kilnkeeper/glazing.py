@@ -169,6 +169,8 @@ def apply_glaze(
     if method not in METHODS:
         raise ValidationError(f"method must be one of {METHODS}, got {method!r}")
     today = on or now_utc().date()
+    if today > now_utc().date():
+        raise ValidationError("glaze cannot be applied on a future date")
     with store.transaction():
         piece = get_piece(store, piece_id)
         if piece.state not in GLAZABLE_STATES:

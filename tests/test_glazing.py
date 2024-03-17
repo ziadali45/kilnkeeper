@@ -125,7 +125,8 @@ def test_expired_batch_refused(memory_store: Store, studio: dict[str, int]) -> N
         water_ml=0,
         initial_volume_ml=700,
         actor=ACTOR,
-        expires_on=date(2027, 1, 31),
+        expires_on=date(2020, 1, 31),
+        today=date(2020, 1, 1),
     )
     with pytest.raises(ConflictError):
         apply_glaze(
@@ -134,7 +135,6 @@ def test_expired_batch_refused(memory_store: Store, studio: dict[str, int]) -> N
             batch_id=batch.id,
             volume_ml=10,
             actor=ACTOR,
-            on=date(2027, 2, 1),
         )
 
 
