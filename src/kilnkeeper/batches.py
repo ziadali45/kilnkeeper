@@ -174,22 +174,34 @@ def ingredient_milligrams(recipe: GlazeRecipe, dry_weight_mg: int) -> dict[int, 
     amount, because stock consumption is sourced per material.
     """
     amounts: dict[int, int] = {}
+
+    def add(material_id: int, milligrams: int) -> None:
+        if milligrams <= 0:
+            raise ValidationError(
+                f"dry weight {dry_weight_mg} mg is too small: an ingredient"
+                " would allocate zero milligrams and silently vanish"
+                " from the batch; mix a larger batch",
+                details={"material_id": material_id, "dry_weight_mg": dry_weight_mg},
+            )
+        amounts[material_id] = amounts.get(material_id, 0) + milligrams
+
     base = [i for i in recipe.ingredients if i.role == "base"]
     for ingredient, milligrams in zip(
         base, split_cents(dry_weight_mg, [i.basis_points for i in base]), strict=True
     ):
-        amounts[ingredient.material_id] = amounts.get(ingredient.material_id, 0) + milligrams
+        add(ingredient.material_id, milligrams)
     additions = [i for i in recipe.ingredients if i.role == "addition"]
     if additions:
         total_bp = sum(i.basis_points for i in additions)
         total_mg = (2 * dry_weight_mg * total_bp + 10_000) // 20_000
-        if total_mg > 0:
-            shares = split_cents(total_mg, [i.basis_points for i in additions])
-            for ingredient, milligrams in zip(additions, shares, strict=True):
-                amounts[ingredient.material_id] = (
-                    amounts.get(ingredient.material_id, 0) + milligrams
-                )
-    return {material_id: mg for material_id, mg in amounts.items() if mg > 0}
+        shares = (
+            split_cents(total_mg, [i.basis_points for i in additions])
+            if total_mg > 0
+            else [0] * len(additions)
+        )
+        for ingredient, milligrams in zip(additions, shares, strict=True):
+            add(ingredient.material_id, milligrams)
+    return amounts
 
 
 def mix_batch(
