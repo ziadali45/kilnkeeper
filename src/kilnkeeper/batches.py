@@ -215,6 +215,7 @@ def mix_batch(
     specific_gravity_milli: int | None = None,
     expires_on: date | None = None,
     today: date | None = None,
+    allow_superseded: bool = False,
 ) -> GlazeBatch:
     actor = require_actor(actor)
     if expires_on is not None and expires_on < (today or now_utc().date()):
@@ -231,6 +232,16 @@ def mix_batch(
         raise ValidationError("specific_gravity_milli must be greater than zero")
     with store.transaction():
         recipe = get_recipe(store, recipe_id)
+        if not allow_superseded:
+            latest = store.one(
+                "SELECT MAX(version) AS v FROM glaze_recipes WHERE name = ?", (recipe.name,)
+            )
+            if latest is not None and int(latest["v"]) > recipe.version:
+                raise ConflictError(
+                    f"recipe {recipe.name!r} v{recipe.version} is superseded by"
+                    f" v{int(latest['v'])}; pass allow_superseded to mix it anyway",
+                    details={"recipe_id": recipe_id, "latest_version": int(latest["v"])},
+                )
         amounts = ingredient_milligrams(recipe, dry_weight_mg)
         shortages: list[dict[str, object]] = []
         for material_id, milligrams in sorted(amounts.items()):
@@ -289,6 +300,7 @@ def mix_batch(
                 "recipe_id": recipe_id,
                 "dry_weight_mg": dry_weight_mg,
                 "cost_cents": cost_cents,
+                "allow_superseded": allow_superseded,
             },
         )
         return get_batch(store, batch_id)

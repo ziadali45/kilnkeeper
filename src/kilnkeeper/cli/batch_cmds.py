@@ -70,6 +70,11 @@ def register_into(commands: SubParsers) -> HandlerMap:
     mix.add_argument("--volume-ml", type=int, required=True)
     mix.add_argument("--specific-gravity")
     mix.add_argument("--expires-on")
+    mix.add_argument(
+        "--allow-superseded",
+        action="store_true",
+        help="mix a superseded recipe version anyway (audited)",
+    )
     add_actor(mix)
 
     batch_list = commands.add_parser("batch-list", help="list glaze batches")
@@ -154,6 +159,7 @@ def _mix(store: Store, args: argparse.Namespace) -> object:
         actor=args.actor,
         specific_gravity_milli=parse_specific_gravity(args.specific_gravity),
         expires_on=parse_date(args.expires_on, field="expires-on"),
+        allow_superseded=args.allow_superseded,
     )
     return batch.to_dict()
 
