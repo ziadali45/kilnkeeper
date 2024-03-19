@@ -216,6 +216,7 @@ def mix_batch(
     expires_on: date | None = None,
     today: date | None = None,
     allow_superseded: bool = False,
+    allow_retired_materials: bool = False,
 ) -> GlazeBatch:
     actor = require_actor(actor)
     if expires_on is not None and expires_on < (today or now_utc().date()):
@@ -245,7 +246,13 @@ def mix_batch(
         amounts = ingredient_milligrams(recipe, dry_weight_mg)
         shortages: list[dict[str, object]] = []
         for material_id, milligrams in sorted(amounts.items()):
-            get_material(store, material_id)
+            material = get_material(store, material_id)
+            if material.status == "retired" and not allow_retired_materials:
+                raise ConflictError(
+                    f"material {material.name!r} is retired; pass"
+                    " allow_retired_materials to use up its stock anyway",
+                    details={"material_id": material_id},
+                )
             available = stock_balance_mg(store, material_id)
             if milligrams > available:
                 shortages.append(
@@ -301,6 +308,7 @@ def mix_batch(
                 "dry_weight_mg": dry_weight_mg,
                 "cost_cents": cost_cents,
                 "allow_superseded": allow_superseded,
+                "allow_retired_materials": allow_retired_materials,
             },
         )
         return get_batch(store, batch_id)
