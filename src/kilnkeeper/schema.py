@@ -491,4 +491,14 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
     ),
     # 13: toxic materials block food-safe recipes, like lead/cadmium.
     ("UPDATE materials SET food_safe_blocker = 1 WHERE hazard IN ('toxic', 'lead', 'cadmium')",),
+    # 14: caller idempotency keys for mixing and applying glaze, so a
+    # retried command returns the original instead of double-acting.
+    (
+        "ALTER TABLE glaze_batches ADD COLUMN request_id TEXT",
+        "CREATE UNIQUE INDEX glaze_batches_request_idx"
+        " ON glaze_batches (request_id) WHERE request_id IS NOT NULL",
+        "ALTER TABLE glaze_applications ADD COLUMN request_id TEXT",
+        "CREATE UNIQUE INDEX glaze_applications_request_idx"
+        " ON glaze_applications (request_id) WHERE request_id IS NOT NULL",
+    ),
 )
