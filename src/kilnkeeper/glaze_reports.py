@@ -30,12 +30,14 @@ class PieceCost:
     firing_net_cents: int
 
     @property
-    def total_gross_cents(self) -> int:
+    def total_cost_cents(self) -> int:
+        """True studio cost: glaze at batch cost plus gross firing fee."""
         return self.glaze_cost_cents + self.firing_gross_cents
 
     @property
-    def total_net_cents(self) -> int:
-        return self.glaze_cost_cents + self.firing_net_cents
+    def total_charged_cents(self) -> int:
+        """What the member pays: marked-up glaze plus net firing fee."""
+        return self.glaze_charged_cents + self.firing_net_cents
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -44,8 +46,8 @@ class PieceCost:
             "glaze_charged_cents": self.glaze_charged_cents,
             "firing_gross_cents": self.firing_gross_cents,
             "firing_net_cents": self.firing_net_cents,
-            "total_gross_cents": self.total_gross_cents,
-            "total_net_cents": self.total_net_cents,
+            "total_cost_cents": self.total_cost_cents,
+            "total_charged_cents": self.total_charged_cents,
         }
 
 

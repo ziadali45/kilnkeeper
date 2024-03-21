@@ -58,7 +58,8 @@ def test_piece_cost_glaze_only(memory_store: Store) -> None:
     assert cost.glaze_cost_cents == 20
     assert cost.glaze_charged_cents == 30
     assert cost.firing_gross_cents == 0
-    assert cost.total_gross_cents == 20
+    assert cost.total_cost_cents == 20
+    assert cost.total_charged_cents == 30
     with pytest.raises(NotFoundError):
         piece_cost(memory_store, 999)
 
