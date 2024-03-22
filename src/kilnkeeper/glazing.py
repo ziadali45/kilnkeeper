@@ -57,6 +57,7 @@ class GlazeApplication:
     voided_at: str | None
     voided_by: str | None
     void_reason: str | None
+    request_id: str | None = None
 
     @property
     def is_voided(self) -> bool:
@@ -76,6 +77,7 @@ class GlazeApplication:
             "voided_at": self.voided_at,
             "voided_by": self.voided_by,
             "void_reason": self.void_reason,
+            "request_id": self.request_id,
         }
 
 
@@ -93,6 +95,7 @@ def _application_from_row(row: sqlite3.Row) -> GlazeApplication:
         voided_at=row["voided_at"],
         voided_by=row["voided_by"],
         void_reason=row["void_reason"],
+        request_id=row["request_id"],
     )
 
 
@@ -160,8 +163,11 @@ def apply_glaze(
     coats: int = 1,
     method: str = "dip",
     on: date | None = None,
+    request_id: str | None = None,
 ) -> GlazeApplication:
     actor = require_actor(actor)
+    if request_id is not None and not request_id.strip():
+        raise ValidationError("request_id must not be blank")
     if volume_ml <= 0:
         raise ValidationError("glaze volume must be greater than zero")
     if coats < 1:
@@ -172,6 +178,24 @@ def apply_glaze(
     if today > now_utc().date():
         raise ValidationError("glaze cannot be applied on a future date")
     with store.transaction():
+        if request_id is not None:
+            existing_row = store.one(
+                "SELECT * FROM glaze_applications WHERE request_id = ?", (request_id,)
+            )
+            if existing_row is not None:
+                existing = _application_from_row(existing_row)
+                if (
+                    existing.piece_id,
+                    existing.batch_id,
+                    existing.volume_ml,
+                    existing.coats,
+                    existing.method,
+                ) != (piece_id, batch_id, volume_ml, coats, method):
+                    raise ConflictError(
+                        f"request_id {request_id!r} was already used with different terms",
+                        details={"application_id": existing.id},
+                    )
+                return existing
         piece = get_piece(store, piece_id)
         if piece.state not in GLAZABLE_STATES:
             raise StateTransitionError(
@@ -207,7 +231,8 @@ def apply_glaze(
         )
         cursor = store.execute(
             "INSERT INTO glaze_applications (piece_id, batch_id, volume_ml, coats,"
-            " method, cost_cents, applied_by, applied_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            " method, cost_cents, applied_by, applied_at, request_id)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 piece_id,
                 batch_id,
@@ -217,6 +242,7 @@ def apply_glaze(
                 cost_cents,
                 actor,
                 format_instant(now_utc()),
+                request_id,
             ),
         )
         application_id = int(cursor.lastrowid or 0)
