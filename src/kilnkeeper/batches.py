@@ -50,6 +50,7 @@ class GlazeBatch:
     expires_on: str | None
     discarded_at: str | None
     discard_reason: str | None
+    request_id: str | None = None
 
     def is_expired(self, on: date) -> bool:
         return self.expires_on is not None and date.fromisoformat(self.expires_on) < on
@@ -70,6 +71,7 @@ class GlazeBatch:
             "expires_on": self.expires_on,
             "discarded_at": self.discarded_at,
             "discard_reason": self.discard_reason,
+            "request_id": self.request_id,
         }
 
 
@@ -125,6 +127,7 @@ def _batch_from_row(store: Store, row: sqlite3.Row) -> GlazeBatch:
         expires_on=row["expires_on"],
         discarded_at=row["discarded_at"],
         discard_reason=row["discard_reason"],
+        request_id=row["request_id"],
     )
 
 
@@ -217,8 +220,11 @@ def mix_batch(
     today: date | None = None,
     allow_superseded: bool = False,
     allow_retired_materials: bool = False,
+    request_id: str | None = None,
 ) -> GlazeBatch:
     actor = require_actor(actor)
+    if request_id is not None and not request_id.strip():
+        raise ValidationError("request_id must not be blank")
     if expires_on is not None and expires_on < (today or now_utc().date()):
         raise ValidationError(
             f"expires_on {expires_on} is in the past; a batch cannot be born expired"
@@ -232,6 +238,23 @@ def mix_batch(
     if specific_gravity_milli is not None and specific_gravity_milli <= 0:
         raise ValidationError("specific_gravity_milli must be greater than zero")
     with store.transaction():
+        if request_id is not None:
+            existing_row = store.one(
+                "SELECT * FROM glaze_batches WHERE request_id = ?", (request_id,)
+            )
+            if existing_row is not None:
+                existing = _batch_from_row(store, existing_row)
+                if (
+                    existing.recipe_id,
+                    existing.dry_weight_mg,
+                    existing.water_ml,
+                    existing.initial_volume_ml,
+                ) != (recipe_id, dry_weight_mg, water_ml, initial_volume_ml):
+                    raise ConflictError(
+                        f"request_id {request_id!r} was already used with different terms",
+                        details={"batch_id": existing.id},
+                    )
+                return existing
         recipe = get_recipe(store, recipe_id)
         if not allow_superseded:
             latest = store.one(
@@ -270,8 +293,8 @@ def mix_batch(
         cursor = store.execute(
             "INSERT INTO glaze_batches (recipe_id, dry_weight_mg, water_ml,"
             " initial_volume_ml, cost_cents, specific_gravity_milli, status,"
-            " mixed_by, mixed_at, expires_on)"
-            " VALUES (?, ?, ?, ?, 0, ?, 'active', ?, ?, ?)",
+            " mixed_by, mixed_at, expires_on, request_id)"
+            " VALUES (?, ?, ?, ?, 0, ?, 'active', ?, ?, ?, ?)",
             (
                 recipe_id,
                 dry_weight_mg,
@@ -281,6 +304,7 @@ def mix_batch(
                 actor,
                 format_instant(now_utc()),
                 expires_on.isoformat() if expires_on else None,
+                request_id,
             ),
         )
         batch_id = int(cursor.lastrowid or 0)
