@@ -13,7 +13,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from kilnkeeper.materials import list_materials, stock_balance_mg
 from kilnkeeper.pieces import get_piece
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import format_instant, now_utc
@@ -111,26 +110,30 @@ class LowStockEntry:
 def low_stock_report(store: Store, *, now: datetime | None = None) -> list[LowStockEntry]:
     moment = now or now_utc()
     cutoff = format_instant(moment - timedelta(days=LOW_STOCK_WINDOW_DAYS))
+    rows = store.all(
+        "SELECT materials.id, materials.name, materials.reorder_threshold_mg,"
+        " COALESCE(SUM(movements.amount_mg), 0) AS balance_mg,"
+        " COALESCE(-SUM(CASE WHEN movements.kind IN ('consume', 'return')"
+        "   AND movements.created_at >= ? AND movements.created_at <= ?"
+        "   THEN movements.amount_mg ELSE 0 END), 0) AS consumed_mg"
+        " FROM materials LEFT JOIN stock_movements movements"
+        "   ON movements.material_id = materials.id"
+        " WHERE materials.status = 'active' AND materials.reorder_threshold_mg > 0"
+        " GROUP BY materials.id"
+        " HAVING balance_mg <= materials.reorder_threshold_mg",
+        (cutoff, format_instant(moment)),
+    )
     entries: list[LowStockEntry] = []
-    for material in list_materials(store, status="active"):
-        if material.reorder_threshold_mg <= 0:
-            continue
-        balance = stock_balance_mg(store, material.id)
-        if balance > material.reorder_threshold_mg:
-            continue
-        consumed = _sum(
-            store,
-            "SELECT COALESCE(-SUM(amount_mg), 0) FROM stock_movements"
-            " WHERE material_id = ? AND kind = 'consume' AND created_at >= ?",
-            (material.id, cutoff),
-        )
+    for row in rows:
+        balance = int(row["balance_mg"])
+        consumed = int(row["consumed_mg"])
         days = round(balance * LOW_STOCK_WINDOW_DAYS / consumed, 1) if consumed > 0 else None
         entries.append(
             LowStockEntry(
-                material_id=material.id,
-                name=material.name,
+                material_id=int(row["id"]),
+                name=str(row["name"]),
                 balance_mg=balance,
-                reorder_threshold_mg=material.reorder_threshold_mg,
+                reorder_threshold_mg=int(row["reorder_threshold_mg"]),
                 consumed_90d_mg=consumed,
                 days_of_cover=days,
             )
