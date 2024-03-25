@@ -112,13 +112,19 @@ def remaining_volume_ml(store: Store, batch_id: int, initial_volume_ml: int) -> 
 def _batch_from_row(store: Store, row: sqlite3.Row) -> GlazeBatch:
     batch_id = int(row["id"])
     initial = int(row["initial_volume_ml"])
+    keys = row.keys()
+    remaining = (
+        initial + int(row["volume_delta"])
+        if "volume_delta" in keys
+        else remaining_volume_ml(store, batch_id, initial)
+    )
     return GlazeBatch(
         id=batch_id,
         recipe_id=int(row["recipe_id"]),
         dry_weight_mg=int(row["dry_weight_mg"]),
         water_ml=int(row["water_ml"]),
         initial_volume_ml=initial,
-        remaining_volume_ml=remaining_volume_ml(store, batch_id, initial),
+        remaining_volume_ml=remaining,
         cost_cents=int(row["cost_cents"]),
         specific_gravity_milli=row["specific_gravity_milli"],
         status=str(row["status"]),
@@ -140,7 +146,12 @@ def list_batches(
 ) -> list[GlazeBatch]:
     builder = ClauseBuilder().choice("status", status, BATCH_STATUSES)
     page, page_params = page_clause(limit, offset)
-    sql = f"SELECT * FROM glaze_batches{builder.where()} ORDER BY id{page}"
+    sql = (
+        "SELECT glaze_batches.*, COALESCE(SUM(events.volume_ml), 0) AS volume_delta"
+        " FROM glaze_batches LEFT JOIN glaze_batch_events events"
+        " ON events.batch_id = glaze_batches.id"
+        f"{builder.where()} GROUP BY glaze_batches.id ORDER BY glaze_batches.id{page}"
+    )
     rows = store.all(sql, [*builder.params, *page_params])
     return [_batch_from_row(store, row) for row in rows]
 
