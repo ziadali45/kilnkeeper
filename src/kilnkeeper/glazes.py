@@ -96,7 +96,11 @@ def _ingredients_of(store: Store, recipe_id: int) -> tuple[RecipeIngredient, ...
     )
 
 
-def _recipe_from_row(store: Store, row: sqlite3.Row) -> GlazeRecipe:
+def _recipe_from_row(
+    store: Store,
+    row: sqlite3.Row,
+    ingredients: tuple[RecipeIngredient, ...] | None = None,
+) -> GlazeRecipe:
     recipe_id = int(row["id"])
     return GlazeRecipe(
         id=recipe_id,
@@ -110,7 +114,7 @@ def _recipe_from_row(store: Store, row: sqlite3.Row) -> GlazeRecipe:
         charge_markup_percent=int(row["charge_markup_percent"]),
         notes=str(row["notes"]),
         created_by=str(row["created_by"]),
-        ingredients=_ingredients_of(store, recipe_id),
+        ingredients=ingredients if ingredients is not None else _ingredients_of(store, recipe_id),
     )
 
 
@@ -345,4 +349,22 @@ def list_recipes(
         f"SELECT * FROM glaze_recipes{builder.where()} ORDER BY name COLLATE NOCASE, version{page}"
     )
     rows = store.all(sql, [*builder.params, *page_params])
-    return [_recipe_from_row(store, row) for row in rows]
+    if not rows:
+        return []
+    ids = [int(row["id"]) for row in rows]
+    placeholders = ", ".join("?" for _ in ids)
+    ingredient_rows = store.all(
+        f"SELECT * FROM glaze_recipe_ingredients WHERE recipe_id IN ({placeholders})"
+        " ORDER BY recipe_id, role, basis_points DESC, id",
+        tuple(ids),
+    )
+    by_recipe: dict[int, list[RecipeIngredient]] = {recipe_id: [] for recipe_id in ids}
+    for ingredient_row in ingredient_rows:
+        by_recipe[int(ingredient_row["recipe_id"])].append(
+            RecipeIngredient(
+                material_id=int(ingredient_row["material_id"]),
+                role=str(ingredient_row["role"]),
+                basis_points=int(ingredient_row["basis_points"]),
+            )
+        )
+    return [_recipe_from_row(store, row, tuple(by_recipe[int(row["id"])])) for row in rows]
