@@ -24,6 +24,46 @@ SURFACES = ("", "gloss", "satin", "matte", "crystalline")
 INGREDIENT_ROLES = ("base", "addition")
 BASE_TOTAL_BASIS_POINTS = 10_000
 MAX_ADDITION_BASIS_POINTS = 5_000
+MAX_MARKUP_PERCENT = 1_000
+# Orton cone scale, coolest to hottest.
+CONES = (
+    "022",
+    "021",
+    "020",
+    "019",
+    "018",
+    "017",
+    "016",
+    "015",
+    "014",
+    "013",
+    "012",
+    "011",
+    "010",
+    "09",
+    "08",
+    "07",
+    "06",
+    "05",
+    "04",
+    "03",
+    "02",
+    "01",
+    "1",
+    "2",
+    "3",
+    "4",
+    "5",
+    "6",
+    "7",
+    "8",
+    "9",
+    "10",
+    "11",
+    "12",
+    "13",
+    "14",
+)
 
 
 @dataclass(frozen=True)
@@ -177,11 +217,22 @@ def _validate_ingredients(
         )
 
 
-def _validate_metadata(surface: str, charge_markup_percent: int) -> None:
+def _validate_metadata(
+    surface: str, charge_markup_percent: int, cone_min: str = "", cone_max: str = ""
+) -> None:
     if surface not in SURFACES:
         raise ValidationError(f"surface must be one of {SURFACES}, got {surface!r}")
-    if charge_markup_percent < 0:
-        raise ValidationError("charge_markup_percent must not be negative")
+    if not 0 <= charge_markup_percent <= MAX_MARKUP_PERCENT:
+        raise ValidationError(f"charge_markup_percent must be between 0 and {MAX_MARKUP_PERCENT}")
+    for field, cone in (("cone_min", cone_min.strip()), ("cone_max", cone_max.strip())):
+        if cone and cone not in CONES:
+            raise ValidationError(f"{field} must be an Orton cone (022..14), got {cone!r}")
+    if (
+        cone_min.strip()
+        and cone_max.strip()
+        and CONES.index(cone_min.strip()) > CONES.index(cone_max.strip())
+    ):
+        raise ValidationError("cone_min must not be hotter than cone_max")
 
 
 def _insert_recipe(
@@ -251,10 +302,11 @@ def create_recipe(
     cleaned = " ".join(name.split())
     if not cleaned:
         raise ValidationError("recipe name must not be blank")
-    _validate_metadata(surface, charge_markup_percent)
+    _validate_metadata(surface, charge_markup_percent, cone_min, cone_max)
     with store.transaction():
         clash = store.one(
-            "SELECT id, version FROM glaze_recipes WHERE name = ? ORDER BY version DESC LIMIT 1",
+            "SELECT id, version FROM glaze_recipes WHERE name = ? COLLATE NOCASE"
+            " ORDER BY version DESC LIMIT 1",
             (cleaned,),
         )
         if clash is not None:
@@ -312,7 +364,12 @@ def revise_recipe(
             else charge_markup_percent
         )
         new_food_safe = current.food_safe if food_safe is None else food_safe
-        _validate_metadata(new_surface, new_markup)
+        _validate_metadata(
+            new_surface,
+            new_markup,
+            current.cone_min if cone_min is None else cone_min,
+            current.cone_max if cone_max is None else cone_max,
+        )
         _validate_ingredients(store, ingredients, food_safe=new_food_safe)
         return _insert_recipe(
             store,
