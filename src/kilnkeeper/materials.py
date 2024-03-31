@@ -132,7 +132,7 @@ def create_material(
     blocker = food_safe_blocker or hazard in ("toxic", "lead", "cadmium")
     stamp = format_instant(now_utc())
     with store.transaction():
-        clash = store.one("SELECT id FROM materials WHERE name = ?", (cleaned,))
+        clash = store.one("SELECT id FROM materials WHERE name = ? COLLATE NOCASE", (cleaned,))
         if clash is not None:
             raise ConflictError(
                 f"a material named {cleaned!r} already exists",
