@@ -1,9 +1,14 @@
 import pytest
 
 from kilnkeeper.batches import get_batch, ingredient_milligrams, list_batches, mix_batch
-from kilnkeeper.errors import InsufficientStockError, ValidationError
-from kilnkeeper.glazes import RecipeIngredient, create_recipe, get_recipe
-from kilnkeeper.materials import create_material, record_purchase, stock_balance_mg
+from kilnkeeper.errors import ConflictError, InsufficientStockError, ValidationError
+from kilnkeeper.glazes import RecipeIngredient, create_recipe, get_recipe, revise_recipe
+from kilnkeeper.materials import (
+    create_material,
+    record_purchase,
+    retire_material,
+    stock_balance_mg,
+)
 from kilnkeeper.store import Store
 
 ACTOR = "glaze-tech"
@@ -135,3 +140,109 @@ def test_mix_validation(memory_store: Store, studio: dict[str, int]) -> None:
     ):
         with pytest.raises(ValidationError):
             mix_batch(memory_store, studio["recipe"], actor=ACTOR, **kwargs)  # type: ignore[arg-type]
+
+
+def test_mix_superseded_and_retired_need_flags(memory_store: Store, studio: dict[str, int]) -> None:
+    revise_recipe(
+        memory_store,
+        studio["recipe"],
+        ingredients=[RecipeIngredient(studio["silica"], "base", 10000)],
+        actor=ACTOR,
+    )
+    with pytest.raises(ConflictError):
+        mix_batch(
+            memory_store,
+            studio["recipe"],
+            dry_weight_mg=1000,
+            water_ml=0,
+            initial_volume_ml=100,
+            actor=ACTOR,
+        )
+    batch = mix_batch(
+        memory_store,
+        studio["recipe"],
+        dry_weight_mg=1000,
+        water_ml=0,
+        initial_volume_ml=100,
+        actor=ACTOR,
+        allow_superseded=True,
+    )
+    assert batch.recipe_id == studio["recipe"]
+    retire_material(memory_store, studio["silica"], actor=ACTOR)
+    latest = get_recipe(memory_store, studio["recipe"] + 1)
+    with pytest.raises(ConflictError):
+        mix_batch(
+            memory_store,
+            latest.id,
+            dry_weight_mg=1000,
+            water_ml=0,
+            initial_volume_ml=100,
+            actor=ACTOR,
+        )
+    mix_batch(
+        memory_store,
+        latest.id,
+        dry_weight_mg=1000,
+        water_ml=0,
+        initial_volume_ml=100,
+        actor=ACTOR,
+        allow_retired_materials=True,
+    )
+
+
+def test_mix_tiny_batch_and_past_expiry_refused(
+    memory_store: Store, studio: dict[str, int]
+) -> None:
+    with pytest.raises(ValidationError):
+        mix_batch(
+            memory_store,
+            studio["recipe"],
+            dry_weight_mg=10,
+            water_ml=0,
+            initial_volume_ml=100,
+            actor=ACTOR,
+        )
+    from datetime import date, timedelta
+
+    with pytest.raises(ValidationError):
+        mix_batch(
+            memory_store,
+            studio["recipe"],
+            dry_weight_mg=100_000,
+            water_ml=0,
+            initial_volume_ml=100,
+            actor=ACTOR,
+            expires_on=date.today() - timedelta(days=1),
+        )
+
+
+def test_mix_request_id_idempotent(memory_store: Store, studio: dict[str, int]) -> None:
+    first = mix_batch(
+        memory_store,
+        studio["recipe"],
+        dry_weight_mg=100_000,
+        water_ml=0,
+        initial_volume_ml=100,
+        actor=ACTOR,
+        request_id="mix-1",
+    )
+    again = mix_batch(
+        memory_store,
+        studio["recipe"],
+        dry_weight_mg=100_000,
+        water_ml=0,
+        initial_volume_ml=100,
+        actor=ACTOR,
+        request_id="mix-1",
+    )
+    assert again.id == first.id
+    with pytest.raises(ConflictError):
+        mix_batch(
+            memory_store,
+            studio["recipe"],
+            dry_weight_mg=200_000,
+            water_ml=0,
+            initial_volume_ml=100,
+            actor=ACTOR,
+            request_id="mix-1",
+        )

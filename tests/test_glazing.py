@@ -234,3 +234,57 @@ def test_tiny_applications_sum_to_true_cost(memory_store: Store, studio: dict[st
         ).cost_cents
     assert total_cost == 10
     assert member_balance_cents(memory_store, studio["member"]) == 20
+
+
+def test_void_last_application_returns_piece_to_bisque(
+    memory_store: Store, studio: dict[str, int]
+) -> None:
+    application = apply_glaze(
+        memory_store, piece_id=studio["piece"], batch_id=studio["batch"], volume_ml=50, actor=ACTOR
+    )
+    assert get_piece(memory_store, studio["piece"]).state == "glazing"
+    void_application(memory_store, application.id, actor=ACTOR, reason="wrong bucket")
+    assert get_piece(memory_store, studio["piece"]).state == "bisque_fired"
+
+
+def test_apply_request_id_idempotent(memory_store: Store, studio: dict[str, int]) -> None:
+    first = apply_glaze(
+        memory_store,
+        piece_id=studio["piece"],
+        batch_id=studio["batch"],
+        volume_ml=50,
+        actor=ACTOR,
+        request_id="apply-1",
+    )
+    again = apply_glaze(
+        memory_store,
+        piece_id=studio["piece"],
+        batch_id=studio["batch"],
+        volume_ml=50,
+        actor=ACTOR,
+        request_id="apply-1",
+    )
+    assert again.id == first.id
+    assert get_batch(memory_store, studio["batch"]).remaining_volume_ml == 1450
+    with pytest.raises(ConflictError):
+        apply_glaze(
+            memory_store,
+            piece_id=studio["piece"],
+            batch_id=studio["batch"],
+            volume_ml=60,
+            actor=ACTOR,
+            request_id="apply-1",
+        )
+
+
+def test_toxic_material_blocks_food_safe_recipe(memory_store: Store) -> None:
+    toxic = create_material(memory_store, name="manganese", hazard="toxic", actor=ACTOR)
+    assert toxic.food_safe_blocker is True
+    with pytest.raises(ConflictError):
+        create_recipe(
+            memory_store,
+            name="Food Safe?",
+            ingredients=[RecipeIngredient(toxic.id, "base", 10000)],
+            actor=ACTOR,
+            food_safe=True,
+        )
