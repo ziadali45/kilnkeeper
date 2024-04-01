@@ -368,6 +368,23 @@ def record_batch_event(
     source_type: str | None = None,
     source_id: int | None = None,
 ) -> BatchEvent:
+    signs = {"application": -1, "waste": -1, "water_added": 1}
+    if kind not in (*signs, "adjust", "discard"):
+        raise ValidationError(f"batch event kind is not recognised: {kind!r}")
+    if kind in signs and (volume_ml > 0) != (signs[kind] > 0):
+        raise ValidationError(f"a {kind} batch event must be signed accordingly")
+    if kind == "adjust" and volume_ml == 0:
+        raise ValidationError("a zero volume adjustment explains nothing")
+    if kind == "discard" and volume_ml > 0:
+        raise ValidationError("a discard batch event cannot add volume")
+    if (source_type is None) != (source_id is None):
+        raise ValidationError("source_type and source_id must be given together")
+    batch = get_batch(store, batch_id)
+    if batch.remaining_volume_ml + volume_ml < 0:
+        raise ValidationError(
+            f"batch {batch_id} has {batch.remaining_volume_ml} ml left;"
+            f" event of {volume_ml} ml would drive it negative"
+        )
     cursor = store.execute(
         "INSERT INTO glaze_batch_events (batch_id, kind, volume_ml, source_type,"
         " source_id, note, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
