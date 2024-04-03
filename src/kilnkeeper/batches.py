@@ -50,6 +50,7 @@ class GlazeBatch:
     expires_on: str | None
     discarded_at: str | None
     discard_reason: str | None
+    request_id: str | None = None
 
     def is_expired(self, on: date) -> bool:
         return self.expires_on is not None and date.fromisoformat(self.expires_on) < on
@@ -70,6 +71,7 @@ class GlazeBatch:
             "expires_on": self.expires_on,
             "discarded_at": self.discarded_at,
             "discard_reason": self.discard_reason,
+            "request_id": self.request_id,
         }
 
 
@@ -110,13 +112,19 @@ def remaining_volume_ml(store: Store, batch_id: int, initial_volume_ml: int) -> 
 def _batch_from_row(store: Store, row: sqlite3.Row) -> GlazeBatch:
     batch_id = int(row["id"])
     initial = int(row["initial_volume_ml"])
+    keys = row.keys()
+    remaining = (
+        initial + int(row["volume_delta"])
+        if "volume_delta" in keys
+        else remaining_volume_ml(store, batch_id, initial)
+    )
     return GlazeBatch(
         id=batch_id,
         recipe_id=int(row["recipe_id"]),
         dry_weight_mg=int(row["dry_weight_mg"]),
         water_ml=int(row["water_ml"]),
         initial_volume_ml=initial,
-        remaining_volume_ml=remaining_volume_ml(store, batch_id, initial),
+        remaining_volume_ml=remaining,
         cost_cents=int(row["cost_cents"]),
         specific_gravity_milli=row["specific_gravity_milli"],
         status=str(row["status"]),
@@ -125,6 +133,7 @@ def _batch_from_row(store: Store, row: sqlite3.Row) -> GlazeBatch:
         expires_on=row["expires_on"],
         discarded_at=row["discarded_at"],
         discard_reason=row["discard_reason"],
+        request_id=row["request_id"],
     )
 
 
@@ -137,7 +146,12 @@ def list_batches(
 ) -> list[GlazeBatch]:
     builder = ClauseBuilder().choice("status", status, BATCH_STATUSES)
     page, page_params = page_clause(limit, offset)
-    sql = f"SELECT * FROM glaze_batches{builder.where()} ORDER BY id{page}"
+    sql = (
+        "SELECT glaze_batches.*, COALESCE(SUM(events.volume_ml), 0) AS volume_delta"
+        " FROM glaze_batches LEFT JOIN glaze_batch_events events"
+        " ON events.batch_id = glaze_batches.id"
+        f"{builder.where()} GROUP BY glaze_batches.id ORDER BY glaze_batches.id{page}"
+    )
     rows = store.all(sql, [*builder.params, *page_params])
     return [_batch_from_row(store, row) for row in rows]
 
@@ -174,22 +188,34 @@ def ingredient_milligrams(recipe: GlazeRecipe, dry_weight_mg: int) -> dict[int, 
     amount, because stock consumption is sourced per material.
     """
     amounts: dict[int, int] = {}
+
+    def add(material_id: int, milligrams: int) -> None:
+        if milligrams <= 0:
+            raise ValidationError(
+                f"dry weight {dry_weight_mg} mg is too small: an ingredient"
+                " would allocate zero milligrams and silently vanish"
+                " from the batch; mix a larger batch",
+                details={"material_id": material_id, "dry_weight_mg": dry_weight_mg},
+            )
+        amounts[material_id] = amounts.get(material_id, 0) + milligrams
+
     base = [i for i in recipe.ingredients if i.role == "base"]
     for ingredient, milligrams in zip(
         base, split_cents(dry_weight_mg, [i.basis_points for i in base]), strict=True
     ):
-        amounts[ingredient.material_id] = amounts.get(ingredient.material_id, 0) + milligrams
+        add(ingredient.material_id, milligrams)
     additions = [i for i in recipe.ingredients if i.role == "addition"]
     if additions:
         total_bp = sum(i.basis_points for i in additions)
         total_mg = (2 * dry_weight_mg * total_bp + 10_000) // 20_000
-        if total_mg > 0:
-            shares = split_cents(total_mg, [i.basis_points for i in additions])
-            for ingredient, milligrams in zip(additions, shares, strict=True):
-                amounts[ingredient.material_id] = (
-                    amounts.get(ingredient.material_id, 0) + milligrams
-                )
-    return {material_id: mg for material_id, mg in amounts.items() if mg > 0}
+        shares = (
+            split_cents(total_mg, [i.basis_points for i in additions])
+            if total_mg > 0
+            else [0] * len(additions)
+        )
+        for ingredient, milligrams in zip(additions, shares, strict=True):
+            add(ingredient.material_id, milligrams)
+    return amounts
 
 
 def mix_batch(
@@ -202,8 +228,18 @@ def mix_batch(
     actor: str,
     specific_gravity_milli: int | None = None,
     expires_on: date | None = None,
+    today: date | None = None,
+    allow_superseded: bool = False,
+    allow_retired_materials: bool = False,
+    request_id: str | None = None,
 ) -> GlazeBatch:
     actor = require_actor(actor)
+    if request_id is not None and not request_id.strip():
+        raise ValidationError("request_id must not be blank")
+    if expires_on is not None and expires_on < (today or now_utc().date()):
+        raise ValidationError(
+            f"expires_on {expires_on} is in the past; a batch cannot be born expired"
+        )
     if dry_weight_mg <= 0:
         raise ValidationError("dry_weight_mg must be greater than zero")
     if water_ml < 0:
@@ -213,11 +249,44 @@ def mix_batch(
     if specific_gravity_milli is not None and specific_gravity_milli <= 0:
         raise ValidationError("specific_gravity_milli must be greater than zero")
     with store.transaction():
+        if request_id is not None:
+            existing_row = store.one(
+                "SELECT * FROM glaze_batches WHERE request_id = ?", (request_id,)
+            )
+            if existing_row is not None:
+                existing = _batch_from_row(store, existing_row)
+                if (
+                    existing.recipe_id,
+                    existing.dry_weight_mg,
+                    existing.water_ml,
+                    existing.initial_volume_ml,
+                ) != (recipe_id, dry_weight_mg, water_ml, initial_volume_ml):
+                    raise ConflictError(
+                        f"request_id {request_id!r} was already used with different terms",
+                        details={"batch_id": existing.id},
+                    )
+                return existing
         recipe = get_recipe(store, recipe_id)
+        if not allow_superseded:
+            latest = store.one(
+                "SELECT MAX(version) AS v FROM glaze_recipes WHERE name = ?", (recipe.name,)
+            )
+            if latest is not None and int(latest["v"]) > recipe.version:
+                raise ConflictError(
+                    f"recipe {recipe.name!r} v{recipe.version} is superseded by"
+                    f" v{int(latest['v'])}; pass allow_superseded to mix it anyway",
+                    details={"recipe_id": recipe_id, "latest_version": int(latest["v"])},
+                )
         amounts = ingredient_milligrams(recipe, dry_weight_mg)
         shortages: list[dict[str, object]] = []
         for material_id, milligrams in sorted(amounts.items()):
-            get_material(store, material_id)
+            material = get_material(store, material_id)
+            if material.status == "retired" and not allow_retired_materials:
+                raise ConflictError(
+                    f"material {material.name!r} is retired; pass"
+                    " allow_retired_materials to use up its stock anyway",
+                    details={"material_id": material_id},
+                )
             available = stock_balance_mg(store, material_id)
             if milligrams > available:
                 shortages.append(
@@ -235,8 +304,8 @@ def mix_batch(
         cursor = store.execute(
             "INSERT INTO glaze_batches (recipe_id, dry_weight_mg, water_ml,"
             " initial_volume_ml, cost_cents, specific_gravity_milli, status,"
-            " mixed_by, mixed_at, expires_on)"
-            " VALUES (?, ?, ?, ?, 0, ?, 'active', ?, ?, ?)",
+            " mixed_by, mixed_at, expires_on, request_id)"
+            " VALUES (?, ?, ?, ?, 0, ?, 'active', ?, ?, ?, ?)",
             (
                 recipe_id,
                 dry_weight_mg,
@@ -246,6 +315,7 @@ def mix_batch(
                 actor,
                 format_instant(now_utc()),
                 expires_on.isoformat() if expires_on else None,
+                request_id,
             ),
         )
         batch_id = int(cursor.lastrowid or 0)
@@ -272,6 +342,8 @@ def mix_batch(
                 "recipe_id": recipe_id,
                 "dry_weight_mg": dry_weight_mg,
                 "cost_cents": cost_cents,
+                "allow_superseded": allow_superseded,
+                "allow_retired_materials": allow_retired_materials,
             },
         )
         return get_batch(store, batch_id)
@@ -296,6 +368,23 @@ def record_batch_event(
     source_type: str | None = None,
     source_id: int | None = None,
 ) -> BatchEvent:
+    signs = {"application": -1, "waste": -1, "water_added": 1}
+    if kind not in (*signs, "adjust", "discard"):
+        raise ValidationError(f"batch event kind is not recognised: {kind!r}")
+    if kind in signs and (volume_ml > 0) != (signs[kind] > 0):
+        raise ValidationError(f"a {kind} batch event must be signed accordingly")
+    if kind == "adjust" and volume_ml == 0:
+        raise ValidationError("a zero volume adjustment explains nothing")
+    if kind == "discard" and volume_ml > 0:
+        raise ValidationError("a discard batch event cannot add volume")
+    if (source_type is None) != (source_id is None):
+        raise ValidationError("source_type and source_id must be given together")
+    batch = get_batch(store, batch_id)
+    if batch.remaining_volume_ml + volume_ml < 0:
+        raise ValidationError(
+            f"batch {batch_id} has {batch.remaining_volume_ml} ml left;"
+            f" event of {volume_ml} ml would drive it negative"
+        )
     cursor = store.execute(
         "INSERT INTO glaze_batch_events (batch_id, kind, volume_ml, source_type,"
         " source_id, note, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",

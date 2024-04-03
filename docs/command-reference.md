@@ -221,13 +221,21 @@ load items exist; cancel or move those first.
   blocker materials.
 - `glaze recipe-revise RECIPE_ID --ingredient ... [options] --actor
   ACTOR` — create the next version; the old version is untouched and
-  only the latest version can be revised.
+  only the latest version can be revised. Absent options inherit;
+  `--cone-min ""`, `--surface ""`, `--notes ""`, `--no-food-safe` and
+  `--charge-markup-percent 0` clear or downgrade explicitly. Cone
+  values are Orton cones (`022`..`14`) and markup is capped at 1000%.
 - `glaze recipe-list [--name NAME] [--latest-only]` — list recipes
   with ingredients.
 - `glaze mix RECIPE_ID --dry-grams G --volume-ml N [--water-ml N]
-  [--specific-gravity 1.450] [--expires-on DATE] --actor ACTOR` — mix
-  a batch: exact milligram allocation, all ingredients pre-checked,
-  stock consumed atomically, batch cost recorded.
+  [--specific-gravity 1.450] [--expires-on DATE] [--request-id KEY]
+  [--allow-superseded] [--allow-retired-materials] --actor ACTOR` —
+  mix a batch: exact milligram allocation (a batch too small for
+  every ingredient is refused), all ingredients pre-checked, stock
+  consumed atomically, batch cost recorded. Superseded recipe
+  versions and retired materials need their explicit audited flags;
+  expiry cannot be in the past; `--request-id` makes a retry return
+  the same batch instead of mixing twice.
 - `glaze batch-list [--status active|depleted|discarded]` /
   `glaze batch-show BATCH_ID` — batches; show includes volume events.
 - `glaze batch-water BATCH_ID --ml N [--specific-gravity S]
@@ -241,12 +249,19 @@ load items exist; cancel or move those first.
 - `glaze batch-extend-expiry BATCH_ID --expires-on DATE --note TEXT
   --actor ACTOR` — extend expiry with the reason on record.
 - `glaze apply --piece ID --batch ID --ml N [--coats N]
-  [--method dip|pour|brush|spray] --actor ACTOR` — apply glaze to
-  bisque-fired ware; first application moves the piece to `glazing`.
-  Expired or short batches are refused. Recipes with a markup charge
-  the piece owner cost plus markup.
+  [--method dip|pour|brush|spray] [--request-id KEY] --actor ACTOR` —
+  apply glaze to bisque-fired ware; first application moves the piece
+  to `glazing`. `--ml` is the total volume across all coats; coats
+  are recorded for the studio log. Expired or short batches are
+  refused. Application cost is allocated cumulatively against batch
+  cost, so diluting a batch lowers later cost per millilitre, total
+  cost never exceeds batch cost, and many tiny applications sum to
+  the true cost. Recipes with a markup charge the piece owner cost
+  plus markup, including owners who have left (settle-up work).
+  `--request-id` makes a retry return the same application.
 - `glaze applications [--piece ID] [--batch ID] [--include-voided]` —
   list applications.
 - `glaze void-application ID --reason TEXT --actor ACTOR` — void a
   mis-recorded application before the piece is queued; its charge is
-  voided, volume is not returned to the bucket.
+  voided, volume is not returned to the bucket, and voiding the last
+  live application returns the piece to `bisque_fired`.

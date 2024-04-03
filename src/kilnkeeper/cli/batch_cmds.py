@@ -70,6 +70,17 @@ def register_into(commands: SubParsers) -> HandlerMap:
     mix.add_argument("--volume-ml", type=int, required=True)
     mix.add_argument("--specific-gravity")
     mix.add_argument("--expires-on")
+    mix.add_argument(
+        "--allow-superseded",
+        action="store_true",
+        help="mix a superseded recipe version anyway (audited)",
+    )
+    mix.add_argument(
+        "--allow-retired-materials",
+        action="store_true",
+        help="use up retired material stock anyway (audited)",
+    )
+    mix.add_argument("--request-id", help="idempotency key; a retry returns the same batch")
     add_actor(mix)
 
     batch_list = commands.add_parser("batch-list", help="list glaze batches")
@@ -116,6 +127,9 @@ def register_into(commands: SubParsers) -> HandlerMap:
     apply_cmd.add_argument("--ml", type=int, required=True)
     apply_cmd.add_argument("--coats", type=int, default=1)
     apply_cmd.add_argument("--method", choices=METHODS, default="dip")
+    apply_cmd.add_argument(
+        "--request-id", help="idempotency key; a retry returns the same application"
+    )
     add_actor(apply_cmd)
 
     applications = commands.add_parser("applications", help="list glaze applications")
@@ -154,6 +168,9 @@ def _mix(store: Store, args: argparse.Namespace) -> object:
         actor=args.actor,
         specific_gravity_milli=parse_specific_gravity(args.specific_gravity),
         expires_on=parse_date(args.expires_on, field="expires-on"),
+        allow_superseded=args.allow_superseded,
+        allow_retired_materials=args.allow_retired_materials,
+        request_id=args.request_id,
     )
     return batch.to_dict()
 
@@ -222,6 +239,7 @@ def _apply(store: Store, args: argparse.Namespace) -> object:
         coats=args.coats,
         method=args.method,
         actor=args.actor,
+        request_id=args.request_id,
     )
     return application.to_dict()
 

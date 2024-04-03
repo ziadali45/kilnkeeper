@@ -174,12 +174,20 @@ def discard_batch(store: Store, batch_id: int, *, reason: str, actor: str) -> Gl
 
 
 def extend_batch_expiry(
-    store: Store, batch_id: int, *, expires_on: date, note: str, actor: str
+    store: Store,
+    batch_id: int,
+    *,
+    expires_on: date,
+    note: str,
+    actor: str,
+    today: date | None = None,
 ) -> GlazeBatch:
     """Extend (or first set) a batch expiry, with the reason on record."""
     actor = require_actor(actor)
     if not note.strip():
         raise ValidationError("extending a batch expiry needs a note")
+    if expires_on < (today or now_utc().date()):
+        raise ValidationError(f"new expiry {expires_on} is in the past")
     with store.transaction():
         batch = get_batch(store, batch_id)
         if batch.status == "discarded":

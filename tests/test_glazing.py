@@ -2,6 +2,7 @@ from datetime import date
 
 import pytest
 
+from kilnkeeper.batch_ledger import add_water
 from kilnkeeper.batches import get_batch, mix_batch
 from kilnkeeper.billing import list_charges, member_balance_cents
 from kilnkeeper.errors import ConflictError, InsufficientStockError, StateTransitionError
@@ -124,7 +125,8 @@ def test_expired_batch_refused(memory_store: Store, studio: dict[str, int]) -> N
         water_ml=0,
         initial_volume_ml=700,
         actor=ACTOR,
-        expires_on=date(2027, 1, 31),
+        expires_on=date(2020, 1, 31),
+        today=date(2020, 1, 1),
     )
     with pytest.raises(ConflictError):
         apply_glaze(
@@ -133,7 +135,6 @@ def test_expired_batch_refused(memory_store: Store, studio: dict[str, int]) -> N
             batch_id=batch.id,
             volume_ml=10,
             actor=ACTOR,
-            on=date(2027, 2, 1),
         )
 
 
@@ -184,3 +185,106 @@ def test_markup_zero_tracks_cost_only(memory_store: Store, studio: dict[str, int
     )
     assert application.cost_cents == 3  # 25c batch, 70/700 ml, half-up
     assert list_charges(memory_store, member_id=studio["member"]) == []
+
+
+def _batch_costing(
+    store: Store, *, name: str, cost_cents: int, volume_ml: int, markup: int = 100
+) -> int:
+    material = create_material(store, name=name, actor=ACTOR)
+    record_purchase(
+        store, material.id, amount_mg=1_000_000, total_cost_cents=cost_cents, actor=ACTOR
+    )
+    recipe = create_recipe(
+        store,
+        name=name,
+        ingredients=[RecipeIngredient(material.id, "base", 10000)],
+        actor=ACTOR,
+        charge_markup_percent=markup,
+    )
+    batch = mix_batch(
+        store,
+        recipe.id,
+        dry_weight_mg=1_000_000,
+        water_ml=0,
+        initial_volume_ml=volume_ml,
+        actor=ACTOR,
+    )
+    assert batch.cost_cents == cost_cents
+    return batch.id
+
+
+def test_water_top_up_dilutes_cost_not_mints_it(
+    memory_store: Store, studio: dict[str, int]
+) -> None:
+    batch_id = _batch_costing(memory_store, name="Diluted", cost_cents=100, volume_ml=100)
+    add_water(memory_store, batch_id, volume_ml=100, actor=ACTOR)
+    application = apply_glaze(
+        memory_store, piece_id=studio["piece"], batch_id=batch_id, volume_ml=200, actor=ACTOR
+    )
+    assert application.cost_cents == 100
+    assert member_balance_cents(memory_store, studio["member"]) == 200
+
+
+def test_tiny_applications_sum_to_true_cost(memory_store: Store, studio: dict[str, int]) -> None:
+    batch_id = _batch_costing(memory_store, name="Thin", cost_cents=100, volume_ml=1000)
+    total_cost = 0
+    for _ in range(100):
+        total_cost += apply_glaze(
+            memory_store, piece_id=studio["piece"], batch_id=batch_id, volume_ml=1, actor=ACTOR
+        ).cost_cents
+    assert total_cost == 10
+    assert member_balance_cents(memory_store, studio["member"]) == 20
+
+
+def test_void_last_application_returns_piece_to_bisque(
+    memory_store: Store, studio: dict[str, int]
+) -> None:
+    application = apply_glaze(
+        memory_store, piece_id=studio["piece"], batch_id=studio["batch"], volume_ml=50, actor=ACTOR
+    )
+    assert get_piece(memory_store, studio["piece"]).state == "glazing"
+    void_application(memory_store, application.id, actor=ACTOR, reason="wrong bucket")
+    assert get_piece(memory_store, studio["piece"]).state == "bisque_fired"
+
+
+def test_apply_request_id_idempotent(memory_store: Store, studio: dict[str, int]) -> None:
+    first = apply_glaze(
+        memory_store,
+        piece_id=studio["piece"],
+        batch_id=studio["batch"],
+        volume_ml=50,
+        actor=ACTOR,
+        request_id="apply-1",
+    )
+    again = apply_glaze(
+        memory_store,
+        piece_id=studio["piece"],
+        batch_id=studio["batch"],
+        volume_ml=50,
+        actor=ACTOR,
+        request_id="apply-1",
+    )
+    assert again.id == first.id
+    assert get_batch(memory_store, studio["batch"]).remaining_volume_ml == 1450
+    with pytest.raises(ConflictError):
+        apply_glaze(
+            memory_store,
+            piece_id=studio["piece"],
+            batch_id=studio["batch"],
+            volume_ml=60,
+            actor=ACTOR,
+            request_id="apply-1",
+        )
+
+
+def test_toxic_material_blocks_food_safe_recipe(memory_store: Store) -> None:
+    toxic = create_material(memory_store, name="manganese", hazard="toxic", actor=ACTOR)
+    assert toxic.food_safe_blocker is True
+    with pytest.raises(ConflictError):
+        create_recipe(
+            memory_store,
+            name="Food Safe?",
+            ingredients=[RecipeIngredient(toxic.id, "base", 10000)],
+            actor=ACTOR,
+            food_safe=True,
+        )

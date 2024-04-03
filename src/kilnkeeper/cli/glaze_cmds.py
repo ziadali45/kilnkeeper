@@ -101,7 +101,7 @@ def register(sub: SubParsers) -> HandlerMap:
         "recipe-revise", help="create the next version of a recipe"
     )
     recipe_revise.add_argument("recipe_id", type=int)
-    _add_recipe_arguments(recipe_revise)
+    _add_recipe_arguments(recipe_revise, revise=True)
     add_actor(recipe_revise)
 
     recipe_list = glaze_commands.add_parser("recipe-list", help="list glaze recipes")
@@ -125,19 +125,25 @@ def register(sub: SubParsers) -> HandlerMap:
     return handlers
 
 
-def _add_recipe_arguments(parser: argparse.ArgumentParser) -> None:
+def _add_recipe_arguments(parser: argparse.ArgumentParser, *, revise: bool = False) -> None:
     parser.add_argument(
         "--ingredient",
         action="append",
         required=True,
         help="MATERIAL_ID:BASIS_POINTS or MATERIAL_ID:BASIS_POINTS:addition",
     )
-    parser.add_argument("--cone-min", default="")
-    parser.add_argument("--cone-max", default="")
-    parser.add_argument("--surface", choices=SURFACES, default="")
-    parser.add_argument("--food-safe", action="store_true")
-    parser.add_argument("--charge-markup-percent", type=int, default=0)
-    parser.add_argument("--notes", default="")
+    # On revise, absent means inherit; an explicit empty value clears.
+    default = None if revise else ""
+    parser.add_argument("--cone-min", default=default)
+    parser.add_argument("--cone-max", default=default)
+    parser.add_argument("--surface", choices=SURFACES, default=default)
+    parser.add_argument(
+        "--food-safe",
+        action=argparse.BooleanOptionalAction,
+        default=None if revise else False,
+    )
+    parser.add_argument("--charge-markup-percent", type=int, default=None if revise else 0)
+    parser.add_argument("--notes", default=default)
 
 
 def parse_ingredient(raw: str) -> RecipeIngredient:
@@ -255,12 +261,12 @@ def _recipe_revise(store: Store, args: argparse.Namespace) -> object:
         args.recipe_id,
         ingredients=[parse_ingredient(raw) for raw in args.ingredient],
         actor=args.actor,
-        cone_min=args.cone_min or None,
-        cone_max=args.cone_max or None,
-        surface=args.surface or None,
-        food_safe=True if args.food_safe else None,
-        charge_markup_percent=args.charge_markup_percent or None,
-        notes=args.notes or None,
+        cone_min=args.cone_min,
+        cone_max=args.cone_max,
+        surface=args.surface,
+        food_safe=args.food_safe,
+        charge_markup_percent=args.charge_markup_percent,
+        notes=args.notes,
     )
     return recipe.to_dict()
 
