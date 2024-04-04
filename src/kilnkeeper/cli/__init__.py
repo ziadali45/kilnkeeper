@@ -10,6 +10,7 @@ results — or typed errors — into output and the documented exit statuses:
 from __future__ import annotations
 
 import argparse
+import os
 import sqlite3
 import sys
 from collections.abc import Sequence
@@ -26,6 +27,7 @@ from kilnkeeper.cli import (
     resource_cmds,
 )
 from kilnkeeper.cli.common import HandlerMap
+from kilnkeeper.config import resolve_config
 from kilnkeeper.errors import EnvironmentError_, KilnkeeperError
 from kilnkeeper.render import emit, emit_error
 from kilnkeeper.store import Store
@@ -61,7 +63,11 @@ def build_parser() -> tuple[argparse.ArgumentParser, HandlerMap]:
         description="Operations CLI for a community ceramics studio.",
     )
     parser.add_argument("--version", action="version", version=f"kilnkeeper {__version__}")
-    parser.add_argument("--db", default="kilnkeeper.db", help="path to the studio database")
+    parser.add_argument(
+        "--db",
+        default=None,
+        help="path to the studio database (default: $KILNKEEPER_DB or kilnkeeper.db)",
+    )
     parser.add_argument("--json", action="store_true", help="emit JSON instead of text")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("init", help="create the database if it does not exist")
@@ -91,7 +97,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     if handler is None:  # pragma: no cover - argparse restricts choices
         parser.error(f"unknown command: {args.command}")
     try:
-        store = Store.open(args.db, create=args.command == "init")
+        config = resolve_config(db=args.db, environ=os.environ)
+        store = Store.open(config.db_path, create=args.command == "init")
         try:
             payload = handler(store, args)
         finally:
