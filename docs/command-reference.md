@@ -3,7 +3,7 @@
 Every leaf command, grouped by area. `kilnkeeper <command> --help` and
 `kilnkeeper <command> <subcommand> --help` print the authoritative flag
 list; this document explains what each command does and the rules behind
-it. There are 73 leaf commands including `init`.
+it. There are 74 leaf commands including `init`.
 
 ## Global form
 
@@ -40,6 +40,16 @@ kilnkeeper --version
 
 Create the database if it does not exist and migrate it to the current
 schema. Safe to run again; reports the schema version.
+
+## `doctor`
+
+`kilnkeeper doctor [--stale-days N]` — read-only health report:
+integrity and foreign-key checks, schema version (pending migrations
+are a warning, a newer-than-code schema a failure), journal mode, file
+permissions and size, table counts, stale loads/bookings, stranded
+queued pieces, balance sanity, and the audit trail. Doctor never
+migrates, repairs, or writes. Exit 0 when all checks pass, 1 when any
+check warns or fails, 2 when the database is missing or unreadable.
 
 ## `member`
 

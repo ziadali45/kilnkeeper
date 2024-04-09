@@ -31,6 +31,7 @@ from kilnkeeper.cli import (
 )
 from kilnkeeper.cli.common import HandlerMap
 from kilnkeeper.config import resolve_config
+from kilnkeeper.doctor import run_doctor
 from kilnkeeper.errors import EnvironmentError_, KilnkeeperError, ValidationError
 from kilnkeeper.observability import configure_logging, log_event
 from kilnkeeper.render import emit, emit_error
@@ -80,8 +81,10 @@ def build_parser() -> tuple[argparse.ArgumentParser, HandlerMap]:
     parser.add_argument("--quiet", action="store_true", help="shorthand for --log-level ERROR")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("init", help="create the database if it does not exist")
+    doctor = sub.add_parser("doctor", help="report database health (read-only)")
+    doctor.add_argument("--stale-days", type=int, default=30)
 
-    handlers: HandlerMap = {("init", None): _cmd_init}
+    handlers: HandlerMap = {("init", None): _cmd_init, ("doctor", None): _cmd_doctor}
     for module in _COMMAND_MODULES:
         handlers.update(module.register(sub))
     return parser, handlers
@@ -89,6 +92,19 @@ def build_parser() -> tuple[argparse.ArgumentParser, HandlerMap]:
 
 def _cmd_init(store: Store, args: argparse.Namespace) -> object:
     return {"database": str(store.path), "schema_version": store.schema_version()}
+
+
+def _cmd_doctor(store: Store, args: argparse.Namespace) -> object:
+    report = run_doctor(store, stale_days=args.stale_days)
+    log_event(
+        logging.INFO,
+        "doctor.completed",
+        status=report["status"],
+        checks_failed=report["checks_failed"],
+        checks_warned=report["checks_warned"],
+    )
+    report["_exit_status"] = 0 if report["status"] == "ok" else 1
+    return report
 
 
 def _subcommand(args: argparse.Namespace) -> str | None:
@@ -138,7 +154,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         configure_logging(config)
         log_event(logging.DEBUG, "command.started", command=command, subcommand=subcommand)
         existed = Path(config.db_path).exists()
-        store = Store.open(config.db_path, create=args.command == "init")
+        store = Store.open(
+            config.db_path,
+            create=args.command == "init",
+            migrate=args.command not in ("doctor", "stats"),
+        )
         try:
             log_event(
                 logging.DEBUG,
@@ -183,16 +203,19 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         emit_error(wrapped.to_dict(), as_json=args.json)
         return wrapped.exit_status
+    exit_status = 0
+    if isinstance(payload, dict) and "_exit_status" in payload:
+        exit_status = int(payload.pop("_exit_status"))
     emit(payload, as_json=args.json)
     log_event(
         logging.INFO,
         "command.finished",
         command=command,
         subcommand=subcommand,
-        exit_status=0,
+        exit_status=exit_status,
         duration_ms=int((time.monotonic() - started) * 1000),
     )
-    return 0
+    return exit_status
 
 
 if __name__ == "__main__":  # pragma: no cover
