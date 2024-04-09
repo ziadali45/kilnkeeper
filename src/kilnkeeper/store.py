@@ -32,7 +32,7 @@ from kilnkeeper.timewin import format_instant, now_utc
 class Store:
     """A thin, explicit wrapper around one SQLite connection."""
 
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, *, chmod_new: bool = True) -> None:
         self.path = path
         self._depth = 0
         self._pending_events: list[dict[str, object]] = []
@@ -45,12 +45,17 @@ class Store:
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA foreign_keys = ON")
         self._conn.execute("PRAGMA busy_timeout = 5000")
-        if not existed and str(path) != ":memory:":
+        if chmod_new and not existed and str(path) != ":memory:":
             os.chmod(path, 0o600)
 
     @classmethod
-    def open(cls, path: str | Path, *, create: bool = False) -> Store:
-        """Open an existing database, or create one when ``create`` is set."""
+    def open(cls, path: str | Path, *, create: bool = False, migrate: bool = True) -> Store:
+        """Open an existing database, or create one when ``create`` is set.
+
+        ``migrate=False`` is the read-only path for doctor/stats: the
+        file is not created, chmod-ed, or migrated; pending migrations
+        are a finding for the caller, not an action.
+        """
         db_path = Path(path)
         if str(db_path) != ":memory:" and not db_path.exists() and not create:
             raise EnvironmentError_(
@@ -60,8 +65,9 @@ class Store:
             parent = db_path.parent
             if str(parent) and not parent.exists():
                 raise EnvironmentError_(f"database directory does not exist: {parent}")
-        store = cls(db_path)
-        store.applied_on_open = store.migrate()
+        store = cls(db_path, chmod_new=migrate)
+        if migrate:
+            store.applied_on_open = store.migrate()
         return store
 
     def close(self) -> None:
@@ -75,16 +81,23 @@ class Store:
 
     # -- migrations -----------------------------------------------------
 
-    def schema_version(self) -> int:
+    def applied_migrations(self) -> list[int]:
         row = self._conn.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name='schema_migrations'"
         ).fetchone()
         if row is None:
-            return 0
-        version = self._conn.execute(
-            "SELECT COALESCE(MAX(version), 0) AS v FROM schema_migrations"
-        ).fetchone()["v"]
-        return int(version)
+            return []
+        return sorted(
+            int(r["version"]) for r in self._conn.execute("SELECT version FROM schema_migrations")
+        )
+
+    @staticmethod
+    def expected_schema_version() -> int:
+        return len(MIGRATIONS)
+
+    def schema_version(self) -> int:
+        applied = self.applied_migrations()
+        return applied[-1] if applied else 0
 
     def migrate(self) -> list[int]:
         """Apply pending migrations in order; returns versions applied now."""
@@ -92,10 +105,7 @@ class Store:
             "CREATE TABLE IF NOT EXISTS schema_migrations ("
             " version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)"
         )
-        applied = {
-            int(row["version"])
-            for row in self._conn.execute("SELECT version FROM schema_migrations")
-        }
+        applied = set(self.applied_migrations())
         expected = list(range(1, len(MIGRATIONS) + 1))
         if sorted(applied) != expected[: len(applied)]:
             raise EnvironmentError_(
