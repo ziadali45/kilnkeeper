@@ -146,6 +146,13 @@ def main(argv: Sequence[str] | None = None) -> int:
                 schema_version=store.schema_version(),
                 created=not existed,
             )
+            if store.applied_on_open:
+                log_event(
+                    logging.INFO,
+                    "database.migrated",
+                    from_version=store.applied_on_open[0] - 1,
+                    to_version=store.applied_on_open[-1],
+                )
             payload = handler(store, args)
         finally:
             store.close()

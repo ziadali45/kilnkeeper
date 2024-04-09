@@ -17,10 +17,11 @@ Design rules enforced here so domain modules cannot accidentally break them:
 from __future__ import annotations
 
 import json
+import logging
 import os
 import sqlite3
 from collections.abc import Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 from kilnkeeper.errors import EnvironmentError_, ValidationError
@@ -34,6 +35,8 @@ class Store:
     def __init__(self, path: Path) -> None:
         self.path = path
         self._depth = 0
+        self._pending_events: list[dict[str, object]] = []
+        self.applied_on_open: list[int] = []
         existed = path.exists()
         try:
             self._conn = sqlite3.connect(path, isolation_level=None)
@@ -58,7 +61,7 @@ class Store:
             if str(parent) and not parent.exists():
                 raise EnvironmentError_(f"database directory does not exist: {parent}")
         store = cls(db_path)
-        store.migrate()
+        store.applied_on_open = store.migrate()
         return store
 
     def close(self) -> None:
@@ -130,11 +133,25 @@ class Store:
             yield
         except BaseException:
             self._conn.execute("ROLLBACK")
+            self._pending_events.clear()
             raise
         else:
             self._conn.execute("COMMIT")
+            self._flush_pending_events()
         finally:
             self._depth = 0
+
+    def _flush_pending_events(self) -> None:
+        events, self._pending_events = self._pending_events, []
+        if not events:
+            return
+        from kilnkeeper.observability import log_event
+
+        for event in events:
+            # The mutation already committed; a failing log sink must
+            # never turn it into a reported failure.
+            with suppress(Exception):
+                log_event(logging.INFO, "mutation.committed", **event)
 
     @contextmanager
     def savepoint(self, name: str) -> Iterator[None]:
@@ -142,11 +159,13 @@ class Store:
         if not name.replace("_", "").isalnum():
             raise ValidationError(f"invalid savepoint name: {name!r}")
         self._conn.execute(f"SAVEPOINT {name}")
+        pending_at_entry = len(self._pending_events)
         try:
             yield
         except BaseException:
             self._conn.execute(f"ROLLBACK TO SAVEPOINT {name}")
             self._conn.execute(f"RELEASE SAVEPOINT {name}")
+            del self._pending_events[pending_at_entry:]
             raise
         else:
             self._conn.execute(f"RELEASE SAVEPOINT {name}")
@@ -178,7 +197,11 @@ class Store:
         entity_id: int | None,
         detail: dict[str, object] | None = None,
     ) -> None:
-        """Append one audit row. Callers run this inside their transaction."""
+        """Append one audit row. Callers run this inside their transaction.
+
+        The allowlisted shadow event is queued and logged only when the
+        outermost transaction commits; ``detail`` never reaches the log.
+        """
         self._conn.execute(
             "INSERT INTO audit_log (actor, action, entity, entity_id, detail, created_at)"
             " VALUES (?, ?, ?, ?, ?, ?)",
@@ -191,3 +214,8 @@ class Store:
                 format_instant(now_utc()),
             ),
         )
+        self._pending_events.append(
+            {"actor": actor, "action": action, "entity": entity, "entity_id": entity_id}
+        )
+        if self._depth == 0:
+            self._flush_pending_events()

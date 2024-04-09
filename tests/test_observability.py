@@ -70,6 +70,76 @@ def test_json_logs_allowlisted_and_stdout_clean(
         }
 
 
+def test_mutation_committed_logged_without_pii(db: str, capsys: pytest.CaptureFixture[str]) -> None:
+    capsys.readouterr()
+    code = main(
+        [
+            "--db",
+            db,
+            "--verbose",
+            "--log-format",
+            "json",
+            "member",
+            "add",
+            "--name",
+            "Ada",
+            "--email",
+            "ada@example.org",
+            "--actor",
+            "desk",
+        ]
+    )
+    assert code == 0
+    err = capsys.readouterr().err
+    lines = [json.loads(line) for line in err.splitlines() if line.strip()]
+    mutations = [line for line in lines if line["event"] == "mutation.committed"]
+    assert len(mutations) == 1
+    assert mutations[0]["actor"] == "desk"
+    assert mutations[0]["entity"] == "member"
+    assert "ada@example.org" not in err
+
+
+def test_rolled_back_mutation_not_logged(db: str, capsys: pytest.CaptureFixture[str]) -> None:
+    assert (
+        main(
+            [
+                "--db",
+                db,
+                "member",
+                "add",
+                "--name",
+                "Ada",
+                "--email",
+                "ada@example.org",
+                "--actor",
+                "desk",
+            ]
+        )
+        == 0
+    )
+    capsys.readouterr()
+    code = main(
+        [
+            "--db",
+            db,
+            "--verbose",
+            "--log-format",
+            "json",
+            "member",
+            "add",
+            "--name",
+            "Ada Two",
+            "--email",
+            "ada@example.org",
+            "--actor",
+            "desk",
+        ]
+    )
+    assert code == 1
+    err = capsys.readouterr().err
+    assert "mutation.committed" not in err
+
+
 def test_conflicting_verbosity_flags_exit_2(db: str, capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["--db", db, "--verbose", "--quiet", "member", "list"]) == 2
     assert main(["--db", db, "--verbose", "--log-level", "DEBUG", "member", "list"]) == 2
