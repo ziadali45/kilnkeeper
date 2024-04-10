@@ -35,7 +35,9 @@ from kilnkeeper.doctor import run_doctor
 from kilnkeeper.errors import EnvironmentError_, KilnkeeperError, ValidationError
 from kilnkeeper.observability import configure_logging, log_event
 from kilnkeeper.render import emit, emit_error
+from kilnkeeper.stats import run_stats
 from kilnkeeper.store import Store
+from kilnkeeper.timewin import parse_instant
 
 _COMMAND_MODULES = (
     member_cmds,
@@ -83,8 +85,16 @@ def build_parser() -> tuple[argparse.ArgumentParser, HandlerMap]:
     sub.add_parser("init", help="create the database if it does not exist")
     doctor = sub.add_parser("doctor", help="report database health (read-only)")
     doctor.add_argument("--stale-days", type=int, default=30)
+    stats = sub.add_parser("stats", help="studio metrics report (read-only)")
+    stats.add_argument("--from", dest="from_date", help="window start date YYYY-MM-DD")
+    stats.add_argument("--to", dest="to_date", help="window end date YYYY-MM-DD (exclusive)")
+    stats.add_argument("--as-of", help="ISO-8601 instant the window ends at")
 
-    handlers: HandlerMap = {("init", None): _cmd_init, ("doctor", None): _cmd_doctor}
+    handlers: HandlerMap = {
+        ("init", None): _cmd_init,
+        ("doctor", None): _cmd_doctor,
+        ("stats", None): _cmd_stats,
+    }
     for module in _COMMAND_MODULES:
         handlers.update(module.register(sub))
     return parser, handlers
@@ -104,6 +114,30 @@ def _cmd_doctor(store: Store, args: argparse.Namespace) -> object:
         checks_warned=report["checks_warned"],
     )
     report["_exit_status"] = 0 if report["status"] == "ok" else 1
+    return report
+
+
+def _cmd_stats(store: Store, args: argparse.Namespace) -> object:
+    from datetime import date
+
+    def parse_date(raw: str | None, field: str) -> date | None:
+        if raw is None:
+            return None
+        try:
+            return date.fromisoformat(raw)
+        except ValueError as exc:
+            raise ValidationError(f"{field} must be a YYYY-MM-DD date, got {raw!r}") from exc
+
+    report = run_stats(
+        store,
+        from_date=parse_date(args.from_date, "from"),
+        to_date=parse_date(args.to_date, "to"),
+        as_of=parse_instant(args.as_of, field="as-of") if args.as_of else None,
+    )
+    window = report["window"]
+    assert isinstance(window, dict)
+    days = (parse_instant(str(window["to"])) - parse_instant(str(window["from"]))).days
+    log_event(logging.DEBUG, "stats.reported", window_days=days)
     return report
 
 
