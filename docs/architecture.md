@@ -147,25 +147,41 @@ dev toolchain (pytest, ruff, mypy, coverage, pip-audit) is pinned in
 
 ## Logging, health, metrics, error tracking
 
-Current state, stated plainly: Kilnkeeper has no structured logging, no
-health command, no metrics command and no error-tracking integration.
-The audit log is the record of what happened; typed errors with stable
-codes are the record of what was refused.
+Kilnkeeper has structured logging, a `doctor` health command and a
+`stats` metrics command, all local. It has no error-tracking
+integration, by decision (below).
 
-Decisions, so the absence is a choice rather than an oversight:
-
+- **Logging is an allowlist.** Stdout is the product; logs go to stderr
+  or `--log-file`, in text or JSON (`--log-format`), at `--log-level`
+  (default `WARNING`, so a healthy run is silent; `--verbose` is INFO).
+  Events carry only enumerated fields — command, actor, action, entity,
+  ids, error code, exit status, duration — never names, emails, titles,
+  notes, amounts, SQL, or audit `detail`. Mutation events are queued
+  inside the transaction and flushed only after the outermost commit,
+  so a rolled-back mutation is never announced. Configuration resolves
+  flag over environment (`KILNKEEPER_DB`, `KILNKEEPER_LOG_LEVEL`,
+  `KILNKEEPER_LOG_FORMAT`, `KILNKEEPER_LOG_FILE`) over defaults;
+  `.env` files are not read.
+- **Health is a command.** `doctor` opens the database read-only —
+  no creation, chmod, migration, or audit rows — and reports integrity,
+  schema, stale and stranded state, and balance sanity. It reports; it
+  never repairs. Exit 0/1/2 maps directly onto container healthchecks.
+- **Metrics are a report.** `stats` computes one window of studio
+  figures with aggregate SQL; ratios are basis points, `null` on a zero
+  denominator. No utilisation percentage: opening hours are not
+  modelled, so a denominator would be fabricated.
 - **No HTTP health or metrics endpoint.** There is no server; bolting
-  one on to satisfy a checklist would add a network surface to a tool
-  whose security model is "the file is the boundary".
-- **No error-tracking service.** Sending crash reports to a third party
-  contradicts the local-only model, and member data must never leave
-  the studio machine. If diagnostics are added, they will be local:
-  a `doctor` command (integrity check, schema version, file
-  permissions) and structured logs to stderr are the honest versions
-  for a CLI, and both are planned as product features, not signals.
-- **Metrics are product reports**, computed from the database on
-  demand (utilisation, revenue, piece aging), not telemetry. Nothing
-  is collected or transmitted.
+  one on would add a network surface to a tool whose security model is
+  "the file is the boundary".
+- **No error-tracking service.** This is a local, single-operator,
+  no-network tool holding member emails and balances; phoning home
+  contradicts the model, and an unused optional SDK would be set
+  dressing. The local record already exists: typed errors with stable
+  codes, structured logs an operator can attach to a bug report, the
+  audit trail, and `doctor` output as the support bundle. If a hosted
+  deployment ever becomes real, error tracking gets its own design
+  then, gated on an explicit DSN with PII scrubbing to the log
+  allowlist.
 
 ## Testing shape
 

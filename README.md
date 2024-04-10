@@ -33,9 +33,15 @@ refused rather than rounded.
 ## Commands
 
 Every command accepts `--db PATH` and `--json` before the command name.
-Mutations require `--actor NAME`, recorded in the audit trail.
+Mutations require `--actor NAME`, recorded in the audit trail. Logging
+flags (`--verbose`, `--quiet`, `--log-level`, `--log-format`,
+`--log-file`) and the `KILNKEEPER_*` environment variables are
+documented in the command reference; a healthy run is silent.
 
 - `init` — create the database.
+- `doctor` — read-only health report (integrity, schema, stranded
+  pieces); exit 1 when anything needs attention.
+- `stats` — read-only studio metrics over a window.
 - `member add|list|show|status` — studio members.
 - `resource add|list` — wheels, kilns, shelves, tables, rooms.
 - `booking create|list|show|cancel|complete` — conflict-checked bookings.

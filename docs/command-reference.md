@@ -12,11 +12,20 @@ kilnkeeper [--db PATH] [--json] <command> [<subcommand>] [arguments]
 kilnkeeper --version
 ```
 
-- `--db PATH` — studio database file (default `kilnkeeper.db`). It must
-  exist for every command except `init`, which creates it (mode `0600`)
-  and migrates it to the current schema.
+- `--db PATH` — studio database file (default `kilnkeeper.db`, or
+  `$KILNKEEPER_DB`). It must exist for every command except `init`,
+  which creates it (mode `0600`) and migrates it to the current schema.
 - `--json` — emit JSON instead of text. Errors are emitted as
   `{"error": {"code": ..., "message": ..., "details": {...}}}` on stderr.
+- `--log-level LEVEL`, `--log-format text|json`, `--log-file PATH`,
+  `--verbose` (INFO), `--quiet` (ERROR) — structured logs to stderr or
+  a file; stdout is never polluted and a healthy run at the default
+  `WARNING` level is silent. Environment equivalents:
+  `KILNKEEPER_LOG_LEVEL`, `KILNKEEPER_LOG_FORMAT`,
+  `KILNKEEPER_LOG_FILE`. Flags beat environment beat defaults;
+  conflicting verbosity flags are refused. Log lines carry only
+  allowlisted fields (command, actor, action, entity, ids, error code,
+  duration) — never member details or amounts.
 - `--actor NAME` — required on every mutation, recorded in the audit
   trail. Attribution, not authentication (see `SECURITY.md`).
 - List commands accept `--limit N --offset N`. Output is bounded by
