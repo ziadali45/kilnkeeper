@@ -1,0 +1,16 @@
+# One CLI service, no ports: there is no server.
+# Usage: docker compose run --rm kilnkeeper init
+#        docker compose run --rm kilnkeeper member list
+services:
+  kilnkeeper:
+    build: .
+    image: kilnkeeper:local
+    environment:
+      KILNKEEPER_DB: /data/kilnkeeper.db
+    volumes:
+      - kilnkeeper-data:/data
+    stdin_open: true
+    tty: true
+
+volumes:
+  kilnkeeper-data:
