@@ -6,6 +6,52 @@ source of truth and packaging reads it from there.
 
 ## Unreleased
 
+## 0.8.0 — 2026-12-27
+
+- Observability: environment configuration with flag-over-env
+  precedence (`KILNKEEPER_DB`, `KILNKEEPER_LOG_LEVEL`,
+  `KILNKEEPER_LOG_FORMAT`, `KILNKEEPER_LOG_FILE`, documented in
+  `.env.example` and pinned by a test), structured logging to stderr
+  in text or JSON with a strict field allowlist (no personal data),
+  mutation log events emitted only after the outermost commit, a
+  read-only `doctor` command reporting database health, and a `stats`
+  command with studio metrics. Error tracking is a documented
+  decision to skip: a local-only tool gains nothing honest from a
+  network SDK.
+- Packaging: multi-stage Dockerfile (non-root runtime, `doctor`
+  healthcheck, `/data` volume) built and smoke-tested in CI, a
+  compose service for the desk CLI, and a devcontainer with the
+  locked toolchain.
+
+## 0.7.1 — 2026-12-27
+
+- Glaze audit fixes: application cost is cumulative and capped at the
+  batch cost, so water top-ups cannot create chargeable glaze and
+  small applications are no longer free; voiding the sole application
+  returns the piece to `bisque_fired`; mix/apply accept idempotency
+  keys; superseded recipe versions and retired materials need
+  explicit audited flags; toxic materials trigger the food-safe
+  blocker; tiny batches that would drop ingredients and past expiry
+  dates are refused; piece cost separates cost from charged. Set-based
+  queries replace the low-stock, recipe-list and batch-list N+1s.
+
+## 0.7.0 — 2026-12-27
+
+- Membership audit fixes: stock returns capped at prior consumption,
+  found stock enters at zero value, balance queries error on unknown
+  ids, allowance events validate kind/sign and cannot overdraw,
+  adjustments are bounded and refused on cancelled periods, releases
+  redirect from dead periods to the current one, and `grace_days` is
+  implemented (snapshotted at sale, coverage continues through grace,
+  status reports the grace state). List commands are paginated.
+
+## 0.6.3 — 2026-12-27
+
+- Refactor: shared get-or-404 and filter clause builder adopted
+  across the domain modules, batched kiln-load totals, and shared CLI
+  test fixtures; duplicated query and scaffolding code deleted in the
+  same commits that replaced it.
+
 ## 0.6.2 — 2026-12-27
 
 - Documentation: architecture, a command reference covering every leaf
