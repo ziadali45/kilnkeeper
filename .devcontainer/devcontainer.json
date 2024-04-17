@@ -1,0 +1,1 @@
+{"customizations":{"vscode":{"extensions":["charliermarsh.ruff","ms-python.mypy-type-checker"],"settings":{"[python]":{"editor.defaultFormatter":"charliermarsh.ruff"},"editor.formatOnSave":true}}},"image":"python:3.12.16-slim","name":"kilnkeeper","postCreateCommand":"pip install --no-cache-dir uv && pip install -e ."}
