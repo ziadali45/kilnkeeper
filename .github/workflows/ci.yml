@@ -77,3 +77,25 @@ jobs:
         run: |
           uv export --locked --no-emit-project --no-hashes -o requirements-audit.txt
           pip-audit --strict -r requirements-audit.txt
+
+  container:
+    name: container image smoke test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@b4ffde65f46336ab88eb53be808477a3936bae11 # v4.2.2
+      - name: Validate compose file
+        run: docker compose config --quiet
+      - name: Build image
+        run: docker build -t kilnkeeper:ci .
+      - name: Smoke test on a temp volume
+        run: |
+          docker run --rm kilnkeeper:ci --version
+          docker volume create kilnkeeper-ci-data
+          docker run --rm -v kilnkeeper-ci-data:/data kilnkeeper:ci init
+          docker run --rm -v kilnkeeper-ci-data:/data kilnkeeper:ci doctor
+          docker run --rm -v kilnkeeper-ci-data:/data kilnkeeper:ci --json stats > stats.json
+          python3 -c "import json; json.load(open('stats.json'))"
+          docker run --rm -v kilnkeeper-ci-data:/data kilnkeeper:ci \
+            member add --name Ada --email ada@example.org --actor desk
+          docker run --rm -v kilnkeeper-ci-data:/data kilnkeeper:ci --json member list

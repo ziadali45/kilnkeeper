@@ -17,10 +17,11 @@ Design rules enforced here so domain modules cannot accidentally break them:
 from __future__ import annotations
 
 import json
+import logging
 import os
 import sqlite3
 from collections.abc import Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 from kilnkeeper.errors import EnvironmentError_, ValidationError
@@ -31,9 +32,11 @@ from kilnkeeper.timewin import format_instant, now_utc
 class Store:
     """A thin, explicit wrapper around one SQLite connection."""
 
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, *, chmod_new: bool = True) -> None:
         self.path = path
         self._depth = 0
+        self._pending_events: list[dict[str, object]] = []
+        self.applied_on_open: list[int] = []
         existed = path.exists()
         try:
             self._conn = sqlite3.connect(path, isolation_level=None)
@@ -42,12 +45,17 @@ class Store:
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA foreign_keys = ON")
         self._conn.execute("PRAGMA busy_timeout = 5000")
-        if not existed and str(path) != ":memory:":
+        if chmod_new and not existed and str(path) != ":memory:":
             os.chmod(path, 0o600)
 
     @classmethod
-    def open(cls, path: str | Path, *, create: bool = False) -> Store:
-        """Open an existing database, or create one when ``create`` is set."""
+    def open(cls, path: str | Path, *, create: bool = False, migrate: bool = True) -> Store:
+        """Open an existing database, or create one when ``create`` is set.
+
+        ``migrate=False`` is the read-only path for doctor/stats: the
+        file is not created, chmod-ed, or migrated; pending migrations
+        are a finding for the caller, not an action.
+        """
         db_path = Path(path)
         if str(db_path) != ":memory:" and not db_path.exists() and not create:
             raise EnvironmentError_(
@@ -57,8 +65,9 @@ class Store:
             parent = db_path.parent
             if str(parent) and not parent.exists():
                 raise EnvironmentError_(f"database directory does not exist: {parent}")
-        store = cls(db_path)
-        store.migrate()
+        store = cls(db_path, chmod_new=migrate)
+        if migrate:
+            store.applied_on_open = store.migrate()
         return store
 
     def close(self) -> None:
@@ -72,16 +81,23 @@ class Store:
 
     # -- migrations -----------------------------------------------------
 
-    def schema_version(self) -> int:
+    def applied_migrations(self) -> list[int]:
         row = self._conn.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name='schema_migrations'"
         ).fetchone()
         if row is None:
-            return 0
-        version = self._conn.execute(
-            "SELECT COALESCE(MAX(version), 0) AS v FROM schema_migrations"
-        ).fetchone()["v"]
-        return int(version)
+            return []
+        return sorted(
+            int(r["version"]) for r in self._conn.execute("SELECT version FROM schema_migrations")
+        )
+
+    @staticmethod
+    def expected_schema_version() -> int:
+        return len(MIGRATIONS)
+
+    def schema_version(self) -> int:
+        applied = self.applied_migrations()
+        return applied[-1] if applied else 0
 
     def migrate(self) -> list[int]:
         """Apply pending migrations in order; returns versions applied now."""
@@ -89,10 +105,7 @@ class Store:
             "CREATE TABLE IF NOT EXISTS schema_migrations ("
             " version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)"
         )
-        applied = {
-            int(row["version"])
-            for row in self._conn.execute("SELECT version FROM schema_migrations")
-        }
+        applied = set(self.applied_migrations())
         expected = list(range(1, len(MIGRATIONS) + 1))
         if sorted(applied) != expected[: len(applied)]:
             raise EnvironmentError_(
@@ -130,11 +143,25 @@ class Store:
             yield
         except BaseException:
             self._conn.execute("ROLLBACK")
+            self._pending_events.clear()
             raise
         else:
             self._conn.execute("COMMIT")
+            self._flush_pending_events()
         finally:
             self._depth = 0
+
+    def _flush_pending_events(self) -> None:
+        events, self._pending_events = self._pending_events, []
+        if not events:
+            return
+        from kilnkeeper.observability import log_event
+
+        for event in events:
+            # The mutation already committed; a failing log sink must
+            # never turn it into a reported failure.
+            with suppress(Exception):
+                log_event(logging.INFO, "mutation.committed", **event)
 
     @contextmanager
     def savepoint(self, name: str) -> Iterator[None]:
@@ -142,11 +169,13 @@ class Store:
         if not name.replace("_", "").isalnum():
             raise ValidationError(f"invalid savepoint name: {name!r}")
         self._conn.execute(f"SAVEPOINT {name}")
+        pending_at_entry = len(self._pending_events)
         try:
             yield
         except BaseException:
             self._conn.execute(f"ROLLBACK TO SAVEPOINT {name}")
             self._conn.execute(f"RELEASE SAVEPOINT {name}")
+            del self._pending_events[pending_at_entry:]
             raise
         else:
             self._conn.execute(f"RELEASE SAVEPOINT {name}")
@@ -178,7 +207,11 @@ class Store:
         entity_id: int | None,
         detail: dict[str, object] | None = None,
     ) -> None:
-        """Append one audit row. Callers run this inside their transaction."""
+        """Append one audit row. Callers run this inside their transaction.
+
+        The allowlisted shadow event is queued and logged only when the
+        outermost transaction commits; ``detail`` never reaches the log.
+        """
         self._conn.execute(
             "INSERT INTO audit_log (actor, action, entity, entity_id, detail, created_at)"
             " VALUES (?, ?, ?, ?, ?, ?)",
@@ -191,3 +224,8 @@ class Store:
                 format_instant(now_utc()),
             ),
         )
+        self._pending_events.append(
+            {"actor": actor, "action": action, "entity": entity, "entity_id": entity_id}
+        )
+        if self._depth == 0:
+            self._flush_pending_events()

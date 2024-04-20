@@ -1,0 +1,56 @@
+import hashlib
+import json
+from pathlib import Path
+
+import pytest
+
+from kilnkeeper.cli import main
+from kilnkeeper.store import Store
+
+
+@pytest.fixture()
+def db(tmp_path: Path) -> str:
+    path = str(tmp_path / "studio.db")
+    assert main(["--db", path, "init"]) == 0
+    return path
+
+
+def test_doctor_healthy_exit_0(db: str, capsys: pytest.CaptureFixture[str]) -> None:
+    capsys.readouterr()
+    assert main(["--db", db, "--json", "doctor"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["status"] == "ok"
+    names = {check["name"] for check in report["checks"]}
+    assert {"integrity", "schema_version", "stranded_pieces"} <= names
+
+
+def test_doctor_missing_db_exit_2(tmp_path: Path) -> None:
+    assert main(["--db", str(tmp_path / "nope.db"), "doctor"]) == 2
+
+
+def test_doctor_stranded_piece_exit_1(db: str, capsys: pytest.CaptureFixture[str]) -> None:
+    store = Store.open(db)
+    store.execute(
+        "INSERT INTO members (name, email, status, joined_on, created_at, updated_at)"
+        " VALUES ('Ada', 'ada@example.org', 'active', '2026-01-01',"
+        " '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')"
+    )
+    store.execute(
+        "INSERT INTO pieces (member_id, title, clay_body, weight_grams, shelf_units,"
+        " state, created_at, updated_at) VALUES (1, 'Mug', 'stoneware', 400, 1,"
+        " 'bisque_queued', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')"
+    )
+    store.close()
+    capsys.readouterr()
+    assert main(["--db", db, "--json", "doctor"]) == 1
+    report = json.loads(capsys.readouterr().out)
+    stranded = next(c for c in report["checks"] if c["name"] == "stranded_pieces")
+    assert stranded["status"] == "fail"
+    assert "1" in stranded["detail"]
+
+
+def test_doctor_writes_nothing(db: str) -> None:
+    before = hashlib.sha256(Path(db).read_bytes()).hexdigest()
+    assert main(["--db", db, "doctor"]) == 0
+    after = hashlib.sha256(Path(db).read_bytes()).hexdigest()
+    assert before == after

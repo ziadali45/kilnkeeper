@@ -192,10 +192,14 @@ recovery — fix the request, not the database.
 
 ## Routine checks
 
-- Weekly: verify the newest backup opens (above); glance at
+- Weekly: run `doctor` and act on any warn/fail (it is read-only and
+  safe any time); verify the newest backup opens (above); glance at
   `piece counts` for pieces ageing in `ready` — members forget
   pickups; check `material list --low-stock` before the next glaze
-  mixing day.
+  mixing day. `stats` gives the month's numbers for the studio log.
+- Debugging a refusal: re-run with `--verbose --log-format json` and
+  read the `command.failed` and `mutation.committed` lines on stderr;
+  they carry error codes and ids, never member details.
 - Monthly: review `member list --status paused` and `--status left`,
   `membership list --expiring-within-days 14`, and members with
   long-standing positive balances via `billing balance`.

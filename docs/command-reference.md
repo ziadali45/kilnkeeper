@@ -3,7 +3,7 @@
 Every leaf command, grouped by area. `kilnkeeper <command> --help` and
 `kilnkeeper <command> <subcommand> --help` print the authoritative flag
 list; this document explains what each command does and the rules behind
-it. There are 73 leaf commands including `init`.
+it. There are 75 leaf commands including `init`.
 
 ## Global form
 
@@ -12,11 +12,20 @@ kilnkeeper [--db PATH] [--json] <command> [<subcommand>] [arguments]
 kilnkeeper --version
 ```
 
-- `--db PATH` — studio database file (default `kilnkeeper.db`). It must
-  exist for every command except `init`, which creates it (mode `0600`)
-  and migrates it to the current schema.
+- `--db PATH` — studio database file (default `kilnkeeper.db`, or
+  `$KILNKEEPER_DB`). It must exist for every command except `init`,
+  which creates it (mode `0600`) and migrates it to the current schema.
 - `--json` — emit JSON instead of text. Errors are emitted as
   `{"error": {"code": ..., "message": ..., "details": {...}}}` on stderr.
+- `--log-level LEVEL`, `--log-format text|json`, `--log-file PATH`,
+  `--verbose` (INFO), `--quiet` (ERROR) — structured logs to stderr or
+  a file; stdout is never polluted and a healthy run at the default
+  `WARNING` level is silent. Environment equivalents:
+  `KILNKEEPER_LOG_LEVEL`, `KILNKEEPER_LOG_FORMAT`,
+  `KILNKEEPER_LOG_FILE`. Flags beat environment beat defaults;
+  conflicting verbosity flags are refused. Log lines carry only
+  allowlisted fields (command, actor, action, entity, ids, error code,
+  duration) — never member details or amounts.
 - `--actor NAME` — required on every mutation, recorded in the audit
   trail. Attribution, not authentication (see `SECURITY.md`).
 - List commands accept `--limit N --offset N`. Output is bounded by
@@ -40,6 +49,26 @@ kilnkeeper --version
 
 Create the database if it does not exist and migrate it to the current
 schema. Safe to run again; reports the schema version.
+
+## `doctor`
+
+`kilnkeeper doctor [--stale-days N]` — read-only health report:
+integrity and foreign-key checks, schema version (pending migrations
+are a warning, a newer-than-code schema a failure), journal mode, file
+permissions and size, table counts, stale loads/bookings, stranded
+queued pieces, balance sanity, and the audit trail. Doctor never
+migrates, repairs, or writes. Exit 0 when all checks pass, 1 when any
+check warns or fails, 2 when the database is missing or unreadable.
+
+## `stats`
+
+`kilnkeeper stats [--from DATE] [--to DATE] [--as-of INSTANT]` —
+read-only studio metrics over a half-open window (default: the last
+30 days ending at `--as-of` or now): members, pieces, bookings, kiln
+loads and outcomes, billing, and resources. Ratios are integer basis
+points, `null` when the denominator is zero. There is deliberately no
+utilisation percentage — opening hours are not modelled — and no
+per-member figures.
 
 ## `member`
 

@@ -19,6 +19,16 @@ def emit(payload: object, *, as_json: bool, stream: TextIO | None = None) -> Non
         for row in payload:
             out.write(_line(row) + "\n")
         return
+    if isinstance(payload, dict):
+        for key, value in payload.items():
+            if isinstance(value, list) and value and isinstance(value[0], dict):
+                for row in value:
+                    out.write(_line(row) + "\n")
+            elif isinstance(value, dict):
+                out.write(f"{key}: {_line(value)}\n")
+            elif value is not None:
+                out.write(f"{key}={value}\n")
+        return
     out.write(_line(payload) + "\n")
 
 

@@ -10,9 +10,13 @@ results — or typed errors — into output and the documented exit statuses:
 from __future__ import annotations
 
 import argparse
+import logging
+import os
 import sqlite3
 import sys
+import time
 from collections.abc import Sequence
+from pathlib import Path
 
 from kilnkeeper import __version__
 from kilnkeeper.cli import (
@@ -26,9 +30,14 @@ from kilnkeeper.cli import (
     resource_cmds,
 )
 from kilnkeeper.cli.common import HandlerMap
-from kilnkeeper.errors import EnvironmentError_, KilnkeeperError
+from kilnkeeper.config import resolve_config
+from kilnkeeper.doctor import run_doctor
+from kilnkeeper.errors import EnvironmentError_, KilnkeeperError, ValidationError
+from kilnkeeper.observability import configure_logging, log_event
 from kilnkeeper.render import emit, emit_error
+from kilnkeeper.stats import run_stats
 from kilnkeeper.store import Store
+from kilnkeeper.timewin import parse_instant
 
 _COMMAND_MODULES = (
     member_cmds,
@@ -61,12 +70,31 @@ def build_parser() -> tuple[argparse.ArgumentParser, HandlerMap]:
         description="Operations CLI for a community ceramics studio.",
     )
     parser.add_argument("--version", action="version", version=f"kilnkeeper {__version__}")
-    parser.add_argument("--db", default="kilnkeeper.db", help="path to the studio database")
+    parser.add_argument(
+        "--db",
+        default=None,
+        help="path to the studio database (default: $KILNKEEPER_DB or kilnkeeper.db)",
+    )
     parser.add_argument("--json", action="store_true", help="emit JSON instead of text")
+    parser.add_argument("--log-level", default=None, help="DEBUG|INFO|WARNING|ERROR|CRITICAL")
+    parser.add_argument("--log-format", default=None, help="text or json")
+    parser.add_argument("--log-file", default=None, help="append logs here instead of stderr")
+    parser.add_argument("--verbose", action="store_true", help="shorthand for --log-level INFO")
+    parser.add_argument("--quiet", action="store_true", help="shorthand for --log-level ERROR")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("init", help="create the database if it does not exist")
+    doctor = sub.add_parser("doctor", help="report database health (read-only)")
+    doctor.add_argument("--stale-days", type=int, default=30)
+    stats = sub.add_parser("stats", help="studio metrics report (read-only)")
+    stats.add_argument("--from", dest="from_date", help="window start date YYYY-MM-DD")
+    stats.add_argument("--to", dest="to_date", help="window end date YYYY-MM-DD (exclusive)")
+    stats.add_argument("--as-of", help="ISO-8601 instant the window ends at")
 
-    handlers: HandlerMap = {("init", None): _cmd_init}
+    handlers: HandlerMap = {
+        ("init", None): _cmd_init,
+        ("doctor", None): _cmd_doctor,
+        ("stats", None): _cmd_stats,
+    }
     for module in _COMMAND_MODULES:
         handlers.update(module.register(sub))
     return parser, handlers
@@ -74,6 +102,43 @@ def build_parser() -> tuple[argparse.ArgumentParser, HandlerMap]:
 
 def _cmd_init(store: Store, args: argparse.Namespace) -> object:
     return {"database": str(store.path), "schema_version": store.schema_version()}
+
+
+def _cmd_doctor(store: Store, args: argparse.Namespace) -> object:
+    report = run_doctor(store, stale_days=args.stale_days)
+    log_event(
+        logging.INFO,
+        "doctor.completed",
+        status=report["status"],
+        checks_failed=report["checks_failed"],
+        checks_warned=report["checks_warned"],
+    )
+    report["_exit_status"] = 0 if report["status"] == "ok" else 1
+    return report
+
+
+def _cmd_stats(store: Store, args: argparse.Namespace) -> object:
+    from datetime import date
+
+    def parse_date(raw: str | None, field: str) -> date | None:
+        if raw is None:
+            return None
+        try:
+            return date.fromisoformat(raw)
+        except ValueError as exc:
+            raise ValidationError(f"{field} must be a YYYY-MM-DD date, got {raw!r}") from exc
+
+    report = run_stats(
+        store,
+        from_date=parse_date(args.from_date, "from"),
+        to_date=parse_date(args.to_date, "to"),
+        as_of=parse_instant(args.as_of, field="as-of") if args.as_of else None,
+    )
+    window = report["window"]
+    assert isinstance(window, dict)
+    days = (parse_instant(str(window["to"])) - parse_instant(str(window["from"]))).days
+    log_event(logging.DEBUG, "stats.reported", window_days=days)
+    return report
 
 
 def _subcommand(args: argparse.Namespace) -> str | None:
@@ -84,29 +149,107 @@ def _subcommand(args: argparse.Namespace) -> str | None:
     return None
 
 
+def _log_level_flag(args: argparse.Namespace) -> str | None:
+    chosen = [
+        name
+        for name, present in (
+            ("--log-level", args.log_level is not None),
+            ("--verbose", args.verbose),
+            ("--quiet", args.quiet),
+        )
+        if present
+    ]
+    if len(chosen) > 1:
+        raise ValidationError(f"conflicting verbosity flags: {', '.join(chosen)}")
+    if args.verbose:
+        return "INFO"
+    if args.quiet:
+        return "ERROR"
+    return str(args.log_level) if args.log_level is not None else None
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser, handlers = build_parser()
     args = parser.parse_args(argv)
     handler = handlers.get((args.command, _subcommand(args)))
     if handler is None:  # pragma: no cover - argparse restricts choices
         parser.error(f"unknown command: {args.command}")
+    started = time.monotonic()
+    command = str(args.command)
+    subcommand = _subcommand(args) or ""
     try:
-        store = Store.open(args.db, create=args.command == "init")
+        config = resolve_config(
+            db=args.db,
+            log_level=_log_level_flag(args),
+            log_format=args.log_format,
+            log_file=args.log_file,
+            environ=os.environ,
+        )
+        configure_logging(config)
+        log_event(logging.DEBUG, "command.started", command=command, subcommand=subcommand)
+        existed = Path(config.db_path).exists()
+        store = Store.open(
+            config.db_path,
+            create=args.command == "init",
+            migrate=args.command not in ("doctor", "stats"),
+        )
         try:
+            log_event(
+                logging.DEBUG,
+                "database.opened",
+                schema_version=store.schema_version(),
+                created=not existed,
+            )
+            if store.applied_on_open:
+                log_event(
+                    logging.INFO,
+                    "database.migrated",
+                    from_version=store.applied_on_open[0] - 1,
+                    to_version=store.applied_on_open[-1],
+                )
             payload = handler(store, args)
         finally:
             store.close()
     except KilnkeeperError as error:
+        # INFO, not WARNING: at the default level stderr must carry
+        # only the error payload, which scripts parse as JSON.
+        log_event(
+            logging.INFO,
+            "command.failed",
+            command=command,
+            subcommand=subcommand,
+            error_code=error.code,
+            exit_status=error.exit_status,
+        )
         emit_error(error.to_dict(), as_json=args.json)
         return error.exit_status
     except (sqlite3.Error, OverflowError) as error:
         # A locked/corrupt database or an unbindable integer is an
         # environment failure (exit 2), never a traceback.
         wrapped = EnvironmentError_(f"database error: {error}")
+        log_event(
+            logging.INFO,
+            "command.failed",
+            command=command,
+            subcommand=subcommand,
+            error_code=wrapped.code,
+            exit_status=wrapped.exit_status,
+        )
         emit_error(wrapped.to_dict(), as_json=args.json)
         return wrapped.exit_status
+    exit_status = 0
+    if isinstance(payload, dict) and "_exit_status" in payload:
+        exit_status = int(payload.pop("_exit_status"))
     emit(payload, as_json=args.json)
-    return 0
+    log_event(
+        logging.INFO,
+        "command.finished",
+        command=command,
+        subcommand=subcommand,
+        exit_status=exit_status,
+        duration_ms=int((time.monotonic() - started) * 1000),
+    )
+    return exit_status
 
 
 if __name__ == "__main__":  # pragma: no cover
