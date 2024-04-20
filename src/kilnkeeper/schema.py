@@ -501,4 +501,35 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
         "CREATE UNIQUE INDEX glaze_applications_request_idx"
         " ON glaze_applications (request_id) WHERE request_id IS NOT NULL",
     ),
+    # 15: waitlist entries. Offer-and-claim: an offered entry holds its
+    # quantity against capacity until claimed, declined or expired.
+    (
+        """
+        CREATE TABLE waitlist_entries (
+            id INTEGER PRIMARY KEY,
+            member_id INTEGER NOT NULL REFERENCES members(id),
+            resource_id INTEGER NOT NULL REFERENCES resources(id),
+            starts_at TEXT NOT NULL,
+            ends_at TEXT NOT NULL CHECK (ends_at > starts_at),
+            quantity INTEGER NOT NULL DEFAULT 1 CHECK (quantity >= 1),
+            status TEXT NOT NULL DEFAULT 'waiting' CHECK (status IN (
+                'waiting', 'offered', 'promoted', 'declined', 'expired', 'cancelled'
+            )),
+            expires_at TEXT NOT NULL,
+            offer_expires_at TEXT,
+            promoted_booking_id INTEGER REFERENCES bookings(id),
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            CHECK ((status = 'offered') = (offer_expires_at IS NOT NULL)),
+            CHECK ((status = 'promoted') = (promoted_booking_id IS NOT NULL))
+        )
+        """,
+        "CREATE INDEX waitlist_resource_idx"
+        " ON waitlist_entries (resource_id, status, created_at, id)",
+        "CREATE INDEX waitlist_member_idx ON waitlist_entries (member_id, status, created_at, id)",
+        "CREATE UNIQUE INDEX waitlist_live_unique_idx"
+        " ON waitlist_entries (member_id, resource_id, starts_at, ends_at, quantity)"
+        " WHERE status IN ('waiting', 'offered')",
+    ),
 )
