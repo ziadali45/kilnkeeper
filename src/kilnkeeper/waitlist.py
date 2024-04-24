@@ -12,11 +12,18 @@ from __future__ import annotations
 
 import sqlite3
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 
+from kilnkeeper.booking_rules import (
+    capacity_peak,
+    check_kiln_loads,
+    maintenance_blockers,
+    validate_booking_request,
+)
+from kilnkeeper.errors import ConflictError, ValidationError, require_actor
 from kilnkeeper.query import get_or_404
 from kilnkeeper.store import Store
-from kilnkeeper.timewin import Window, format_instant, parse_instant
+from kilnkeeper.timewin import Window, format_instant, now_utc, parse_instant
 
 STATUSES = ("waiting", "offered", "promoted", "declined", "expired", "cancelled")
 LIVE_STATUSES = ("waiting", "offered")
@@ -95,3 +102,93 @@ def queue_position(store: Store, entry: WaitlistEntry) -> int:
         ),
     )
     return int(row["n"]) + 1 if row is not None else 1
+
+
+def join_waitlist(
+    store: Store,
+    *,
+    member_id: int,
+    resource_id: int,
+    window: Window,
+    actor: str,
+    quantity: int = 1,
+    expires_at: datetime | None = None,
+    now: datetime | None = None,
+) -> WaitlistEntry:
+    """Join the queue for a window that cannot be booked right now.
+
+    Blocked by capacity or maintenance is waitable; every other booking
+    rule is checked by the shared validator and refuses the join. If the
+    booking would succeed, joining is a conflict: book directly.
+    """
+    actor = require_actor(actor)
+    moment = now or now_utc()
+    expiry = expires_at or window.start
+    if expiry <= moment:
+        raise ValidationError("waitlist expiry must be in the future")
+    if expiry > window.start:
+        raise ValidationError("waitlist expiry cannot be after the window starts")
+    with store.transaction():
+        _member, resource = validate_booking_request(
+            store,
+            member_id=member_id,
+            resource_id=resource_id,
+            window=window,
+            quantity=quantity,
+            moment=moment,
+        )
+        blocked = maintenance_blockers(store, resource, window)
+        peak = capacity_peak(store, resource, window)
+        kiln_blocked = False
+        try:
+            check_kiln_loads(store, resource, window)
+        except ConflictError:
+            kiln_blocked = True
+        if not blocked and not kiln_blocked and peak + quantity <= resource.capacity:
+            raise ConflictError(
+                "capacity is available in that window; book directly",
+                details={"capacity": resource.capacity, "peak_usage": peak},
+            )
+        duplicate = store.one(
+            "SELECT id FROM waitlist_entries WHERE member_id = ? AND resource_id = ?"
+            " AND starts_at = ? AND ends_at = ? AND quantity = ?"
+            " AND status IN ('waiting', 'offered')",
+            (
+                member_id,
+                resource_id,
+                format_instant(window.start),
+                format_instant(window.end),
+                quantity,
+            ),
+        )
+        if duplicate is not None:
+            raise ConflictError(
+                "member already has a live waitlist entry for that window",
+                details={"entry_id": int(duplicate["id"])},
+            )
+        stamp = format_instant(moment)
+        cursor = store.execute(
+            "INSERT INTO waitlist_entries (member_id, resource_id, starts_at, ends_at,"
+            " quantity, status, expires_at, created_by, created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, 'waiting', ?, ?, ?, ?)",
+            (
+                member_id,
+                resource_id,
+                format_instant(window.start),
+                format_instant(window.end),
+                quantity,
+                format_instant(expiry),
+                actor,
+                stamp,
+                stamp,
+            ),
+        )
+        entry_id = int(cursor.lastrowid or 0)
+        store.audit(
+            actor=actor,
+            action="waitlist.joined",
+            entity="waitlist_entry",
+            entity_id=entry_id,
+            detail={"member_id": member_id, "resource_id": resource_id, "quantity": quantity},
+        )
+        return get_entry(store, entry_id)
