@@ -3,12 +3,12 @@ from datetime import datetime, timezone
 import pytest
 
 from kilnkeeper.bookings import create_booking
-from kilnkeeper.errors import NotFoundError
-from kilnkeeper.members import create_member
-from kilnkeeper.resources import create_resource
+from kilnkeeper.errors import ConflictError, NotFoundError
+from kilnkeeper.members import create_member, set_member_status
+from kilnkeeper.resources import add_maintenance, create_resource
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import Window, format_instant
-from kilnkeeper.waitlist import get_entry, queue_position
+from kilnkeeper.waitlist import get_entry, join_waitlist, queue_position
 
 ACTOR = "front-desk"
 UTC = timezone.utc
@@ -87,3 +87,43 @@ def test_queue_position_counts_earlier_overlapping(
         second = insert_entry(memory_store, studio, "hopper")
     assert queue_position(memory_store, get_entry(memory_store, first)) == 1
     assert queue_position(memory_store, get_entry(memory_store, second)) == 2
+
+
+def join(store: Store, ids: dict[str, int], member: str = "grace") -> object:
+    return join_waitlist(
+        store,
+        member_id=ids[member],
+        resource_id=ids["wheel"],
+        window=Window(at(2, 10), at(2, 12)),
+        actor=ACTOR,
+        now=NOW,
+    )
+
+
+def test_join_when_available_is_refused(memory_store: Store, studio: dict[str, int]) -> None:
+    with pytest.raises(ConflictError, match="book directly"):
+        join(memory_store, studio)
+
+
+def test_join_when_full_and_duplicate_refused(memory_store: Store, studio: dict[str, int]) -> None:
+    book_wheel(memory_store, studio)
+    entry = join(memory_store, studio)
+    assert entry.status == "waiting"  # type: ignore[attr-defined]
+    with pytest.raises(ConflictError) as caught:
+        join(memory_store, studio)
+    assert caught.value.details["entry_id"] == entry.id  # type: ignore[attr-defined]
+
+
+def test_join_when_maintenance_blocked(memory_store: Store, studio: dict[str, int]) -> None:
+    add_maintenance(
+        memory_store, studio["wheel"], Window(at(2, 0), at(3, 0)), reason="motor", actor=ACTOR
+    )
+    entry = join(memory_store, studio)
+    assert entry.status == "waiting"  # type: ignore[attr-defined]
+
+
+def test_join_refuses_unfixable_rules(memory_store: Store, studio: dict[str, int]) -> None:
+    book_wheel(memory_store, studio)
+    set_member_status(memory_store, studio["grace"], "paused", actor=ACTOR)
+    with pytest.raises(ConflictError, match="not active"):
+        join(memory_store, studio)
