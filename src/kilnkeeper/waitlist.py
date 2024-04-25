@@ -20,8 +20,13 @@ from kilnkeeper.booking_rules import (
     maintenance_blockers,
     validate_booking_request,
 )
-from kilnkeeper.errors import ConflictError, ValidationError, require_actor
-from kilnkeeper.query import get_or_404
+from kilnkeeper.errors import (
+    ConflictError,
+    StateTransitionError,
+    ValidationError,
+    require_actor,
+)
+from kilnkeeper.query import ClauseBuilder, get_or_404, page_clause
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import Window, format_instant, now_utc, parse_instant
 
@@ -192,3 +197,73 @@ def join_waitlist(
             detail={"member_id": member_id, "resource_id": resource_id, "quantity": quantity},
         )
         return get_entry(store, entry_id)
+
+
+def list_entries(
+    store: Store,
+    *,
+    member_id: int | None = None,
+    resource_id: int | None = None,
+    status: str | None = None,
+    limit: int | None = None,
+    offset: int = 0,
+) -> list[WaitlistEntry]:
+    builder = ClauseBuilder().eq("member_id", member_id).eq("resource_id", resource_id)
+    builder.choice("status", status, STATUSES)
+    page, page_params = page_clause(limit, offset)
+    sql = f"SELECT * FROM waitlist_entries{builder.where()} ORDER BY created_at, id{page}"
+    rows = store.all(sql, [*builder.params, *page_params])
+    return [_from_row(row) for row in rows]
+
+
+def _set_status(
+    store: Store,
+    entry: WaitlistEntry,
+    status: str,
+    *,
+    actor: str,
+    moment: datetime,
+    offer_expires_at: str | None = None,
+    promoted_booking_id: int | None = None,
+    detail: dict[str, object] | None = None,
+) -> WaitlistEntry:
+    store.execute(
+        "UPDATE waitlist_entries SET status = ?, offer_expires_at = ?,"
+        " promoted_booking_id = ?, updated_at = ? WHERE id = ?",
+        (
+            status,
+            offer_expires_at,
+            promoted_booking_id,
+            format_instant(moment),
+            entry.id,
+        ),
+    )
+    store.audit(
+        actor=actor,
+        action=f"waitlist.{status if status != 'promoted' else 'claimed'}",
+        entity="waitlist_entry",
+        entity_id=entry.id,
+        detail={
+            "member_id": entry.member_id,
+            "resource_id": entry.resource_id,
+            "from": entry.status,
+            **(detail or {}),
+        },
+    )
+    return get_entry(store, entry.id)
+
+
+def cancel_entry(
+    store: Store, entry_id: int, *, actor: str, now: datetime | None = None
+) -> WaitlistEntry:
+    """Cancel a waiting or offered entry; promotion re-scan is separate."""
+    actor = require_actor(actor)
+    moment = now or now_utc()
+    with store.transaction():
+        entry = get_entry(store, entry_id)
+        if entry.status not in LIVE_STATUSES:
+            raise StateTransitionError(
+                f"a {entry.status} waitlist entry cannot be cancelled",
+                details={"entry_id": entry_id, "status": entry.status},
+            )
+        return _set_status(store, entry, "cancelled", actor=actor, moment=moment)
