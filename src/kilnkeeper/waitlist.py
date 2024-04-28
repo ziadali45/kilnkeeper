@@ -352,3 +352,63 @@ def promote_waitlist(
                 break
             if not progressed:
                 return offered
+
+
+def expire_waitlist(
+    store: Store,
+    *,
+    actor: str,
+    now: datetime | None = None,
+    resource_id: int | None = None,
+) -> list[WaitlistEntry]:
+    """Expire stale entries, then re-scan affected resources.
+
+    Waiting entries past their expiry or window start expire; offered
+    entries past their claim deadline expire (they had their turn).
+    Idempotent: a second sweep at the same instant changes nothing.
+    """
+    actor = require_actor(actor)
+    moment = now or now_utc()
+    expired: list[WaitlistEntry] = []
+    affected: set[int] = set()
+    with store.transaction():
+        builder = ClauseBuilder().eq("resource_id", resource_id)
+        builder.raw("status IN ('waiting', 'offered')")
+        rows = store.all(
+            f"SELECT * FROM waitlist_entries{builder.where()} ORDER BY created_at, id",
+            builder.params,
+        )
+        for row in rows:
+            entry = _from_row(row)
+            stale = (
+                entry.window.start <= moment
+                or parse_instant(entry.expires_at) <= moment
+                or (
+                    entry.offer_expires_at is not None
+                    and parse_instant(entry.offer_expires_at) <= moment
+                )
+            )
+            if stale:
+                expired.append(_set_status(store, entry, "expired", actor=actor, moment=moment))
+                affected.add(entry.resource_id)
+        for affected_id in sorted(affected):
+            promote_waitlist(store, affected_id, actor=actor, now=moment)
+    return expired
+
+
+def decline_entry(
+    store: Store, entry_id: int, *, actor: str, now: datetime | None = None
+) -> WaitlistEntry:
+    """Decline an offer; the freed hold is re-offered in the same transaction."""
+    actor = require_actor(actor)
+    moment = now or now_utc()
+    with store.transaction():
+        entry = get_entry(store, entry_id)
+        if entry.status != "offered":
+            raise StateTransitionError(
+                f"a {entry.status} waitlist entry cannot be declined",
+                details={"entry_id": entry_id, "status": entry.status},
+            )
+        declined = _set_status(store, entry, "declined", actor=actor, moment=moment)
+        promote_waitlist(store, entry.resource_id, actor=actor, now=moment)
+        return declined
