@@ -259,7 +259,7 @@ def _set_status(
 def cancel_entry(
     store: Store, entry_id: int, *, actor: str, now: datetime | None = None
 ) -> WaitlistEntry:
-    """Cancel a waiting or offered entry; promotion re-scan is separate."""
+    """Cancel a waiting or offered entry and re-scan for promotion."""
     actor = require_actor(actor)
     moment = now or now_utc()
     with store.transaction():
@@ -269,7 +269,10 @@ def cancel_entry(
                 f"a {entry.status} waitlist entry cannot be cancelled",
                 details={"entry_id": entry_id, "status": entry.status},
             )
-        return _set_status(store, entry, "cancelled", actor=actor, moment=moment)
+        cancelled = _set_status(store, entry, "cancelled", actor=actor, moment=moment)
+        if entry.status == "offered":
+            promote_waitlist(store, entry.resource_id, actor=actor, now=moment)
+        return cancelled
 
 
 def _fits_now(store: Store, entry: WaitlistEntry, moment: datetime) -> bool:
