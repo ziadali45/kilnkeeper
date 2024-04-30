@@ -43,6 +43,7 @@ from kilnkeeper.memberships import coverage
 from kilnkeeper.query import ClauseBuilder, get_or_404, page_clause
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import Window, format_instant, now_utc, parse_instant
+from kilnkeeper.waitlist import expire_waitlist, promote_waitlist
 
 STATUSES = ("confirmed", "cancelled", "completed", "no_show")
 LATE_CANCEL_WINDOW = timedelta(hours=24)
@@ -265,13 +266,23 @@ def cancel_booking(
                 source_type="booking",
                 source_id=booking_id,
             )
+        # Freed capacity is offered to the waitlist in the same
+        # transaction, after expiring stale entries for this resource.
+        expire_waitlist(store, actor=actor, now=moment, resource_id=booking.resource_id)
+        promote_waitlist(store, booking.resource_id, actor=actor, now=moment)
         return get_booking(store, booking_id)
 
 
 def complete_booking(
-    store: Store, booking_id: int, *, actor: str, no_show: bool = False
+    store: Store,
+    booking_id: int,
+    *,
+    actor: str,
+    no_show: bool = False,
+    now: datetime | None = None,
 ) -> Booking:
     actor = require_actor(actor)
+    moment = now or now_utc()
     with store.transaction():
         booking = get_booking(store, booking_id)
         if booking.status != "confirmed":
@@ -279,7 +290,7 @@ def complete_booking(
         status = "no_show" if no_show else "completed"
         store.execute(
             "UPDATE bookings SET status = ?, updated_at = ? WHERE id = ?",
-            (status, format_instant(now_utc()), booking_id),
+            (status, format_instant(moment), booking_id),
         )
         # A no-show forfeits covered minutes exactly like a late cancel:
         # the included time was held for the member.
@@ -293,6 +304,10 @@ def complete_booking(
                 "allowance_forfeited": bool(no_show and booking.covered_minutes > 0),
             },
         )
+        # Early release of a future window offers it to the waitlist.
+        if booking.window.start > moment:
+            expire_waitlist(store, actor=actor, now=moment, resource_id=booking.resource_id)
+            promote_waitlist(store, booking.resource_id, actor=actor, now=moment)
         return get_booking(store, booking_id)
 
 
