@@ -45,6 +45,9 @@ documented in the command reference; a healthy run is silent.
 - `member add|list|show|status` — studio members.
 - `resource add|list` — wheels, kilns, shelves, tables, rooms.
 - `booking create|list|show|cancel|complete` — conflict-checked bookings.
+- `waitlist join|list|show|claim|decline|cancel|sweep|promote` —
+  offer-and-claim queue for full resources; freed capacity is offered
+  to the first fitting entry and held for its claim window.
 - `piece create|list|show|transition|history|counts` — clay piece lifecycle.
 - `program create|list` — bisque and glaze firing programs.
 - `load plan|list|show|items|add-piece|remove-piece|start|cool|unload|cancel`

@@ -115,6 +115,38 @@ have no CLI commands yet.
   released on an early cancel and forfeited on a late one.
 - `booking complete BOOKING_ID [--no-show] --actor ACTOR` — mark a
   confirmed booking completed or no-show (no-show forfeits allowance).
+  Cancelling or early-completing a future booking offers the freed
+  capacity to the waitlist in the same transaction.
+
+## `waitlist`
+
+Offer-and-claim queue for full resources. Promotion offers the slot to
+the first fitting entry (FIFO with fit-skipping, recorded in the audit
+log) and holds its quantity against capacity for a 4-hour claim window
+capped at the window start. There are no notifications: offered
+entries surface via `waitlist list --status offered` and the desk
+contacts the member. Queue `position` is indicative, not a promise,
+because fit-skipping may offer a later entry first.
+
+- `waitlist join --member ID --resource ID --start ISO --end ISO
+  [--quantity N] [--expires ISO] --actor ACTOR` — join only when the
+  booking is blocked by capacity or maintenance; if capacity is
+  available the join is refused (exit 1) and the member should book
+  directly. One live entry per member/resource/window/quantity.
+- `waitlist list [--member ID] [--resource ID] [--status STATUS]` —
+  list entries with indicative queue positions.
+- `waitlist show ENTRY_ID` — one entry.
+- `waitlist claim ENTRY_ID --actor ACTOR` — claim an offer; every
+  booking rule is re-validated and the booking and charge are created
+  exactly once. A failed claim returns the entry to waiting.
+- `waitlist decline ENTRY_ID --actor ACTOR` — decline an offer; the
+  slot is re-offered immediately.
+- `waitlist cancel ENTRY_ID --actor ACTOR` — cancel a waiting or
+  offered entry.
+- `waitlist sweep [--resource ID] --actor ACTOR` — expire stale
+  waiting/offered entries and re-offer freed holds. Idempotent.
+- `waitlist promote --resource ID --actor ACTOR` — run a promotion
+  scan manually; returns the entries offered.
 
 ## `piece`
 
