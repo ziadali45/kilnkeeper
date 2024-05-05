@@ -6,6 +6,19 @@ source of truth and packaging reads it from there.
 
 ## Unreleased
 
+## 0.9.0 — 2026-12-27
+
+- Waitlist for full resources, offer-and-claim: joining is refused
+  when capacity is available (book directly) and allowed when blocked
+  by capacity or maintenance; promotion is FIFO with fit-skipping
+  recorded in the audit log; an offer holds its quantity against
+  capacity for a 4-hour claim window capped at the window start;
+  claiming re-validates every booking rule and charges exactly once;
+  decline, cancel and expiry re-offer immediately; booking
+  cancellation and early release trigger promotion in the same
+  transaction. Shared booking rules were extracted into
+  `booking_rules` so bookings and waitlist obey one rule set.
+
 ## 0.8.0 — 2026-12-27
 
 - Observability: environment configuration with flag-over-env
