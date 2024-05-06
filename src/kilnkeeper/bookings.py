@@ -30,24 +30,22 @@ from datetime import datetime, timedelta
 
 from kilnkeeper.allowance import consume_allowance, release_allowance
 from kilnkeeper.billing import create_charge, find_source_charge, void_charge
-from kilnkeeper.errors import ConflictError, ValidationError, require_actor
-from kilnkeeper.members import get_member
+from kilnkeeper.booking_rules import (
+    capacity_peak,
+    check_kiln_loads,
+    maintenance_blockers,
+    price_for,
+    price_for_minutes,
+    validate_booking_request,
+)
+from kilnkeeper.errors import ConflictError, require_actor
 from kilnkeeper.memberships import coverage
 from kilnkeeper.query import ClauseBuilder, get_or_404, page_clause
-from kilnkeeper.resources import Resource, get_resource, maintenance_overlapping
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import Window, format_instant, now_utc, parse_instant
+from kilnkeeper.waitlist import expire_waitlist, promote_waitlist
 
 STATUSES = ("confirmed", "cancelled", "completed", "no_show")
-HANDS_ON_KINDS = ("wheel", "table", "room")
-MAX_MINUTES = {
-    "wheel": 4 * 60,
-    "table": 8 * 60,
-    "room": 12 * 60,
-    "kiln": 72 * 60,
-    "shelf": 90 * 24 * 60,
-}
-MIN_MINUTES = 15
 LATE_CANCEL_WINDOW = timedelta(hours=24)
 
 
@@ -107,94 +105,6 @@ def get_booking(store: Store, booking_id: int) -> Booking:
     return _from_row(get_or_404(store, "booking", booking_id))
 
 
-def price_for_minutes(hourly_rate_cents: int, minutes: int, quantity: int) -> int:
-    """Hourly rate prorated per minute per unit, rounded half-up."""
-    numerator = hourly_rate_cents * minutes * quantity
-    return (numerator + 30) // 60
-
-
-def price_for(resource: Resource, window: Window, quantity: int) -> int:
-    return price_for_minutes(resource.hourly_rate_cents, window.minutes, quantity)
-
-
-def _confirmed_overlapping(store: Store, resource: Resource, window: Window) -> list[Booking]:
-    buffered = resource.buffered(window)
-    reach = timedelta(minutes=resource.setup_minutes + resource.cleanup_minutes)
-    rows = store.all(
-        "SELECT * FROM bookings WHERE resource_id = ? AND status = 'confirmed'"
-        " AND starts_at < ? AND ? < ends_at ORDER BY starts_at, id",
-        (
-            resource.id,
-            format_instant(buffered.end + reach),
-            format_instant(buffered.start - reach),
-        ),
-    )
-    bookings = [_from_row(row) for row in rows]
-    return [b for b in bookings if resource.buffered(b.window).overlaps(buffered)]
-
-
-def peak_usage(bookings: list[Booking], resource: Resource, window: Window) -> int:
-    """Maximum concurrent quantity inside ``window`` (buffers included)."""
-    buffered = resource.buffered(window)
-    events: list[tuple[datetime, int]] = []
-    for booking in bookings:
-        span = resource.buffered(booking.window).intersection(buffered)
-        if span is None:
-            continue
-        events.append((span.start, booking.quantity))
-        events.append((span.end, -booking.quantity))
-    # Ends sort before starts at the same instant: half-open windows.
-    events.sort(key=lambda event: (event[0], event[1]))
-    peak = 0
-    running = 0
-    for _instant, delta in events:
-        running += delta
-        peak = max(peak, running)
-    return peak
-
-
-def _check_member_hands_on(
-    store: Store, member_id: int, resource: Resource, window: Window
-) -> None:
-    if resource.kind not in HANDS_ON_KINDS:
-        return
-    rows = store.all(
-        "SELECT b.*, r.kind AS kind FROM bookings b JOIN resources r ON r.id = b.resource_id"
-        " WHERE b.member_id = ? AND b.status = 'confirmed'"
-        " AND b.starts_at < ? AND ? < b.ends_at",
-        (member_id, format_instant(window.end), format_instant(window.start)),
-    )
-    for row in rows:
-        if str(row["kind"]) in HANDS_ON_KINDS:
-            raise ConflictError(
-                "member already holds a hands-on booking in that window",
-                details={"booking_id": int(row["id"])},
-            )
-
-
-def _check_kiln_loads(store: Store, resource: Resource, window: Window) -> None:
-    """A kiln under a planned/firing/cooling load cannot also be booked."""
-    if resource.kind != "kiln":
-        return
-    buffered = resource.buffered(window)
-    reach = timedelta(minutes=resource.setup_minutes + resource.cleanup_minutes)
-    rows = store.all(
-        "SELECT id, starts_at, ends_at FROM kiln_loads WHERE kiln_resource_id = ?"
-        " AND state IN ('planned', 'firing', 'cooling')"
-        " AND starts_at < ? AND ? < ends_at ORDER BY starts_at, id",
-        (resource.id, format_instant(buffered.end + reach), format_instant(buffered.start - reach)),
-    )
-    for row in rows:
-        load_window = Window(
-            parse_instant(str(row["starts_at"])), parse_instant(str(row["ends_at"]))
-        )
-        if resource.buffered(load_window).overlaps(buffered):
-            raise ConflictError(
-                "kiln already has a firing load in that window",
-                details={"load_id": int(row["id"])},
-            )
-
-
 def create_booking(
     store: Store,
     *,
@@ -204,46 +114,32 @@ def create_booking(
     actor: str,
     quantity: int = 1,
     now: datetime | None = None,
+    exclude_waitlist_entry_id: int | None = None,
 ) -> Booking:
     actor = require_actor(actor)
     moment = now or now_utc()
-    if window.start < moment:
-        raise ValidationError("a booking cannot start in the past")
-    if window.minutes < MIN_MINUTES:
-        raise ValidationError(f"a booking must last at least {MIN_MINUTES} minutes")
-    if quantity < 1:
-        raise ValidationError("quantity must be at least 1")
     with store.transaction():
-        member = get_member(store, member_id)
-        if member.status != "active":
-            raise ConflictError(f"member {member_id} is {member.status}, not active")
-        resource = get_resource(store, resource_id)
-        if not resource.is_bookable:
-            raise ConflictError(f"resource {resource_id} is {resource.status}")
-        if window.minutes > MAX_MINUTES[resource.kind]:
-            raise ValidationError(
-                f"a {resource.kind} booking may last at most {MAX_MINUTES[resource.kind]} minutes"
-            )
-        if quantity > resource.capacity:
-            raise ConflictError(
-                f"quantity {quantity} exceeds capacity {resource.capacity}",
-                details={"capacity": resource.capacity},
-            )
-        blocked = maintenance_overlapping(store, resource_id, resource.buffered(window))
+        _member, resource = validate_booking_request(
+            store,
+            member_id=member_id,
+            resource_id=resource_id,
+            window=window,
+            quantity=quantity,
+            moment=moment,
+        )
+        blocked = maintenance_blockers(store, resource, window)
         if blocked:
             raise ConflictError(
                 "resource is under maintenance in that window",
                 details={"maintenance_id": blocked[0].id, "reason": blocked[0].reason},
             )
-        existing = _confirmed_overlapping(store, resource, window)
-        peak = peak_usage(existing, resource, window)
+        peak = capacity_peak(store, resource, window, exclude_entry_id=exclude_waitlist_entry_id)
         if peak + quantity > resource.capacity:
             raise ConflictError(
                 "resource capacity is exhausted in that window",
                 details={"capacity": resource.capacity, "peak_usage": peak},
             )
-        _check_kiln_loads(store, resource, window)
-        _check_member_hands_on(store, member_id, resource, window)
+        check_kiln_loads(store, resource, window)
         gross_price = price_for(resource, window, quantity)
         period = None
         covered_minutes = 0
@@ -370,13 +266,23 @@ def cancel_booking(
                 source_type="booking",
                 source_id=booking_id,
             )
+        # Freed capacity is offered to the waitlist in the same
+        # transaction, after expiring stale entries for this resource.
+        expire_waitlist(store, actor=actor, now=moment, resource_id=booking.resource_id)
+        promote_waitlist(store, booking.resource_id, actor=actor, now=moment)
         return get_booking(store, booking_id)
 
 
 def complete_booking(
-    store: Store, booking_id: int, *, actor: str, no_show: bool = False
+    store: Store,
+    booking_id: int,
+    *,
+    actor: str,
+    no_show: bool = False,
+    now: datetime | None = None,
 ) -> Booking:
     actor = require_actor(actor)
+    moment = now or now_utc()
     with store.transaction():
         booking = get_booking(store, booking_id)
         if booking.status != "confirmed":
@@ -384,7 +290,7 @@ def complete_booking(
         status = "no_show" if no_show else "completed"
         store.execute(
             "UPDATE bookings SET status = ?, updated_at = ? WHERE id = ?",
-            (status, format_instant(now_utc()), booking_id),
+            (status, format_instant(moment), booking_id),
         )
         # A no-show forfeits covered minutes exactly like a late cancel:
         # the included time was held for the member.
@@ -398,6 +304,10 @@ def complete_booking(
                 "allowance_forfeited": bool(no_show and booking.covered_minutes > 0),
             },
         )
+        # Early release of a future window offers it to the waitlist.
+        if booking.window.start > moment:
+            expire_waitlist(store, actor=actor, now=moment, resource_id=booking.resource_id)
+            promote_waitlist(store, booking.resource_id, actor=actor, now=moment)
         return get_booking(store, booking_id)
 
 

@@ -28,6 +28,7 @@ from kilnkeeper.cli import (
     membership_cmds,
     piece_cmds,
     resource_cmds,
+    waitlist_cmds,
 )
 from kilnkeeper.cli.common import HandlerMap
 from kilnkeeper.config import resolve_config
@@ -48,6 +49,7 @@ _COMMAND_MODULES = (
     billing_cmds,
     membership_cmds,
     glaze_cmds,
+    waitlist_cmds,
 )
 _SUBCOMMAND_ATTRS = (
     "member_command",
@@ -61,6 +63,7 @@ _SUBCOMMAND_ATTRS = (
     "membership_command",
     "material_command",
     "glaze_command",
+    "waitlist_command",
 )
 
 
