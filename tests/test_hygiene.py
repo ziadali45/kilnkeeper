@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import subprocess
 from pathlib import Path
 
@@ -36,6 +37,30 @@ def test_no_internal_notes_tracked() -> None:
         for path in tracked_files()
         if Path(path).name in FORBIDDEN_NAMES or path.endswith(FORBIDDEN_SUFFIXES)
     ]
+    assert offenders == []
+
+
+SECRET_PATTERNS = (
+    re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"),
+    re.compile(r"\bsk-[A-Za-z0-9_-]{20,}\b"),
+    re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
+    re.compile(r"\bghp_[A-Za-z0-9]{30,}\b"),
+)
+
+
+def test_no_secret_patterns_tracked() -> None:
+    """CI fails if a commit ever adds an obvious credential pattern."""
+    root = Path(__file__).resolve().parent.parent
+    offenders: list[str] = []
+    for path in tracked_files():
+        if path == "tests/test_hygiene.py":
+            continue
+        try:
+            text = (root / path).read_text(encoding="utf-8")
+        except (UnicodeDecodeError, OSError):
+            continue
+        if any(pattern.search(text) for pattern in SECRET_PATTERNS):
+            offenders.append(path)
     assert offenders == []
 
 
