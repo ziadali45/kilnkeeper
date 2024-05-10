@@ -33,6 +33,7 @@ _ENTITIES: dict[str, tuple[str, str]] = {
     "glaze batch": ("glaze_batches", "batch_id"),
     "glaze application": ("glaze_applications", "application_id"),
     "waitlist entry": ("waitlist_entries", "entry_id"),
+    "booking series": ("booking_series", "series_id"),
 }
 
 _COLUMNS = frozenset(

@@ -64,6 +64,8 @@ class Booking:
     cancellation_fee_cents: int
     cancelled_at: str | None
     created_by: str
+    series_id: int | None = None
+    occurrence_date: str | None = None
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -80,6 +82,8 @@ class Booking:
             "cancellation_fee_cents": self.cancellation_fee_cents,
             "cancelled_at": self.cancelled_at,
             "created_by": self.created_by,
+            "series_id": self.series_id,
+            "occurrence_date": self.occurrence_date,
         }
 
 
@@ -98,6 +102,8 @@ def _from_row(row: sqlite3.Row) -> Booking:
         cancellation_fee_cents=int(row["cancellation_fee_cents"]),
         cancelled_at=row["cancelled_at"],
         created_by=str(row["created_by"]),
+        series_id=row["series_id"],
+        occurrence_date=row["occurrence_date"],
     )
 
 
@@ -115,6 +121,8 @@ def create_booking(
     quantity: int = 1,
     now: datetime | None = None,
     exclude_waitlist_entry_id: int | None = None,
+    series_id: int | None = None,
+    occurrence_date: str | None = None,
 ) -> Booking:
     actor = require_actor(actor)
     moment = now or now_utc()
@@ -158,8 +166,8 @@ def create_booking(
         cursor = store.execute(
             "INSERT INTO bookings (member_id, resource_id, starts_at, ends_at, quantity,"
             " status, price_cents, gross_price_cents, covered_minutes, membership_period_id,"
-            " created_by, created_at, updated_at)"
-            " VALUES (?, ?, ?, ?, ?, 'confirmed', ?, ?, ?, ?, ?, ?, ?)",
+            " created_by, created_at, updated_at, series_id, occurrence_date)"
+            " VALUES (?, ?, ?, ?, ?, 'confirmed', ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 member_id,
                 resource_id,
@@ -173,6 +181,8 @@ def create_booking(
                 actor,
                 stamp,
                 stamp,
+                series_id,
+                occurrence_date,
             ),
         )
         booking_id = int(cursor.lastrowid or 0)
