@@ -111,6 +111,11 @@ def get_booking(store: Store, booking_id: int) -> Booking:
     return _from_row(get_or_404(store, "booking", booking_id))
 
 
+def booking_from_row(row: sqlite3.Row) -> Booking:
+    """Map a bookings row; shared by series occurrence listing."""
+    return _from_row(row)
+
+
 def create_booking(
     store: Store,
     *,
