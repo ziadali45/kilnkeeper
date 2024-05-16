@@ -230,7 +230,12 @@ def create_booking(
 
 
 def cancel_booking(
-    store: Store, booking_id: int, *, actor: str, now: datetime | None = None
+    store: Store,
+    booking_id: int,
+    *,
+    actor: str,
+    now: datetime | None = None,
+    record_series_exception: bool = True,
 ) -> Booking:
     actor = require_actor(actor)
     moment = now or now_utc()
@@ -280,6 +285,20 @@ def cancel_booking(
                 actor=actor,
                 source_type="booking",
                 source_id=booking_id,
+            )
+        if record_series_exception and booking.series_id is not None:
+            # Cancelling one occurrence directly is a skip of the series.
+            store.execute(
+                "INSERT OR IGNORE INTO booking_series_exceptions"
+                " (series_id, occurrence_date, kind, booking_id, created_by, created_at)"
+                " VALUES (?, ?, 'skip', ?, ?, ?)",
+                (
+                    booking.series_id,
+                    booking.occurrence_date,
+                    booking_id,
+                    actor,
+                    format_instant(moment),
+                ),
             )
         # Freed capacity is offered to the waitlist in the same
         # transaction, after expiring stale entries for this resource.

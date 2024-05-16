@@ -182,7 +182,13 @@ def skip_occurrence(
         _check_no_exception(store, series_id, occurrence_date)
         booking = _occurrence(store, series_id, occurrence_date)
         if booking.status == "confirmed":
-            cancelled = cancel_booking(store, booking.id, actor=actor, now=moment)
+            cancelled = cancel_booking(
+                store,
+                booking.id,
+                actor=actor,
+                now=moment,
+                record_series_exception=False,
+            )
             if waive_fee:
                 _waive_cancellation_fee(store, cancelled, actor=actor)
         return _record_exception(
@@ -217,7 +223,13 @@ def move_occurrence(
                 "only a future confirmed occurrence can be moved",
                 details={"booking_id": booking.id, "status": booking.status},
             )
-        cancelled = cancel_booking(store, booking.id, actor=actor, now=moment)
+        cancelled = cancel_booking(
+            store,
+            booking.id,
+            actor=actor,
+            now=moment,
+            record_series_exception=False,
+        )
         _waive_cancellation_fee(store, cancelled, actor=actor)
         replacement = create_booking(
             store,
@@ -258,7 +270,13 @@ def cancel_series(
         cancelled_ids: list[int] = []
         for booking in series_bookings(store, series_id):
             if booking.status == "confirmed" and booking.window.start > moment:
-                cancelled = cancel_booking(store, booking.id, actor=actor, now=moment)
+                cancelled = cancel_booking(
+                    store,
+                    booking.id,
+                    actor=actor,
+                    now=moment,
+                    record_series_exception=False,
+                )
                 if waive_fees:
                     _waive_cancellation_fee(store, cancelled, actor=actor)
                 cancelled_ids.append(booking.id)
