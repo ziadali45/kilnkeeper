@@ -52,6 +52,24 @@ def _local_instant(zone: ZoneInfo, naive: datetime) -> datetime:
     return aware
 
 
+def validate_typed_anchor(typed_start: datetime, timezone_name: str) -> None:
+    """Refuse a typed wall time whose offset disagrees with the named zone.
+
+    The domain anchors on an instant; this guards the CLI boundary where
+    the user typed both a wall time and an offset: "10:00+01:00 in
+    Europe/Berlin" in May is a mistake, not a 09:00 UTC booking.
+    """
+    if typed_start.tzinfo is None:
+        raise ValidationError("first occurrence start must carry a timezone offset")
+    zone = load_timezone(timezone_name)
+    naive = typed_start.replace(tzinfo=None)
+    if _local_instant(zone, naive).utcoffset() != typed_start.utcoffset():
+        raise ValidationError(
+            "first start offset does not agree with the named timezone on that date",
+            details={"timezone": timezone_name, "date": naive.date().isoformat()},
+        )
+
+
 def expand_series(
     first_start: datetime,
     *,
@@ -71,14 +89,7 @@ def expand_series(
         raise ValidationError("series duration must be at least 15 minutes")
     zone = load_timezone(timezone_name)
     first_local = first_start.astimezone(zone)
-    # The anchor's offset must agree with the named zone on that date:
-    # catching "typed Z but meant local" is the point of naming a zone.
     naive_first = first_local.replace(tzinfo=None)
-    if _local_instant(zone, naive_first).utcoffset() != first_local.utcoffset():
-        raise ValidationError(
-            "first start offset does not agree with the named timezone on that date",
-            details={"timezone": timezone_name},
-        )
     occurrences: list[Occurrence] = []
     for index in range(count):
         naive = naive_first + timedelta(weeks=interval_weeks * index)
