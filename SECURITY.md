@@ -37,6 +37,12 @@ itself:
 - **No secrets are stored.** Kilnkeeper holds no passwords, tokens or
   payment credentials. Member emails and balances are the most sensitive
   data present, which is why the file-permission boundary above matters.
+  Logs follow the same rule: structured log events carry ids, codes and
+  counts from a fixed allowlist, never emails, names, notes or amounts,
+  so a log file is safe to attach to a support request. Backups are
+  copies of the database and inherit its sensitivity: keep them at
+  `0600`, store them where the database itself would be allowed, and
+  treat the audit trail inside them as member data.
 - **Dependencies:** the runtime has no third-party dependencies. The dev
   toolchain is pinned in `uv.lock`, installed in CI from the lockfile
   only, audited with `pip-audit`, and kept current by Dependabot.

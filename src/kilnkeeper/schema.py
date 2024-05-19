@@ -532,4 +532,50 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
         " ON waitlist_entries (member_id, resource_id, starts_at, ends_at, quantity)"
         " WHERE status IN ('waiting', 'offered')",
     ),
+    # 16: recurring booking series. Occurrences are materialised booking
+    # rows; the series row stores the narrow weekly rule that made them.
+    (
+        """
+        CREATE TABLE booking_series (
+            id INTEGER PRIMARY KEY,
+            member_id INTEGER NOT NULL REFERENCES members(id),
+            resource_id INTEGER NOT NULL REFERENCES resources(id),
+            quantity INTEGER NOT NULL DEFAULT 1 CHECK (quantity >= 1),
+            timezone TEXT NOT NULL,
+            first_starts_at TEXT NOT NULL,
+            duration_minutes INTEGER NOT NULL CHECK (duration_minutes >= 15),
+            interval_weeks INTEGER NOT NULL DEFAULT 1
+                CHECK (interval_weeks BETWEEN 1 AND 4),
+            occurrence_count INTEGER NOT NULL
+                CHECK (occurrence_count BETWEEN 1 AND 52),
+            status TEXT NOT NULL DEFAULT 'active'
+                CHECK (status IN ('active', 'cancelled', 'completed')),
+            request_id TEXT UNIQUE,
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """,
+        """
+        CREATE TABLE booking_series_exceptions (
+            id INTEGER PRIMARY KEY,
+            series_id INTEGER NOT NULL REFERENCES booking_series(id),
+            occurrence_date TEXT NOT NULL,
+            kind TEXT NOT NULL CHECK (kind IN ('skip', 'move')),
+            new_starts_at TEXT,
+            new_ends_at TEXT,
+            booking_id INTEGER REFERENCES bookings(id),
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            UNIQUE (series_id, occurrence_date),
+            CHECK ((kind = 'move') = (new_starts_at IS NOT NULL)),
+            CHECK (new_ends_at IS NULL OR new_ends_at > new_starts_at)
+        )
+        """,
+        "ALTER TABLE bookings ADD COLUMN series_id INTEGER REFERENCES booking_series(id)",
+        "ALTER TABLE bookings ADD COLUMN occurrence_date TEXT",
+        "CREATE UNIQUE INDEX bookings_series_occurrence_idx"
+        " ON bookings (series_id, occurrence_date) WHERE series_id IS NOT NULL",
+        "CREATE INDEX booking_series_member_idx ON booking_series (member_id, status, id)",
+    ),
 )

@@ -48,6 +48,9 @@ documented in the command reference; a healthy run is silent.
 - `waitlist join|list|show|claim|decline|cancel|sweep|promote` —
   offer-and-claim queue for full resources; freed capacity is offered
   to the first fitting entry and held for its claim window.
+- `series create|list|show|skip|move|cancel` — weekly recurring
+  bookings in a named timezone, materialised as real bookings with
+  per-occurrence exceptions.
 - `piece create|list|show|transition|history|counts` — clay piece lifecycle.
 - `program create|list` — bisque and glaze firing programs.
 - `load plan|list|show|items|add-piece|remove-piece|start|cool|unload|cancel`

@@ -6,6 +6,21 @@ source of truth and packaging reads it from there.
 
 ## Unreleased
 
+## 0.10.0 — 2026-12-27
+
+- Recurring weekly booking series in a named IANA timezone: wall-clock
+  time is preserved across daylight-saving transitions, nonexistent
+  local times and offset/timezone mismatches are refused, and every
+  occurrence is a real booking created through the normal rules.
+  Creation is all-or-nothing by default (the failing date is named);
+  `--allow-partial` creates what fits, reports skipped dates, records
+  skip exceptions and exits 1. `--request-id` makes creation safely
+  retryable. Per-occurrence skip (normal fee policy, optionally
+  waived) and fee-free atomic move are recorded as exceptions;
+  cancelling an occurrence directly records a skip; cancelling a
+  series touches only future occurrences. A tracked-tree secret-pattern
+  guard now runs in CI.
+
 ## 0.9.0 — 2026-12-27
 
 - Waitlist for full resources, offer-and-claim: joining is refused

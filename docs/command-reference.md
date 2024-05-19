@@ -148,6 +148,34 @@ because fit-skipping may offer a later entry first.
 - `waitlist promote --resource ID --actor ACTOR` — run a promotion
   scan manually; returns the entries offered.
 
+## `series`
+
+Weekly recurring bookings. Every occurrence is a real booking created
+through the normal rules in a named IANA timezone, so wall-clock time
+survives daylight-saving changes; a nonexistent local time is refused
+with its date. Creation is all-or-nothing unless `--allow-partial` is
+given, in which case skipped dates are reported, recorded as skip
+exceptions, and the command exits 1.
+
+- `series create --member ID --resource ID --start ISO --end ISO
+  --timezone ZONE (--count N | --until DATE) [--interval-weeks N]
+  [--quantity N] [--request-id KEY] [--allow-partial] --actor ACTOR` —
+  create 1–52 occurrences every 1–4 weeks. A repeated `--request-id`
+  with the same parameters returns the existing series.
+- `series list [--member ID] [--resource ID] [--status STATUS]` —
+  list series; an active series with no future occurrence reads as
+  `completed`.
+- `series show SERIES_ID` — the series with its occurrence bookings
+  and exceptions.
+- `series skip SERIES_ID --date DATE [--waive-fee] --actor ACTOR` —
+  skip one occurrence under the normal cancellation-fee policy.
+  Cancelling an occurrence booking directly records the same skip.
+- `series move SERIES_ID --date DATE --start ISO --end ISO
+  --actor ACTOR` — move one future occurrence fee-free; if the
+  replacement cannot be created, nothing changes.
+- `series cancel SERIES_ID [--waive-fees] --actor ACTOR` — cancel
+  future confirmed occurrences; history and charges stay intact.
+
 ## `piece`
 
 - `piece create --member ID --title TITLE --clay-body BODY

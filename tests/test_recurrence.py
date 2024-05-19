@@ -1,0 +1,80 @@
+from datetime import datetime, timezone
+
+import pytest
+
+from kilnkeeper.errors import ValidationError
+from kilnkeeper.recurrence import count_until, expand_series
+
+UTC = timezone.utc
+# Europe/Berlin springs forward 2027-03-28, falls back 2027-10-31.
+BERLIN = "Europe/Berlin"
+
+
+def test_wall_time_preserved_across_spring_forward() -> None:
+    # Mondays 10:00 Berlin: 2027-03-22 is CET (UTC+1), 2027-03-29 CEST (UTC+2).
+    first = datetime(2027, 3, 22, 9, 0, tzinfo=UTC)
+    occurrences = expand_series(
+        first, timezone_name=BERLIN, interval_weeks=1, count=3, duration_minutes=120
+    )
+    starts = [o.window.start for o in occurrences]
+    assert starts == [
+        datetime(2027, 3, 22, 9, 0, tzinfo=UTC),
+        datetime(2027, 3, 29, 8, 0, tzinfo=UTC),
+        datetime(2027, 4, 5, 8, 0, tzinfo=UTC),
+    ]
+    assert [o.local_date for o in occurrences] == ["2027-03-22", "2027-03-29", "2027-04-05"]
+    assert all(o.window.minutes == 120 for o in occurrences)
+
+
+def test_wall_time_preserved_across_fall_back() -> None:
+    first = datetime(2027, 10, 25, 8, 0, tzinfo=UTC)  # 10:00 CEST
+    occurrences = expand_series(
+        first, timezone_name=BERLIN, interval_weeks=1, count=2, duration_minutes=60
+    )
+    assert occurrences[1].window.start == datetime(2027, 11, 1, 9, 0, tzinfo=UTC)
+
+
+def test_nonexistent_local_time_refused() -> None:
+    # Sundays 02:30 Berlin; 2027-03-28 02:30 does not exist.
+    first = datetime(2027, 3, 21, 1, 30, tzinfo=UTC)
+    with pytest.raises(ValidationError) as caught:
+        expand_series(first, timezone_name=BERLIN, interval_weeks=1, count=2, duration_minutes=60)
+    assert caught.value.details["date"] == "2027-03-28"
+
+
+def test_unknown_timezone_and_bounds_refused() -> None:
+    first = datetime(2027, 3, 22, 9, 0, tzinfo=UTC)
+    with pytest.raises(ValidationError):
+        expand_series(
+            first, timezone_name="Mars/Olympus", interval_weeks=1, count=1, duration_minutes=60
+        )
+    with pytest.raises(ValidationError):
+        expand_series(first, timezone_name=BERLIN, interval_weeks=5, count=1, duration_minutes=60)
+    with pytest.raises(ValidationError):
+        expand_series(first, timezone_name=BERLIN, interval_weeks=1, count=53, duration_minutes=60)
+
+
+def test_interval_weeks_and_count_until() -> None:
+    first = datetime(2027, 3, 22, 9, 0, tzinfo=UTC)
+    occurrences = expand_series(
+        first, timezone_name=BERLIN, interval_weeks=2, count=3, duration_minutes=90
+    )
+    assert [o.local_date for o in occurrences] == ["2027-03-22", "2027-04-05", "2027-04-19"]
+    assert (
+        count_until(
+            first,
+            timezone_name=BERLIN,
+            interval_weeks=2,
+            until_date="2027-04-19",
+            duration_minutes=90,
+        )
+        == 3
+    )
+    with pytest.raises(ValidationError):
+        count_until(
+            first,
+            timezone_name=BERLIN,
+            interval_weeks=1,
+            until_date="2027-03-21",
+            duration_minutes=90,
+        )
