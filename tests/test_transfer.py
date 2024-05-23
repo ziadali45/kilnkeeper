@@ -3,7 +3,7 @@ import json
 import pytest
 
 from kilnkeeper.errors import ValidationError
-from kilnkeeper.transfer import parse_json_transfer
+from kilnkeeper.transfer import parse_csv_transfer, parse_json_transfer, parse_transfer
 
 
 def envelope(**overrides: object) -> str:
@@ -39,3 +39,37 @@ def test_envelope_rejection_matrix(text: str) -> None:
     with pytest.raises(ValidationError) as caught:
         parse_json_transfer(text, "members")
     assert caught.value.exit_status == 2
+
+
+def test_csv_bom_quoting_and_physical_line_numbers() -> None:
+    text = (
+        "\ufeffname,email,notes\n"
+        '"Ada, A.",ada@example.org,"line one\nline two"\n'
+        "Grace,grace@example.org,\n"
+    )
+    rows = parse_csv_transfer(text, "members")
+    assert [row.number for row in rows] == [2, 4]
+    assert rows[0].fields["name"] == "Ada, A."
+    assert rows[0].fields["notes"] == "line one\nline two"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "",
+        "name,emial\nAda,ada@example.org\n",
+        "name,name,email\nAda,Ada,ada@example.org\n",
+        "name\nAda\n",
+        "name,email\nAda\n",
+        "name,email\nAda,ada@example.org,extra\n",
+    ],
+)
+def test_csv_header_and_width_rejection(text: str) -> None:
+    with pytest.raises(ValidationError):
+        parse_csv_transfer(text, "members")
+
+
+def test_row_limit_is_file_level() -> None:
+    rows = [{"name": "Ada", "email": "ada@example.org"}] * 10_001
+    with pytest.raises(ValidationError, match="limit is 10000"):
+        parse_transfer(envelope(members=rows), "members", "json")
