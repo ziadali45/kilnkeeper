@@ -13,7 +13,7 @@ import io
 import json
 from dataclasses import dataclass
 
-from kilnkeeper.errors import ValidationError
+from kilnkeeper.errors import UnknownFieldError, ValidationError
 
 KINDS = ("members", "pieces")
 FORMATS = ("csv", "json")
@@ -79,6 +79,22 @@ def parse_json_transfer(text: str, kind: str) -> list[TransferRow]:
             raise ValidationError(f"row {index} must be an object")
         rows.append(TransferRow(number=index, fields=dict(raw)))
     return rows
+
+
+def clean_row_fields(kind: str, row: TransferRow) -> dict[str, object]:
+    """Drop exported-only fields; refuse any other unknown field loudly.
+
+    Exported files carry ``id`` and timestamps so they can be inspected,
+    but identity never travels between databases. A typo'd field, on the
+    other hand, must never silently drop the user's data.
+    """
+    unknown = sorted(set(row.fields) - set(FIELDS[kind]) - set(EXPORTED_ONLY_FIELDS))
+    if unknown:
+        raise UnknownFieldError(
+            f"unknown fields for {kind}: {unknown}",
+            details={"row": row.number, "fields": unknown},
+        )
+    return {name: value for name, value in row.fields.items() if name in FIELDS[kind]}
 
 
 REQUIRED_FIELDS: dict[str, tuple[str, ...]] = {
