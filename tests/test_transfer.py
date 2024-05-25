@@ -2,8 +2,14 @@ import json
 
 import pytest
 
-from kilnkeeper.errors import ValidationError
-from kilnkeeper.transfer import parse_csv_transfer, parse_json_transfer, parse_transfer
+from kilnkeeper.errors import UnknownFieldError, ValidationError
+from kilnkeeper.transfer import (
+    TransferRow,
+    clean_row_fields,
+    parse_csv_transfer,
+    parse_json_transfer,
+    parse_transfer,
+)
 
 
 def envelope(**overrides: object) -> str:
@@ -67,6 +73,19 @@ def test_csv_bom_quoting_and_physical_line_numbers() -> None:
 def test_csv_header_and_width_rejection(text: str) -> None:
     with pytest.raises(ValidationError):
         parse_csv_transfer(text, "members")
+
+
+def test_exported_only_fields_ignored_unknown_refused() -> None:
+    row = TransferRow(
+        number=3,
+        fields={"id": 9, "created_at": "x", "name": "Ada", "email": "ada@example.org"},
+    )
+    assert clean_row_fields("members", row) == {"name": "Ada", "email": "ada@example.org"}
+    typo = TransferRow(number=4, fields={"name": "Ada", "emial": "ada@example.org"})
+    with pytest.raises(UnknownFieldError) as caught:
+        clean_row_fields("members", typo)
+    assert caught.value.code == "unknown_field"
+    assert caught.value.details["row"] == 4
 
 
 def test_row_limit_is_file_level() -> None:
