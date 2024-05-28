@@ -11,7 +11,9 @@ from __future__ import annotations
 import csv
 import io
 import json
+import re
 from dataclasses import dataclass
+from datetime import date
 
 from kilnkeeper.errors import UnknownFieldError, ValidationError
 
@@ -152,3 +154,46 @@ def parse_transfer(text: str, kind: str, file_format: str) -> list[TransferRow]:
             f"transfer file has {len(rows)} rows; the limit is {MAX_ROWS}, split the file"
         )
     return rows
+
+
+_INT_RE = re.compile(r"^-?\d+$")
+_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def field_present(fields: dict[str, object], name: str) -> bool:
+    """Absent, null and empty-string all mean 'not supplied'."""
+    value = fields.get(name)
+    return value is not None and not (isinstance(value, str) and not value.strip())
+
+
+def parse_int_field(fields: dict[str, object], name: str) -> int:
+    """Plain integers only: bool is not an int, '420g' and 4.5 refuse."""
+    value = fields.get(name)
+    if isinstance(value, bool) or value is None:
+        raise ValidationError(f"{name} must be a plain integer, got {value!r}")
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str) and _INT_RE.match(value.strip()):
+        return int(value.strip())
+    raise ValidationError(f"{name} must be a plain integer, got {value!r}")
+
+
+def parse_date_field(fields: dict[str, object], name: str) -> date:
+    value = fields.get(name)
+    if not isinstance(value, str) or not _DATE_RE.match(value.strip()):
+        raise ValidationError(f"{name} must be a YYYY-MM-DD date, got {value!r}")
+    try:
+        return date.fromisoformat(value.strip())
+    except ValueError as exc:
+        raise ValidationError(f"{name} is not a real date: {value!r}") from exc
+
+
+def parse_str_field(fields: dict[str, object], name: str, *, required: bool = False) -> str | None:
+    value = fields.get(name)
+    if value is None or (isinstance(value, str) and not value.strip()):
+        if required:
+            raise ValidationError(f"{name} is required")
+        return None
+    if not isinstance(value, str):
+        raise ValidationError(f"{name} must be a string, got {value!r}")
+    return value
