@@ -6,8 +6,12 @@ from kilnkeeper.errors import UnknownFieldError, ValidationError
 from kilnkeeper.transfer import (
     TransferRow,
     clean_row_fields,
+    field_present,
     parse_csv_transfer,
+    parse_date_field,
+    parse_int_field,
     parse_json_transfer,
+    parse_str_field,
     parse_transfer,
 )
 
@@ -86,6 +90,22 @@ def test_exported_only_fields_ignored_unknown_refused() -> None:
         clean_row_fields("members", typo)
     assert caught.value.code == "unknown_field"
     assert caught.value.details["row"] == 4
+
+
+def test_strict_type_rejection() -> None:
+    assert parse_int_field({"weight_grams": "420"}, "weight_grams") == 420
+    assert parse_int_field({"weight_grams": 420}, "weight_grams") == 420
+    for bad in ("420g", 4.5, True, None, ""):
+        with pytest.raises(ValidationError):
+            parse_int_field({"weight_grams": bad}, "weight_grams")
+    assert parse_date_field({"joined_on": "2027-03-02"}, "joined_on").isoformat() == "2027-03-02"
+    for bad_date in ("2027-02-30", "03/02/2027", 20270302):
+        with pytest.raises(ValidationError):
+            parse_date_field({"joined_on": bad_date}, "joined_on")
+    assert parse_str_field({"phone": ""}, "phone") is None
+    assert not field_present({"phone": "  "}, "phone")
+    with pytest.raises(ValidationError):
+        parse_str_field({"name": 7}, "name", required=True)
 
 
 def test_row_limit_is_file_level() -> None:
