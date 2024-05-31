@@ -24,6 +24,7 @@ from kilnkeeper.errors import (
 from kilnkeeper.series import BookingSeries, get_series, series_bookings
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import Window, format_instant, now_utc
+from kilnkeeper.waitlist import expire_waitlist, promote_waitlist
 
 
 @dataclass(frozen=True)
@@ -229,6 +230,7 @@ def move_occurrence(
             actor=actor,
             now=moment,
             record_series_exception=False,
+            offer_to_waitlist=False,
         )
         _waive_cancellation_fee(store, cancelled, actor=actor)
         replacement = create_booking(
@@ -240,6 +242,10 @@ def move_occurrence(
             actor=actor,
             now=moment,
         )
+        # Only now offer whatever capacity the move actually freed; a
+        # disjoint move still releases the old window to the waitlist.
+        expire_waitlist(store, actor=actor, now=moment, resource_id=series.resource_id)
+        promote_waitlist(store, series.resource_id, actor=actor, now=moment)
         return _record_exception(
             store,
             series_id=series_id,
