@@ -250,3 +250,33 @@ def test_promote_fit_skips_oversized_entry(memory_store: Store, studio: dict[str
     assert [e.id for e in offered] == [small.id]
     assert get_entry(memory_store, big.id).status == "waiting"
     assert [e.id for e in list_entries(memory_store, status="offered")] == [small.id]
+
+
+def test_stale_offer_does_not_block_direct_booking(
+    memory_store: Store, studio: dict[str, int]
+) -> None:
+    booking_id = book_wheel(memory_store, studio)
+    entry = join(memory_store, studio, "grace")
+    cancel_booking(memory_store, booking_id, actor=ACTOR, now=NOW)
+    assert get_entry(memory_store, entry.id).status == "offered"  # type: ignore[attr-defined]
+    # Before the claim deadline the hold still blocks a direct booking.
+    with pytest.raises(ConflictError, match="capacity"):
+        create_booking(
+            memory_store,
+            member_id=studio["hopper"],
+            resource_id=studio["wheel"],
+            window=Window(at(2, 10), at(2, 12)),
+            actor=ACTOR,
+            now=at(1, 12),
+        )
+    # After it, the lazy sweep expires the offer and the booking lands.
+    booking = create_booking(
+        memory_store,
+        member_id=studio["hopper"],
+        resource_id=studio["wheel"],
+        window=Window(at(2, 10), at(2, 12)),
+        actor=ACTOR,
+        now=at(2, 9),
+    )
+    assert booking.status == "confirmed"
+    assert get_entry(memory_store, entry.id).status == "expired"  # type: ignore[attr-defined]
