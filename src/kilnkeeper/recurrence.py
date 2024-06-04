@@ -4,8 +4,9 @@ A 10:00 class stays at 10:00 local across DST transitions; stored
 occurrences are UTC windows of constant elapsed duration. The rule shape
 is deliberately narrow — every N weeks, same local weekday and start,
 fixed duration, bounded count — and arbitrary RRULE is out of scope.
-A local time that does not exist on a spring-forward date is refused
-with the offending date named, never silently shifted by an hour.
+A local time that does not exist on a spring-forward date, or occurs
+twice on a fall-back date, is refused with the offending date named,
+never silently shifted by an hour.
 """
 
 from __future__ import annotations
@@ -37,12 +38,25 @@ def load_timezone(name: str) -> ZoneInfo:
 
 
 def _local_instant(zone: ZoneInfo, naive: datetime) -> datetime:
-    """Attach ``zone`` to a naive wall time, refusing nonexistent times.
+    """Attach ``zone`` to a naive wall time, refusing gap/ambiguous times.
 
     Round-tripping through UTC exposes spring-forward gaps: a wall time
-    inside the gap comes back shifted, which we refuse loudly.
+    inside the gap comes back shifted. A fall-back wall time round-trips
+    under both folds with different offsets; picking one silently would
+    shift the anchor by an hour, so it is refused the same way.
     """
-    aware = naive.replace(tzinfo=zone)
+    aware = naive.replace(tzinfo=zone, fold=0)
+    other = naive.replace(tzinfo=zone, fold=1)
+    if aware.utcoffset() != other.utcoffset():
+        both_real = all(
+            candidate.astimezone(UTC).astimezone(zone).replace(tzinfo=None) == naive
+            for candidate in (aware, other)
+        )
+        if both_real:
+            raise ValidationError(
+                f"local time {naive.isoformat()} is ambiguous in {zone.key} (DST fall-back)",
+                details={"date": naive.date().isoformat(), "timezone": zone.key},
+            )
     round_tripped = aware.astimezone(UTC).astimezone(zone)
     if round_tripped.replace(tzinfo=None) != naive:
         raise ValidationError(
