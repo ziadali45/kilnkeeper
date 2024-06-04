@@ -43,6 +43,68 @@ class TransferRow:
     fields: dict[str, object]
 
 
+ROW_STATUSES = ("created", "updated", "skipped", "error")
+
+
+@dataclass(frozen=True)
+class RowResult:
+    """Outcome of one imported row; errors carry code and message."""
+
+    row: int
+    status: str
+    record_id: int | None = None
+    code: str | None = None
+    message: str | None = None
+    ignored_fields: tuple[str, ...] = ()
+
+    def to_dict(self) -> dict[str, object]:
+        payload: dict[str, object] = {"row": self.row, "status": self.status}
+        if self.record_id is not None:
+            payload["id"] = self.record_id
+        if self.code is not None:
+            payload["code"] = self.code
+        if self.message is not None:
+            payload["message"] = self.message
+        if self.ignored_fields:
+            payload["ignored_fields"] = list(self.ignored_fields)
+        return payload
+
+
+@dataclass(frozen=True)
+class ImportResult:
+    """Whole-file outcome; exit 1 when any row errored, else 0."""
+
+    kind: str
+    rows: tuple[RowResult, ...]
+    dry_run: bool = False
+    atomic: bool = False
+
+    def count(self, status: str) -> int:
+        return sum(1 for row in self.rows if row.status == status)
+
+    @property
+    def exit_status(self) -> int:
+        return 1 if self.count("error") else 0
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "kind": self.kind,
+            "dry_run": self.dry_run,
+            "atomic": self.atomic,
+            "created": self.count("created"),
+            "updated": self.count("updated"),
+            "skipped": self.count("skipped"),
+            "failed": self.count("error"),
+            "rows": [row.to_dict() for row in self.rows],
+            "_exit_status": self.exit_status,
+        }
+
+
+def ignored_exported_fields(row: TransferRow) -> tuple[str, ...]:
+    """Exported-only fields present on a row, reported not refused."""
+    return tuple(name for name in EXPORTED_ONLY_FIELDS if name in row.fields)
+
+
 def check_kind_format(kind: str, file_format: str) -> None:
     if kind not in KINDS:
         raise ValidationError(f"kind must be one of {KINDS}, got {kind!r}")
