@@ -4,6 +4,8 @@ import pytest
 
 from kilnkeeper.errors import UnknownFieldError, ValidationError
 from kilnkeeper.transfer import (
+    ImportResult,
+    RowResult,
     TransferRow,
     clean_row_fields,
     field_present,
@@ -112,3 +114,35 @@ def test_row_limit_is_file_level() -> None:
     rows = [{"name": "Ada", "email": "ada@example.org"}] * 10_001
     with pytest.raises(ValidationError, match="limit is 10000"):
         parse_transfer(envelope(members=rows), "members", "json")
+
+
+def test_row_numbering_json_vs_csv() -> None:
+    document = {
+        "format": "kilnkeeper.members",
+        "version": 1,
+        "members": [{"name": "Ada", "email": "ada@example.org"}],
+    }
+    assert parse_json_transfer(json.dumps(document), "members")[0].number == 1
+    csv_rows = parse_csv_transfer(
+        "name,email\nAda,ada@example.org\n\nGrace,grace@example.org\n", "members"
+    )
+    assert [row.number for row in csv_rows] == [2, 4]
+
+
+def test_import_result_counts_and_exit_status() -> None:
+    result = ImportResult(
+        kind="members",
+        rows=(
+            RowResult(row=2, status="created", record_id=7, ignored_fields=("id",)),
+            RowResult(row=3, status="skipped", record_id=8),
+            RowResult(row=4, status="error", code="conflict", message="duplicate"),
+        ),
+    )
+    payload = result.to_dict()
+    assert payload["created"] == 1
+    assert payload["skipped"] == 1
+    assert payload["failed"] == 1
+    assert payload["_exit_status"] == 1
+    assert payload["rows"][0]["ignored_fields"] == ["id"]  # type: ignore[index]
+    clean = ImportResult(kind="pieces", rows=(RowResult(row=1, status="created", record_id=1),))
+    assert clean.exit_status == 0

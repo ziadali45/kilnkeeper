@@ -194,10 +194,11 @@ def parse_csv_transfer(text: str, kind: str) -> list[TransferRow]:
     if missing:
         raise ValidationError(f"CSV header is missing required columns: {missing}")
     rows: list[TransferRow] = []
-    previous_line = reader.line_num
     for raw in reader:
-        start_line = previous_line + 1
-        previous_line = reader.line_num
+        # DictReader skips blank lines but line_num still advances past
+        # them; a quoted field may itself span physical lines.
+        span = 1 + sum(str(value).count("\n") for value in raw.values() if value is not None)
+        start_line = reader.line_num - span + 1
         if None in raw or any(value is None for value in raw.values()):
             raise ValidationError(f"CSV line {start_line} does not match the header width")
         if all(not str(value).strip() for value in raw.values()):
