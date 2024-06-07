@@ -96,6 +96,7 @@ def create_member(
     phone: str | None = None,
     joined_on: date | None = None,
     notes: str = "",
+    audit_detail: dict[str, object] | None = None,
 ) -> Member:
     actor = require_actor(actor)
     cleaned_name = clean_name(name)
@@ -120,12 +121,19 @@ def create_member(
             action="member.created",
             entity="member",
             entity_id=member_id,
-            detail={"email": cleaned_email},
+            detail={"email": cleaned_email, **(audit_detail or {})},
         )
         return get_member(store, member_id)
 
 
-def set_member_status(store: Store, member_id: int, status: str, *, actor: str) -> Member:
+def set_member_status(
+    store: Store,
+    member_id: int,
+    status: str,
+    *,
+    actor: str,
+    audit_detail: dict[str, object] | None = None,
+) -> Member:
     actor = require_actor(actor)
     if status not in STATUSES:
         raise ValidationError(f"status must be one of {STATUSES}, got {status!r}")
@@ -142,7 +150,7 @@ def set_member_status(store: Store, member_id: int, status: str, *, actor: str) 
             action="member.status_changed",
             entity="member",
             entity_id=member_id,
-            detail={"from": member.status, "to": status},
+            detail={"from": member.status, "to": status, **(audit_detail or {})},
         )
         return get_member(store, member_id)
 
@@ -155,6 +163,7 @@ def update_member_contact(
     name: str | None = None,
     phone: str | None = None,
     notes: str | None = None,
+    audit_detail: dict[str, object] | None = None,
 ) -> Member:
     actor = require_actor(actor)
     if name is None and phone is None and notes is None:
@@ -171,7 +180,13 @@ def update_member_contact(
                 member_id,
             ),
         )
-        store.audit(actor=actor, action="member.updated", entity="member", entity_id=member_id)
+        store.audit(
+            actor=actor,
+            action="member.updated",
+            entity="member",
+            entity_id=member_id,
+            detail=audit_detail,
+        )
         return get_member(store, member_id)
 
 
