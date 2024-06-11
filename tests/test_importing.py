@@ -48,3 +48,68 @@ def test_savepoint_isolation_bad_row_leaves_neighbours(memory_store: Store) -> N
         "ada@example.org",
         "grace@example.org",
     ]
+
+
+def test_atomic_rolls_back_everything(memory_store: Store) -> None:
+    rows = member_rows("name,email\nAda,ada@example.org\nBad,not-an-email\n")
+    result = import_rows(memory_store, "members", rows, actor=ACTOR, atomic=True)
+    assert result.exit_status == 1
+    assert [row.status for row in result.rows] == ["skipped", "error"]
+    assert list_members(memory_store) == []
+    audits = memory_store.scalar("SELECT COUNT(*) FROM audit_log")
+    assert audits == 0
+
+
+def test_dry_run_writes_nothing_and_mirrors_exit(memory_store: Store) -> None:
+    rows = member_rows("name,email\nAda,ada@example.org\nBad,not-an-email\n")
+    result = import_rows(memory_store, "members", rows, actor=ACTOR, dry_run=True)
+    assert result.dry_run is True
+    assert result.exit_status == 1
+    assert [row.status for row in result.rows] == ["created", "error"]
+    assert list_members(memory_store) == []
+    assert memory_store.scalar("SELECT COUNT(*) FROM audit_log") == 0
+    clean = import_rows(
+        memory_store,
+        "members",
+        member_rows("name,email\nAda,ada@example.org\n"),
+        actor=ACTOR,
+        dry_run=True,
+    )
+    assert clean.exit_status == 0
+    assert list_members(memory_store) == []
+
+
+def test_duplicate_skip_and_update_policies(memory_store: Store) -> None:
+    import_rows(
+        memory_store,
+        "members",
+        member_rows("name,email,joined_on,notes\nAda,ada@example.org,2026-01-15,first\n"),
+        actor=ACTOR,
+    )
+    skipped = import_rows(
+        memory_store,
+        "members",
+        member_rows("name,email\nAda Changed,ada@example.org\n"),
+        actor=ACTOR,
+        on_duplicate="skip",
+    )
+    assert skipped.exit_status == 0
+    assert skipped.rows[0].status == "skipped"
+    updated = import_rows(
+        memory_store,
+        "members",
+        member_rows(
+            "name,email,phone,status,joined_on\n"
+            "Ada Lovelace,ada@example.org,555,paused,2020-01-01\n"
+        ),
+        actor=ACTOR,
+        on_duplicate="update",
+    )
+    assert updated.rows[0].status == "updated"
+    ada = find_member_by_email(memory_store, "ada@example.org")
+    assert ada is not None
+    assert ada.name == "Ada Lovelace"
+    assert ada.phone == "555"
+    assert ada.status == "paused"
+    assert ada.joined_on == "2026-01-15"  # update never moves joined_on
+    assert ada.notes == "first"  # absent notes field keeps current value
