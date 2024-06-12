@@ -145,6 +145,9 @@ def create_piece(
     actor: str,
     shelf_units: int = 1,
     shelf_resource_id: int | None = None,
+    initial_state: str = "thrown",
+    event_note: str = "",
+    audit_detail: dict[str, object] | None = None,
 ) -> Piece:
     actor = require_actor(actor)
     cleaned_title = " ".join(title.split())
@@ -157,6 +160,8 @@ def create_piece(
         raise ValidationError("weight_grams must be greater than zero")
     if shelf_units < 1:
         raise ValidationError("shelf_units must be at least 1")
+    if initial_state not in STATES:
+        raise ValidationError(f"state must be one of {STATES}, got {initial_state!r}")
     stamp = format_instant(now_utc())
     with store.transaction():
         get_member(store, member_id)
@@ -167,30 +172,33 @@ def create_piece(
         cursor = store.execute(
             "INSERT INTO pieces (member_id, title, clay_body, weight_grams, shelf_units,"
             " state, shelf_resource_id, created_at, updated_at)"
-            " VALUES (?, ?, ?, ?, ?, 'thrown', ?, ?, ?)",
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 member_id,
                 cleaned_title,
                 cleaned_clay,
                 weight_grams,
                 shelf_units,
+                initial_state,
                 shelf_resource_id,
                 stamp,
                 stamp,
             ),
         )
         piece_id = int(cursor.lastrowid or 0)
+        # One honest event NULL -> initial state. An imported piece in a
+        # later state does not claim firings this studio never witnessed.
         store.execute(
             "INSERT INTO piece_events (piece_id, from_state, to_state, actor, note, created_at)"
-            " VALUES (?, NULL, 'thrown', ?, '', ?)",
-            (piece_id, actor, stamp),
+            " VALUES (?, NULL, ?, ?, ?, ?)",
+            (piece_id, initial_state, actor, event_note.strip(), stamp),
         )
         store.audit(
             actor=actor,
             action="piece.created",
             entity="piece",
             entity_id=piece_id,
-            detail={"member_id": member_id, "title": cleaned_title},
+            detail={"member_id": member_id, "title": cleaned_title, **(audit_detail or {})},
         )
         return get_piece(store, piece_id)
 
