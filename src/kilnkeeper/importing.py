@@ -8,7 +8,13 @@ validation and audit rows are identical however a record arrived, with
 
 from __future__ import annotations
 
-from kilnkeeper.errors import ConflictError, KilnkeeperError, ValidationError, require_actor
+from kilnkeeper.errors import (
+    ConflictError,
+    KilnkeeperError,
+    NotFoundError,
+    ValidationError,
+    require_actor,
+)
 from kilnkeeper.members import (
     STATUSES,
     create_member,
@@ -16,6 +22,8 @@ from kilnkeeper.members import (
     set_member_status,
     update_member_contact,
 )
+from kilnkeeper.pieces import create_piece
+from kilnkeeper.resources import find_resource_by_kind_name
 from kilnkeeper.store import Store
 from kilnkeeper.transfer import (
     ImportResult,
@@ -25,6 +33,7 @@ from kilnkeeper.transfer import (
     field_present,
     ignored_exported_fields,
     parse_date_field,
+    parse_int_field,
     parse_str_field,
 )
 
@@ -91,6 +100,66 @@ def _apply_member_row(
     return RowResult(row=row.number, status="created", record_id=member.id, ignored_fields=ignored)
 
 
+def _resolve_shelf(store: Store, fields: dict[str, object], row: TransferRow) -> int | None:
+    shelf = parse_str_field(fields, "shelf")
+    if shelf is None:
+        return None
+    kind, separator, name = shelf.partition(":")
+    if not separator or not name.strip():
+        raise ValidationError(
+            f"shelf must be identified as kind:name, got {shelf!r}",
+            details={"row": row.number, "shelf": shelf},
+        )
+    if kind != "shelf":
+        raise ValidationError(
+            f"a piece can only be shelved on a shelf resource, got {shelf!r}",
+            details={"row": row.number, "shelf": shelf},
+        )
+    resource = find_resource_by_kind_name(store, kind, name.strip())
+    if resource is None:
+        raise NotFoundError(
+            f"no shelf resource named {name.strip()!r}",
+            details={"row": row.number, "shelf": shelf},
+        )
+    return resource.id
+
+
+def _apply_piece_row(store: Store, row: TransferRow, *, actor: str) -> RowResult:
+    fields = clean_row_fields("pieces", row)
+    member_email = parse_str_field(fields, "member_email", required=True)
+    title = parse_str_field(fields, "title", required=True)
+    clay_body = parse_str_field(fields, "clay_body", required=True)
+    assert member_email is not None and title is not None and clay_body is not None
+    member = find_member_by_email(store, member_email)
+    if member is None:
+        raise NotFoundError(
+            f"no member with email {member_email}",
+            details={"row": row.number, "member_email": member_email},
+        )
+    state = parse_str_field(fields, "state") or "thrown"
+    piece = create_piece(
+        store,
+        member_id=member.id,
+        title=title,
+        clay_body=clay_body,
+        weight_grams=parse_int_field(fields, "weight_grams"),
+        actor=actor,
+        shelf_units=parse_int_field(fields, "shelf_units")
+        if field_present(fields, "shelf_units")
+        else 1,
+        shelf_resource_id=_resolve_shelf(store, fields, row),
+        initial_state=state,
+        event_note="imported" if state != "thrown" else "",
+        audit_detail={"via": "import", "row": row.number},
+    )
+    return RowResult(
+        row=row.number,
+        status="created",
+        record_id=piece.id,
+        ignored_fields=ignored_exported_fields(row),
+    )
+
+
 class _RollbackImport(Exception):
     """Internal control flow: roll the import savepoint back."""
 
@@ -114,8 +183,8 @@ def import_rows(
     persists. A dry run does the same work and always rolls back.
     """
     actor = require_actor(actor)
-    if kind != "members":
-        raise ValidationError(f"kind must be 'members', got {kind!r}")
+    if kind not in ("members", "pieces"):
+        raise ValidationError(f"kind must be 'members' or 'pieces', got {kind!r}")
     if on_duplicate not in DUPLICATE_POLICIES:
         raise ValidationError(
             f"on_duplicate must be one of {DUPLICATE_POLICIES}, got {on_duplicate!r}"
@@ -128,9 +197,12 @@ def import_rows(
                 for row in rows:
                     try:
                         with store.savepoint("import_row"):
-                            result = _apply_member_row(
-                                store, row, actor=actor, on_duplicate=on_duplicate
-                            )
+                            if kind == "members":
+                                result = _apply_member_row(
+                                    store, row, actor=actor, on_duplicate=on_duplicate
+                                )
+                            else:
+                                result = _apply_piece_row(store, row, actor=actor)
                     except KilnkeeperError as error:
                         result = RowResult(
                             row=row.number,
