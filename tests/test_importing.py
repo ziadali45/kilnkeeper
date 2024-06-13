@@ -1,7 +1,9 @@
 import json
 
 from kilnkeeper.importing import import_rows
-from kilnkeeper.members import find_member_by_email, list_members
+from kilnkeeper.members import create_member, find_member_by_email, list_members, set_member_status
+from kilnkeeper.pieces import get_piece, piece_history
+from kilnkeeper.resources import create_resource
 from kilnkeeper.store import Store
 from kilnkeeper.transfer import parse_transfer
 
@@ -113,3 +115,41 @@ def test_duplicate_skip_and_update_policies(memory_store: Store) -> None:
     assert ada.status == "paused"
     assert ada.joined_on == "2026-01-15"  # update never moves joined_on
     assert ada.notes == "first"  # absent notes field keeps current value
+
+
+def piece_rows(text: str) -> list:
+    return parse_transfer(text, "pieces", "csv")
+
+
+def test_piece_import_state_shelf_and_unknown_member(memory_store: Store) -> None:
+    ada = create_member(memory_store, name="Ada", email="ada@example.org", actor=ACTOR)
+    set_member_status(memory_store, ada.id, "left", actor=ACTOR)
+    shelf = create_resource(memory_store, kind="shelf", name="Shelf A", actor=ACTOR, capacity=10)
+    rows = piece_rows(
+        "member_email,title,clay_body,weight_grams,shelf_units,state,shelf\n"
+        "ada@example.org,Mug,stoneware,420,2,ready,shelf:Shelf A\n"
+        "ghost@example.org,Bowl,porcelain,300,,thrown,\n"
+        "ada@example.org,Old Vase,earthenware,900,,picked_up,\n"
+        "ada@example.org,Bad Shelf,stoneware,100,,thrown,wheel:Wheel 1\n"
+        "ada@example.org,Heavy,stoneware,420g,,thrown,\n"
+    )
+    result = import_rows(memory_store, "pieces", rows, actor=ACTOR)
+    assert [row.status for row in result.rows] == [
+        "created",
+        "error",
+        "created",
+        "error",
+        "error",
+    ]
+    assert result.rows[1].code == "not_found"
+    mug_id = result.rows[0].record_id
+    assert mug_id is not None
+    mug = get_piece(memory_store, mug_id)
+    assert mug.state == "ready"
+    assert mug.shelf_resource_id == shelf.id
+    assert mug.shelf_units == 2
+    history = piece_history(memory_store, mug_id)
+    assert len(history) == 1
+    assert history[0].from_state is None
+    assert history[0].to_state == "ready"
+    assert history[0].note == "imported"
