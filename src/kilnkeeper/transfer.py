@@ -203,7 +203,17 @@ def parse_csv_transfer(text: str, kind: str) -> list[TransferRow]:
             raise ValidationError(f"CSV line {start_line} does not match the header width")
         if all(not str(value).strip() for value in raw.values()):
             continue
-        rows.append(TransferRow(number=start_line, fields=dict(raw)))
+        # Undo the export formula-injection prefix ('=, '+, ...).
+        fields = {
+            name: value[1:]
+            if isinstance(value, str)
+            and len(value) > 1
+            and value[0] == "'"
+            and value[1] in "=+-@\t\r"
+            else value
+            for name, value in raw.items()
+        }
+        rows.append(TransferRow(number=start_line, fields=fields))
     return rows
 
 

@@ -9,9 +9,15 @@ survives moving between databases. Files are PII, so they are written
 
 from __future__ import annotations
 
+import csv
+import io
+import json
+from datetime import datetime
+
 from kilnkeeper.errors import ValidationError
 from kilnkeeper.store import Store
-from kilnkeeper.transfer import FIELDS
+from kilnkeeper.timewin import format_instant, now_utc
+from kilnkeeper.transfer import FIELDS, check_kind_format
 
 EXPORT_COLUMNS: dict[str, tuple[str, ...]] = {
     kind: (*fields, "id", "created_at", "updated_at") for kind, fields in FIELDS.items()
@@ -38,3 +44,43 @@ def export_rows(store: Store, kind: str) -> list[dict[str, object]]:
         )
         return [dict(row) for row in rows]
     raise ValidationError(f"kind must be 'members' or 'pieces', got {kind!r}")
+
+
+_FORMULA_LEADERS = ("=", "+", "-", "@", "\t", "\r")
+
+
+def escape_csv_cell(value: object) -> object:
+    """Prefix spreadsheet-formula leaders so a name cannot execute."""
+    if isinstance(value, str) and value[:1] in _FORMULA_LEADERS:
+        return "'" + value
+    return value
+
+
+def render_export(
+    kind: str,
+    rows: list[dict[str, object]],
+    file_format: str,
+    *,
+    exported_at: datetime | None = None,
+) -> str:
+    """Render rows as a versioned JSON envelope or strict CSV."""
+    check_kind_format(kind, file_format)
+    if file_format == "json":
+        document = {
+            "format": f"kilnkeeper.{kind}",
+            "version": 1,
+            "exported_at": format_instant(exported_at or now_utc()),
+            kind: rows,
+        }
+        return json.dumps(document, indent=2, ensure_ascii=False) + "\n"
+    buffer = io.StringIO(newline="")
+    writer = csv.DictWriter(buffer, fieldnames=list(EXPORT_COLUMNS[kind]), lineterminator="\n")
+    writer.writeheader()
+    for row in rows:
+        writer.writerow(
+            {
+                name: "" if row.get(name) is None else escape_csv_cell(row.get(name))
+                for name in EXPORT_COLUMNS[kind]
+            }
+        )
+    return buffer.getvalue()
