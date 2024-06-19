@@ -7,6 +7,7 @@ import pytest
 
 from kilnkeeper.errors import ConflictError, ValidationError
 from kilnkeeper.exporting import export_records, export_rows, render_export
+from kilnkeeper.importing import import_rows
 from kilnkeeper.members import create_member, set_member_status
 from kilnkeeper.pieces import create_piece
 from kilnkeeper.resources import create_resource
@@ -74,3 +75,26 @@ def test_export_file_permissions_overwrite_and_audit(memory_store: Store, tmp_pa
         memory_store, "members", destination="-", actor=ACTOR, file_format="json"
     )
     assert str(stdout_payload["_stdout"]).startswith("{")
+
+
+def _comparable(rows: list[dict[str, object]]) -> list[dict[str, object]]:
+    return [
+        {key: value for key, value in row.items() if key not in ("id", "created_at", "updated_at")}
+        for row in rows
+    ]
+
+
+def test_full_round_trip_a_to_b(memory_store: Store) -> None:
+    seed(memory_store)
+    other = Store.open(":memory:", create=True)
+    try:
+        create_resource(other, kind="shelf", name="Shelf A", actor=ACTOR, capacity=10)
+        for kind in ("members", "pieces"):
+            text = render_export(kind, export_rows(memory_store, kind), "csv")
+            result = import_rows(other, kind, parse_transfer(text, kind, "csv"), actor=ACTOR)
+            assert result.exit_status == 0, result.to_dict()
+            assert _comparable(export_rows(other, kind)) == _comparable(
+                export_rows(memory_store, kind)
+            )
+    finally:
+        other.close()
