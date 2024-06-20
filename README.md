@@ -75,6 +75,10 @@ documented in the command reference; a healthy run is silent.
   atomically from material stock, a derived batch volume ledger, and
   applications to bisque-fired pieces with per-piece cost tracking
   (`piece cost`). Recipes may charge members cost plus a markup.
+- `import members|pieces` / `export members|pieces` — CSV/JSON
+  transfer with per-row reports, savepoint isolation, atomic and
+  dry-run modes, duplicate policies, and round-trippable exports.
+  Bookings and billing are deliberately not importable.
 
 Run `kilnkeeper <command> --help` for the flags of any command. Booking
 and load windows are ISO-8601 datetimes with a timezone, for example

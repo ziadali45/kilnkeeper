@@ -29,6 +29,7 @@ from kilnkeeper.cli import (
     piece_cmds,
     resource_cmds,
     series_cmds,
+    transfer_cmds,
     waitlist_cmds,
 )
 from kilnkeeper.cli.common import HandlerMap
@@ -52,6 +53,7 @@ _COMMAND_MODULES = (
     glaze_cmds,
     waitlist_cmds,
     series_cmds,
+    transfer_cmds,
 )
 _SUBCOMMAND_ATTRS = (
     "member_command",
@@ -67,6 +69,8 @@ _SUBCOMMAND_ATTRS = (
     "glaze_command",
     "waitlist_command",
     "series_command",
+    "import_command",
+    "export_command",
 )
 
 
@@ -246,7 +250,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     exit_status = 0
     if isinstance(payload, dict) and "_exit_status" in payload:
         exit_status = int(payload.pop("_exit_status"))
-    emit(payload, as_json=args.json)
+    if isinstance(payload, dict) and "_stdout" in payload:
+        # The stream itself is the answer (export --out -); no summary.
+        sys.stdout.write(str(payload.pop("_stdout")))
+    else:
+        emit(payload, as_json=args.json)
     log_event(
         logging.INFO,
         "command.finished",
