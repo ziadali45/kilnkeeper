@@ -6,6 +6,22 @@ source of truth and packaging reads it from there.
 
 ## Unreleased
 
+## 0.11.0 — 2026-12-27
+
+- Import/export for members and pieces in CSV and versioned JSON:
+  strict envelopes and headers, strict types, per-row savepoints with
+  loud row reports, atomic and dry-run modes, duplicate policies
+  (error/skip/update, never touching email or `joined_on`), piece
+  state import with one honest history event, shelf resolution by
+  `shelf:Name`, stable-order exports written `0600` via atomic
+  rename, spreadsheet formula escaping that round-trips, and audit
+  rows for both directions. Bookings and billing are not importable.
+- Fixes: moving a series occurrence no longer offers its own slot to
+  the waitlist first (promotion runs after the replacement exists);
+  an expired waitlist offer no longer blocks direct bookings (lazy
+  expiry sweep); ambiguous fall-back local times are refused instead
+  of silently shifting a series anchor by an hour.
+
 ## 0.10.0 — 2026-12-27
 
 - Recurring weekly booking series in a named IANA timezone: wall-clock

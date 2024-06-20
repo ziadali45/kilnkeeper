@@ -354,3 +354,47 @@ load items exist; cancel or move those first.
   mis-recorded application before the piece is queued; its charge is
   voided, volume is not returned to the bucket, and voiding the last
   live application returns the piece to `bisque_fired`.
+
+## `import`
+
+- `import members --file PATH [--format csv|json] [--atomic]
+  [--on-duplicate error|skip|update] [--dry-run] --actor ACTOR` —
+  import members (`name`, `email` required; `phone`, `status`,
+  `joined_on`, `notes` optional). Rows are applied through the normal
+  member rules with a savepoint per row: a bad row is reported with
+  its row number (JSON: 1-based data row; CSV: physical line) and the
+  rest still land, exiting 1. `--atomic` rolls the whole file back if
+  any row fails; `--dry-run` validates everything and writes nothing.
+  Duplicate emails error by default, or are skipped/updated with
+  `--on-duplicate` (update never changes email or `joined_on`).
+- `import pieces --file PATH [--format csv|json] [--atomic]
+  [--dry-run] --actor ACTOR` — import pieces (`member_email`, `title`,
+  `clay_body`, `weight_grams` required; `shelf_units`, `state`,
+  `shelf` optional, shelf as `shelf:Name`). A piece imported in a
+  later state gets one honest `NULL -> state` history event noted
+  `imported`, not a fabricated walk through earlier states. Pieces
+  have no natural key: importing the same file twice creates
+  duplicates, so use `--dry-run` first.
+
+Bookings and billing are deliberately not importable; importing money
+history or capacity claims from a spreadsheet is how ledgers corrupt.
+Exported-only fields (`id`, `created_at`, `updated_at`) are ignored
+and reported per row; any other unknown field is a loud row error.
+Malformed files, bad headers and wrong format/version are file-level
+errors (exit 2, nothing imported). Files are capped at 10,000 rows.
+
+## `export`
+
+- `export members --out PATH|- [--format csv|json] [--force]
+  --actor ACTOR` — export members in email order.
+- `export pieces --out PATH|- [--format csv|json] [--force]
+  --actor ACTOR` — export pieces by member email, then id.
+
+Format is inferred from the extension when `--format` is omitted.
+Existing files are not overwritten without `--force`; files are
+written `0600` via a same-directory temp file and atomic rename.
+`--out -` writes the export itself to stdout and cannot be combined
+with the global `--json`. CSV cells that could execute as spreadsheet
+formulas are prefixed with `'` and import strips that prefix back
+off, so export → import → export round-trips. Exports are audited
+with kind, row count and destination basename only.

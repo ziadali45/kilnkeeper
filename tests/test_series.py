@@ -18,6 +18,7 @@ from kilnkeeper.series_ops import (
 )
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import Window
+from kilnkeeper.waitlist import get_entry, join_waitlist
 
 UTC = timezone.utc
 NOW = datetime(2027, 3, 1, 9, 0, tzinfo=UTC)
@@ -214,6 +215,49 @@ def test_move_atomic_and_fee_free(store: Store) -> None:
             now=NOW,
         )
     assert get_booking(store, result.bookings[3].id).status == "confirmed"
+
+
+def test_move_overlapping_waitlisted_slot_succeeds(store: Store) -> None:
+    _member, wheel, result = _series(store)
+    grace = make_member(store, "grace@example.org")
+    occurrence = result.bookings[1]  # 2027-03-29 08:00-10:00 UTC
+    entry = join_waitlist(
+        store,
+        member_id=grace.id,
+        resource_id=wheel.id,
+        window=occurrence.window,
+        actor="sam",
+        now=NOW,
+    )
+    # Overlapping move: the waitlist must not be offered the slot first.
+    moved = Window(
+        datetime(2027, 3, 29, 9, 0, tzinfo=UTC), datetime(2027, 3, 29, 11, 0, tzinfo=UTC)
+    )
+    exception = move_occurrence(
+        store, result.series.id, "2027-03-29", new_window=moved, actor="sam", now=NOW
+    )
+    assert exception.kind == "move"
+    assert get_entry(store, entry.id).status == "waiting"
+
+
+def test_move_to_disjoint_window_offers_old_slot(store: Store) -> None:
+    _member, wheel, result = _series(store)
+    grace = make_member(store, "grace@example.org")
+    entry = join_waitlist(
+        store,
+        member_id=grace.id,
+        resource_id=wheel.id,
+        window=result.bookings[1].window,
+        actor="sam",
+        now=NOW,
+    )
+    disjoint = Window(
+        datetime(2027, 3, 30, 8, 0, tzinfo=UTC), datetime(2027, 3, 30, 10, 0, tzinfo=UTC)
+    )
+    move_occurrence(
+        store, result.series.id, "2027-03-29", new_window=disjoint, actor="sam", now=NOW
+    )
+    assert get_entry(store, entry.id).status == "offered"
 
 
 def test_cancel_series_future_only_and_derived_completion(store: Store) -> None:

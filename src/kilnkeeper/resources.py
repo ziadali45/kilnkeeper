@@ -95,6 +95,15 @@ def get_resource(store: Store, resource_id: int) -> Resource:
     return _from_row(get_or_404(store, "resource", resource_id))
 
 
+def find_resource_by_kind_name(store: Store, kind: str, name: str) -> Resource | None:
+    """Natural-key lookup for transfer files (``shelf:Shelf A``)."""
+    row = store.one(
+        "SELECT * FROM resources WHERE kind = ? AND name = ? ORDER BY id LIMIT 1",
+        (kind, name),
+    )
+    return None if row is None else _from_row(row)
+
+
 def create_resource(
     store: Store,
     *,

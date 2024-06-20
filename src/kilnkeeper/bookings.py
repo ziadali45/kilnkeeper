@@ -132,6 +132,12 @@ def create_booking(
     actor = require_actor(actor)
     moment = now or now_utc()
     with store.transaction():
+        # Lazy sweep: an offered hold past its claim deadline must not
+        # block direct bookings until someone runs an explicit sweep.
+        # Expiring re-offers freed capacity before we measure the peak;
+        # a claiming entry is never expired here because claim checks
+        # its own deadline before calling create_booking.
+        expire_waitlist(store, actor=actor, now=moment, resource_id=resource_id)
         _member, resource = validate_booking_request(
             store,
             member_id=member_id,
@@ -236,6 +242,7 @@ def cancel_booking(
     actor: str,
     now: datetime | None = None,
     record_series_exception: bool = True,
+    offer_to_waitlist: bool = True,
 ) -> Booking:
     actor = require_actor(actor)
     moment = now or now_utc()
@@ -302,8 +309,12 @@ def cancel_booking(
             )
         # Freed capacity is offered to the waitlist in the same
         # transaction, after expiring stale entries for this resource.
-        expire_waitlist(store, actor=actor, now=moment, resource_id=booking.resource_id)
-        promote_waitlist(store, booking.resource_id, actor=actor, now=moment)
+        # A series move is not a cancellation: it suppresses promotion
+        # here and promotes once its replacement exists, so the member
+        # is not competing with a hold on their own slot.
+        if offer_to_waitlist:
+            expire_waitlist(store, actor=actor, now=moment, resource_id=booking.resource_id)
+            promote_waitlist(store, booking.resource_id, actor=actor, now=moment)
         return get_booking(store, booking_id)
 
 
