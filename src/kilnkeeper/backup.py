@@ -12,12 +12,15 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import sqlite3
+import tempfile
 from datetime import datetime
 from pathlib import Path
 
 from kilnkeeper import __version__
-from kilnkeeper.errors import EnvironmentError_
+from kilnkeeper.errors import ConflictError, EnvironmentError_, require_actor
+from kilnkeeper.store import Store
 from kilnkeeper.timewin import format_instant, now_utc
 
 MANIFEST_FORMAT = "kilnkeeper.backup"
@@ -175,4 +178,85 @@ def verify_backup(
         "schema_version": schema_version,
         "table_counts": counts,
         "checks": checks,
+    }
+
+
+def _fsync_file(path: Path) -> None:
+    with path.open("r+b") as stream:
+        os.fsync(stream.fileno())
+
+
+def _write_manifest_temp(destination: Path, manifest: dict[str, object]) -> Path:
+    handle, temp_name = tempfile.mkstemp(
+        dir=destination.parent, prefix=f".{destination.name}.", suffix=".tmp"
+    )
+    temp_path = Path(temp_name)
+    with os.fdopen(handle, "w", encoding="utf-8") as stream:
+        stream.write(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
+        stream.flush()
+        os.fsync(stream.fileno())
+    temp_path.chmod(0o600)
+    return temp_path
+
+
+def create_backup(
+    store: Store,
+    destination: Path,
+    *,
+    actor: str,
+    force: bool = False,
+) -> dict[str, object]:
+    """Snapshot the database, verify it, then publish backup+manifest."""
+    actor = require_actor(actor)
+    manifest_destination = manifest_path_for(destination)
+    if not force and (destination.exists() or manifest_destination.exists()):
+        raise ConflictError(
+            f"{destination} already exists; pass --force to overwrite it",
+            details={"destination": destination.name},
+        )
+    if not destination.parent.exists():
+        raise EnvironmentError_(f"backup directory does not exist: {destination.parent}")
+    handle, temp_name = tempfile.mkstemp(
+        dir=destination.parent, prefix=f".{destination.name}.", suffix=".tmp"
+    )
+    os.close(handle)
+    temp_path = Path(temp_name)
+    manifest_temp: Path | None = None
+    try:
+        store.backup_to(temp_path)
+        temp_path.chmod(0o600)
+        _fsync_file(temp_path)
+        # Verify before any manifest exists: a backup that fails is
+        # deleted, never left wearing a good manifest.
+        verify_backup(temp_path, no_manifest=True)
+        manifest = build_manifest(temp_path)
+        manifest_temp = _write_manifest_temp(manifest_destination, manifest)
+        os.replace(temp_path, destination)
+        os.replace(manifest_temp, manifest_destination)
+        manifest_temp = None
+    except BaseException:
+        temp_path.unlink(missing_ok=True)
+        if manifest_temp is not None:
+            manifest_temp.unlink(missing_ok=True)
+        raise
+    with store.transaction():
+        store.audit(
+            actor=actor,
+            action="backup.created",
+            entity="backup",
+            entity_id=None,
+            detail={
+                "destination": destination.name,
+                "sha256_prefix": str(manifest["sha256"])[:16],
+                "schema_version": manifest["schema_version"],
+            },
+        )
+    return {
+        "backup": str(destination),
+        "manifest": str(manifest_destination),
+        "sha256": manifest["sha256"],
+        "database_bytes": manifest["database_bytes"],
+        "schema_version": manifest["schema_version"],
+        "table_counts": manifest["table_counts"],
+        "integrity_check": manifest["integrity_check"],
     }
