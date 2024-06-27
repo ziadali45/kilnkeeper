@@ -5,7 +5,13 @@ from pathlib import Path
 
 import pytest
 
-from kilnkeeper.backup import create_backup, manifest_path_for, verify_backup
+from kilnkeeper.backup import (
+    build_manifest,
+    create_backup,
+    manifest_path_for,
+    restore_backup,
+    verify_backup,
+)
 from kilnkeeper.errors import ConflictError, EnvironmentError_
 from kilnkeeper.members import create_member
 from kilnkeeper.store import Store
@@ -55,3 +61,68 @@ def test_verify_no_manifest_is_honest(store: Store, tmp_path: Path) -> None:
     payload = verify_backup(destination, no_manifest=True)
     assert payload["ok"] is True
     assert payload["checksum_verified"] is False
+
+
+def test_restore_into_fresh_path(store: Store, tmp_path: Path) -> None:
+    create_member(store, name="Ada", email="ada@example.org", actor=ACTOR)
+    backup = tmp_path / "backup.db"
+    create_backup(store, backup, actor=ACTOR)
+    target = tmp_path / "restored.db"
+    payload = restore_backup(backup, target, actor=ACTOR)
+    assert payload["safety_backup"] is None
+    restored = Store.open(target, create=False)
+    try:
+        assert restored.scalar("SELECT COUNT(*) FROM members") == 1
+        audit = restored.one("SELECT detail FROM audit_log WHERE action = 'backup.restored'")
+        assert json.loads(str(audit["detail"]))["source"] == "backup.db"
+    finally:
+        restored.close()
+
+
+def test_restore_over_live_database_takes_safety_backup(store: Store, tmp_path: Path) -> None:
+    create_member(store, name="Ada", email="ada@example.org", actor=ACTOR)
+    backup = tmp_path / "backup.db"
+    create_backup(store, backup, actor=ACTOR)
+    create_member(store, name="Grace", email="grace@example.org", actor=ACTOR)
+    target = Path(str(store.path))
+    store.close()
+    with pytest.raises(ConflictError):
+        restore_backup(backup, target, actor=ACTOR)
+    payload = restore_backup(backup, target, actor=ACTOR, force=True)
+    safety = Path(str(payload["safety_backup"]))
+    assert safety.exists()
+    assert verify_backup(safety)["ok"] is True
+    restored = Store.open(target, create=False)
+    try:
+        emails = [row[0] for row in restored.all("SELECT email FROM members ORDER BY email")]
+        assert emails == ["ada@example.org"]
+    finally:
+        restored.close()
+    # The safety backup really holds the pre-restore state.
+    undo = tmp_path / "undo.db"
+    restore_backup(safety, undo, actor=ACTOR)
+    undone = Store.open(undo, create=False)
+    try:
+        assert undone.scalar("SELECT COUNT(*) FROM members") == 2
+    finally:
+        undone.close()
+
+
+def test_restore_newer_schema_refused(store: Store, tmp_path: Path) -> None:
+    import sqlite3
+
+    backup = tmp_path / "backup.db"
+    create_backup(store, backup, actor=ACTOR)
+    connection = sqlite3.connect(str(backup))
+    current = Store.expected_schema_version()
+    connection.executemany(
+        "INSERT INTO schema_migrations (version, applied_at) VALUES (?, '2027-01-01T00:00:00Z')",
+        [(version,) for version in range(current + 1, current + 3)],
+    )
+    connection.commit()
+    connection.close()
+    manifest_path_for(backup).write_text(json.dumps(build_manifest(backup)), encoding="utf-8")
+    assert verify_backup(backup)["ok"] is True
+    with pytest.raises(EnvironmentError_, match="newer Kilnkeeper"):
+        restore_backup(backup, tmp_path / "target.db", actor=ACTOR)
+    assert not (tmp_path / "target.db").exists()
