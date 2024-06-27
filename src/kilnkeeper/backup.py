@@ -13,6 +13,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shutil
 import sqlite3
 import tempfile
 from datetime import datetime
@@ -259,4 +260,90 @@ def create_backup(
         "schema_version": manifest["schema_version"],
         "table_counts": manifest["table_counts"],
         "integrity_check": manifest["integrity_check"],
+    }
+
+
+def restore_backup(
+    backup_path: Path,
+    target_path: Path,
+    *,
+    actor: str,
+    force: bool = False,
+    now: datetime | None = None,
+) -> dict[str, object]:
+    """Restore a verified backup into ``target_path``.
+
+    The caller must not hold the target open. Overwriting a live
+    database requires ``force`` and first takes a verified safety
+    backup; if that fails, restore aborts with the target untouched.
+    """
+    actor = require_actor(actor)
+    verified = verify_backup(backup_path)
+    schema_version = verified["schema_version"]
+    assert isinstance(schema_version, int)
+    if schema_version > Store.expected_schema_version():
+        raise EnvironmentError_(
+            f"backup schema {schema_version} needs a newer Kilnkeeper"
+            f" (this build understands {Store.expected_schema_version()})",
+            details={"check": "schema_direction", "schema_version": schema_version},
+        )
+    if not target_path.parent.exists():
+        raise EnvironmentError_(f"database directory does not exist: {target_path.parent}")
+    safety_path: Path | None = None
+    if target_path.exists():
+        if not force:
+            raise ConflictError(
+                f"{target_path} already exists; pass --force to restore over it"
+                " (a safety backup is taken first)",
+                details={"destination": target_path.name},
+            )
+        stamp = (now or now_utc()).strftime("%Y%m%dT%H%M%SZ")
+        safety_path = target_path.with_name(f"{target_path.name}.pre-restore-{stamp}")
+        suffix = 2
+        while safety_path.exists() or manifest_path_for(safety_path).exists():
+            safety_path = target_path.with_name(f"{target_path.name}.pre-restore-{stamp}-{suffix}")
+            suffix += 1
+        current = Store.open(target_path, create=False, migrate=False)
+        try:
+            create_backup(current, safety_path, actor=actor)
+        finally:
+            current.close()
+        verify_backup(safety_path)
+    handle, temp_name = tempfile.mkstemp(
+        dir=target_path.parent, prefix=f".{target_path.name}.", suffix=".tmp"
+    )
+    os.close(handle)
+    temp_path = Path(temp_name)
+    try:
+        shutil.copyfile(backup_path, temp_path)
+        temp_path.chmod(0o600)
+        _fsync_file(temp_path)
+        verify_backup(temp_path, manifest_path=manifest_path_for(backup_path))
+        os.replace(temp_path, target_path)
+    except BaseException:
+        temp_path.unlink(missing_ok=True)
+        raise
+    restored = Store.open(target_path, create=False, migrate=True)
+    try:
+        with restored.transaction():
+            restored.audit(
+                actor=actor,
+                action="backup.restored",
+                entity="backup",
+                entity_id=None,
+                detail={
+                    "source": backup_path.name,
+                    "sha256_prefix": sha256_file(backup_path)[:16],
+                    "safety_backup": safety_path.name if safety_path else None,
+                    "schema_version": restored.schema_version(),
+                },
+            )
+        final_schema = restored.schema_version()
+    finally:
+        restored.close()
+    return {
+        "restored_from": str(backup_path),
+        "database": str(target_path),
+        "schema_version": final_schema,
+        "safety_backup": str(safety_path) if safety_path else None,
     }
