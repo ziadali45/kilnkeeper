@@ -6,6 +6,18 @@ source of truth and packaging reads it from there.
 
 ## Unreleased
 
+## 0.12.0 — 2026-12-27
+
+- Backup/restore: consistent snapshots via the SQLite online backup
+  API with a SHA-256 manifest (schema version, per-table counts),
+  verified before the manifest is written; read-only `backup verify`
+  naming the failed check; restore that verifies first, refuses
+  newer schemas, takes a verified pre-restore safety backup before
+  overwriting a live database, swaps atomically, migrates older
+  schemas and appends a `backup.restored` audit row. The runbook's
+  manual copy instructions are replaced by the real commands.
+  Nothing is ever deleted by backup code; retention stays manual.
+
 ## 0.11.0 — 2026-12-27
 
 - Import/export for members and pieces in CSV and versioned JSON:

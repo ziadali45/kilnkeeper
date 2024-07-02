@@ -20,6 +20,7 @@ from pathlib import Path
 
 from kilnkeeper import __version__
 from kilnkeeper.cli import (
+    backup_cmds,
     billing_cmds,
     booking_cmds,
     glaze_cmds,
@@ -54,6 +55,7 @@ _COMMAND_MODULES = (
     waitlist_cmds,
     series_cmds,
     transfer_cmds,
+    backup_cmds,
 )
 _SUBCOMMAND_ATTRS = (
     "member_command",
@@ -71,6 +73,7 @@ _SUBCOMMAND_ATTRS = (
     "series_command",
     "import_command",
     "export_command",
+    "backup_command",
 )
 
 
@@ -198,10 +201,20 @@ def main(argv: Sequence[str] | None = None) -> int:
         configure_logging(config)
         log_event(logging.DEBUG, "command.started", command=command, subcommand=subcommand)
         existed = Path(config.db_path).exists()
-        store = Store.open(
-            config.db_path,
-            create=args.command == "init",
-            migrate=args.command not in ("doctor", "stats"),
+        # Backup verify/restore must not hold the target database open:
+        # verify is read-only against the backup file, and restore
+        # atomically swaps the target. They receive a placeholder
+        # store and the resolved --db path instead.
+        detached = args.command == "backup" and _subcommand(args) in ("verify", "restore")
+        args._db_path = config.db_path
+        store = (
+            Store.open(":memory:", create=True)
+            if detached
+            else Store.open(
+                config.db_path,
+                create=args.command == "init",
+                migrate=args.command not in ("doctor", "stats"),
+            )
         )
         try:
             log_event(

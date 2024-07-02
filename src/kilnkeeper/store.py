@@ -73,6 +73,19 @@ class Store:
     def close(self) -> None:
         self._conn.close()
 
+    def backup_to(self, destination: str | Path) -> None:
+        """Consistent snapshot via the SQLite online backup API.
+
+        Never a raw file copy: a copy of a live database can capture a
+        torn state, while the backup API produces a consistent image
+        even if another connection is mid-transaction.
+        """
+        target = sqlite3.connect(str(destination), isolation_level=None)
+        try:
+            self._conn.backup(target)
+        finally:
+            target.close()
+
     def __enter__(self) -> Store:
         return self
 

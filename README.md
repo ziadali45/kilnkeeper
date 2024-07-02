@@ -79,6 +79,9 @@ documented in the command reference; a healthy run is silent.
   transfer with per-row reports, savepoint isolation, atomic and
   dry-run modes, duplicate policies, and round-trippable exports.
   Bookings and billing are deliberately not importable.
+- `backup create|verify|restore` — checksum-manifest snapshots via
+  the SQLite online backup API, read-only verification, and restore
+  with a verified pre-restore safety backup.
 
 Run `kilnkeeper <command> --help` for the flags of any command. Booking
 and load windows are ISO-8601 datetimes with a timezone, for example

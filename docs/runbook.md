@@ -24,69 +24,61 @@ data — but the surest check is a read: `kilnkeeper --db PATH member list`.
 
 ## Backup
 
-There is no built-in backup command yet, so back up the file honestly:
+Use the built-in command; it snapshots through the SQLite online
+backup API (consistent even while readers are attached — never copy
+the live file by hand, a mid-transaction copy can be torn), verifies
+the snapshot, and writes a checksum manifest beside it:
 
-1. **Stop writers.** Make sure nobody is mid-command. Kilnkeeper
-   commands are short-lived; a quiet moment at the desk is enough. Do
-   not copy the file while a command is running — a copy taken
-   mid-transaction can be torn.
-2. **Copy with SQLite, not plain `cp`, when available.** The online
-   backup is consistent even if a reader is attached:
+```bash
+kilnkeeper --db studio.db backup create \
+  --out studio-2027-03-02.db --actor desk
+kilnkeeper backup verify studio-2027-03-02.db
+```
 
-   ```bash
-   sqlite3 studio.db ".backup 'studio-2027-03-02.db'"
-   ```
+Both files (`studio-2027-03-02.db` and
+`studio-2027-03-02.db.manifest.json`) are `0600` and published
+atomically. Verify is read-only and checks the manifest, size,
+SHA-256, integrity, foreign keys, schema version and table counts;
+run it before trusting any backup, and periodically against the
+newest one. `--no-manifest` verifies the database alone and says so.
 
-   If `sqlite3` is unavailable, a plain file copy while no command is
-   running is acceptable:
+Store copies off the desk machine (encrypted drive or the studio's
+usual document backup), manifest included. A backup on the same disk
+only protects against mistakes, not disk failure.
 
-   ```bash
-   cp studio.db studio-2027-03-02.db
-   ```
-
-3. **Restrict permissions** on the copy: `chmod 600 studio-2027-03-02.db`.
-4. **Verify the backup opens** before trusting it:
-
-   ```bash
-   kilnkeeper --db studio-2027-03-02.db member list
-   sqlite3 studio-2027-03-02.db "PRAGMA integrity_check;"   # expect: ok
-   ```
-
-   Note that opening a backup with Kilnkeeper migrates it forward if it
-   is from an older version; verify on a throwaway copy if you need the
-   backup byte-identical to the original.
-5. **Store copies off the desk machine** (encrypted drive or the
-   studio's usual document backup). A backup on the same disk only
-   protects against mistakes, not disk failure.
-
-Suggested rhythm: daily copy, keep a week; weekly copy, keep a month.
-Name files with the date so rotation is obvious. Never delete the only
-copy of a database to "tidy up".
+Suggested rhythm: daily backup, keep a week; weekly backup, keep a
+month. Name files with the date so rotation is obvious. Kilnkeeper
+never deletes backups or manifests — pruning old ones is the
+studio's job, done deliberately, never the only copy.
 
 ## Restore
 
-1. Stop writers and move the current file aside — do not overwrite it
-   until the restore is proven:
+```bash
+kilnkeeper backup verify studio-2027-03-02.db
+kilnkeeper --db studio.db backup restore studio-2027-03-02.db \
+  --force --actor desk
+```
 
-   ```bash
-   mv studio.db studio.db.before-restore
-   cp studio-2027-03-02.db studio.db
-   chmod 600 studio.db
-   ```
+Restore verifies the backup first (manifest required) and refuses a
+backup from a newer schema. `--force` is required over a live
+database; before swapping, it takes a verified safety backup at
+`studio.db.pre-restore-<timestamp>` (plus manifest) and aborts if
+that fails. The report names the safety backup — that file is the
+record of everything between the backup and the incident, and the
+undo path if the restore was a mistake. Restoring into a path that
+does not exist yet needs no `--force`; that is the disaster-recovery
+path on a fresh machine.
 
-2. Verify: `kilnkeeper --db studio.db member list`, a spot-check of
-   `billing balance` for a member whose balance you know, and
-   `membership show --member ID` for a current member's allowance.
-3. Only once the restored database is trusted, archive
-   `studio.db.before-restore` with the other backups. It is the record
-   of everything that happened between the backup and the incident —
-   charges taken in that window will need re-entering by hand from
-   receipts, using `billing charge` / `billing pay` with the original
-   actor names where known.
+After restoring, spot-check: `member list`, a `billing balance` you
+know, and `membership show --member ID` for a current member.
+Charges taken between the backup and the incident need re-entering
+by hand from receipts, using `billing charge` / `billing pay` with
+the original actor names where known. The restored history gains
+one `backup.restored` audit row explaining the discontinuity.
 
 Restoring an older backup into a newer Kilnkeeper is fine: migrations
-apply on open. Restoring a newer database into an older Kilnkeeper is
-not supported — upgrade the tool instead (below).
+apply after the swap. A newer backup into an older Kilnkeeper is
+refused — upgrade the tool instead (below).
 
 ## Upgrading
 
@@ -193,7 +185,7 @@ recovery — fix the request, not the database.
 ## Routine checks
 
 - Weekly: run `doctor` and act on any warn/fail (it is read-only and
-  safe any time); verify the newest backup opens (above); glance at
+  safe any time); `backup verify` the newest backup; glance at
   `piece counts` for pieces ageing in `ready` — members forget
   pickups; check `material list --low-stock` before the next glaze
   mixing day. `stats` gives the month's numbers for the studio log.

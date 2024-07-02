@@ -398,3 +398,29 @@ with the global `--json`. CSV cells that could execute as spreadsheet
 formulas are prefixed with `'` and import strips that prefix back
 off, so export → import → export round-trips. Exports are audited
 with kind, row count and destination basename only.
+
+## `backup`
+
+- `backup create --out PATH [--force] --actor ACTOR` — consistent
+  snapshot of the `--db` database via the SQLite online backup API,
+  plus `PATH.manifest.json` with size, SHA-256, schema version and
+  per-table counts. The snapshot is verified before the manifest is
+  written; files are `0600` and published by atomic rename. Existing
+  destinations are refused without `--force`. Audited as
+  `backup.created` with the destination basename.
+- `backup verify PATH [--manifest PATH] [--no-manifest]` — read-only
+  verification: manifest format, size, SHA-256, integrity check,
+  foreign keys, migration contiguity, schema version and table
+  counts. Any failure is exit 2 naming the failed check.
+  `--no-manifest` checks the database only and reports the checksum
+  as unverified. No actor: it mutates nothing.
+- `backup restore PATH [--force] --actor ACTOR` — restore into the
+  `--db` path. The backup is verified first (manifest required);
+  a backup from a newer schema is refused. Restoring over a live
+  database requires `--force` and first takes a verified safety
+  backup beside it (`<db>.pre-restore-<timestamp>`); if the safety
+  backup fails, nothing is touched. The swap is atomic, older
+  schemas migrate after restore, and a `backup.restored` audit row
+  is appended to the restored history. Nothing is ever deleted:
+  source, safety backup and manifests all stay for the studio's own
+  retention policy.
