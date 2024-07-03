@@ -20,7 +20,7 @@ import json
 import logging
 import os
 import sqlite3
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager, suppress
 from pathlib import Path
 
@@ -195,17 +195,24 @@ class Store:
 
     # -- query helpers ----------------------------------------------------
 
-    def execute(self, sql: str, params: Sequence[object] = ()) -> sqlite3.Cursor:
-        return self._conn.execute(sql, tuple(params))
+    def execute(
+        self, sql: str, params: Sequence[object] | Mapping[str, object] = ()
+    ) -> sqlite3.Cursor:
+        bound = params if isinstance(params, Mapping) else tuple(params)
+        return self._conn.execute(sql, bound)
 
-    def one(self, sql: str, params: Sequence[object] = ()) -> sqlite3.Row | None:
-        row: sqlite3.Row | None = self._conn.execute(sql, tuple(params)).fetchone()
+    def one(
+        self, sql: str, params: Sequence[object] | Mapping[str, object] = ()
+    ) -> sqlite3.Row | None:
+        row: sqlite3.Row | None = self.execute(sql, params).fetchone()
         return row
 
-    def all(self, sql: str, params: Sequence[object] = ()) -> list[sqlite3.Row]:
-        return list(self._conn.execute(sql, tuple(params)).fetchall())
+    def all(
+        self, sql: str, params: Sequence[object] | Mapping[str, object] = ()
+    ) -> list[sqlite3.Row]:
+        return list(self.execute(sql, params).fetchall())
 
-    def scalar(self, sql: str, params: Sequence[object] = ()) -> object:
+    def scalar(self, sql: str, params: Sequence[object] | Mapping[str, object] = ()) -> object:
         row = self.one(sql, params)
         return None if row is None else row[0]
 
