@@ -36,9 +36,12 @@ def utilisation_report(
     if kind is not None and kind not in KINDS:
         raise ValidationError(f"kind must be one of {KINDS}, got {kind!r}")
     booking_clip = _CLIP.format(start="b.starts_at", end="b.ends_at")
+    # SQLite datetime() renders a space separator; normalise back to
+    # ISO 'T...Z' so lexical MAX/MIN clipping compares like with like.
     buffered_clip = _CLIP.format(
-        start="datetime(b.starts_at, '-' || r.setup_minutes || ' minutes')",
-        end="datetime(b.ends_at, '+' || r.cleanup_minutes || ' minutes')",
+        start="replace(datetime(b.starts_at, '-' || r.setup_minutes"
+        " || ' minutes'), ' ', 'T') || 'Z'",
+        end="replace(datetime(b.ends_at, '+' || r.cleanup_minutes || ' minutes'), ' ', 'T') || 'Z'",
     )
     maintenance_clip = _CLIP.format(start="m.starts_at", end="m.ends_at")
     load_clip = _CLIP.format(start="l.starts_at", end="l.ends_at")
