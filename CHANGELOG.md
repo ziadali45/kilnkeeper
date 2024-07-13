@@ -6,6 +6,19 @@ source of truth and packaging reads it from there.
 
 ## Unreleased
 
+## 0.13.0 — 2026-12-27
+
+- Read-only reports (`report utilisation|revenue|pieces|kilns|
+  members`): half-open periods with date bounds, one-decimal
+  percentages with `null` for no data, clipped booked unit-minutes
+  with no-show/buffer/maintenance separation, charged beside
+  collected revenue with voided and point-in-time outstanding,
+  piece aging from the latest event with stale-ready and
+  long-working lists, kiln fill/outcome/fee efficiency from
+  scheduled windows (no invented energy numbers), and member
+  activity with an inactive follow-up list. Migration 17 adds the
+  indexes the report queries use.
+
 ## 0.12.0 — 2026-12-27
 
 - Backup/restore: consistent snapshots via the SQLite online backup

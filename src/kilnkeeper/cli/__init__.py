@@ -28,6 +28,7 @@ from kilnkeeper.cli import (
     member_cmds,
     membership_cmds,
     piece_cmds,
+    report_cmds,
     resource_cmds,
     series_cmds,
     transfer_cmds,
@@ -56,6 +57,7 @@ _COMMAND_MODULES = (
     series_cmds,
     transfer_cmds,
     backup_cmds,
+    report_cmds,
 )
 _SUBCOMMAND_ATTRS = (
     "member_command",
@@ -74,6 +76,7 @@ _SUBCOMMAND_ATTRS = (
     "import_command",
     "export_command",
     "backup_command",
+    "report_command",
 )
 
 
@@ -213,7 +216,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             else Store.open(
                 config.db_path,
                 create=args.command == "init",
-                migrate=args.command not in ("doctor", "stats"),
+                migrate=args.command not in ("doctor", "stats", "report"),
             )
         )
         try:
