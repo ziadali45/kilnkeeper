@@ -82,6 +82,11 @@ documented in the command reference; a healthy run is silent.
 - `backup create|verify|restore` — checksum-manifest snapshots via
   the SQLite online backup API, read-only verification, and restore
   with a verified pre-restore safety backup.
+- `report utilisation|revenue|pieces|kilns|members` — read-only
+  reports over a half-open period: utilisation with no-show/buffer
+  separation, charged beside collected revenue, piece aging with a
+  stale-pickup list, kiln fill/outcomes/fees, and member activity
+  with an inactive follow-up list.
 
 Run `kilnkeeper <command> --help` for the flags of any command. Booking
 and load windows are ISO-8601 datetimes with a timezone, for example

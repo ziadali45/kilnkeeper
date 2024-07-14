@@ -578,4 +578,11 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
         " ON bookings (series_id, occurrence_date) WHERE series_id IS NOT NULL",
         "CREATE INDEX booking_series_member_idx ON booking_series (member_id, status, id)",
     ),
+    # 17: indexes the report queries actually use (revenue period scans
+    # by kind/method, kiln loads starting in a period).
+    (
+        "CREATE INDEX charges_created_kind_idx ON charges (created_at, kind)",
+        "CREATE INDEX payments_created_method_idx ON payments (created_at, method)",
+        "CREATE INDEX kiln_loads_starts_state_idx ON kiln_loads (starts_at, state)",
+    ),
 )

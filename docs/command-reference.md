@@ -424,3 +424,46 @@ with kind, row count and destination basename only.
   is appended to the restored history. Nothing is ever deleted:
   source, safety backup and manifests all stay for the studio's own
   retention policy.
+
+## `report`
+
+Reports are read-only: no `--actor`, no audit rows, no migration on
+open, safe to run from cron. Periods are half-open `[--from, --to)`;
+a plain date means midnight UTC and `--to` is exclusive, so
+`--from 2027-03-01 --to 2027-04-01` is March. The default period is
+the last 30 days. Every payload echoes the report name, period and
+generation time. An empty period is a successful zero answer.
+Percentages are one-decimal; a zero denominator renders `null`
+(no data), never `0.0`.
+
+- `report utilisation [--from X] [--to Y] [--kind KIND]
+  [--resource ID]` — per-resource booked unit-minutes (confirmed and
+  completed, clipped to the period), no-show minutes separately,
+  buffer minutes beside (not inside) booked time, available minutes
+  net of maintenance, utilisation percent, and kiln load
+  count/minutes shown beside bookings, never summed into them.
+  Totals per kind included.
+- `report revenue [--from X] [--to Y]
+  [--group-by kind|month|kind-month]` — charged (non-voided charges,
+  adjustments visible) beside collected (non-voided payments by
+  method), never conflated; voided counts/amounts separately;
+  outstanding is a point-in-time derived balance, labelled
+  period-independent. Months are UTC months of `created_at`.
+  Amounts are cents in JSON.
+- `report pieces [--as-of ISO] [--member ID] [--stale-days N]
+  [--limit N]` — per-state count and median/max days in state (from
+  the latest piece event), aging buckets for non-terminal pieces,
+  the stale-ready pickup list with member contact, and working
+  pieces over 60 days. Lists are capped with totals always shown.
+- `report kilns [--from X] [--to Y] [--kiln ID] [--program ID]` —
+  per-kiln and per-program loads starting in the period: unloaded/
+  cancelled counts, mean fill percent, pieces fired, outcome counts
+  and rates over outcome-bearing items only, firing fee revenue
+  (cross-checkable against `report revenue`'s firing kind), and mean
+  scheduled duration versus program estimate. Scheduled windows
+  only: Kilnkeeper records no actual firing times or energy use.
+- `report members [--from X] [--to Y] [--inactive-days N]
+  [--include-inactive] [--limit N]` — per-member bookings (count,
+  minutes, by kind), pieces created/in progress, period charges and
+  payments, current balance and last activity; plus the inactive
+  list of active members with no activity in the window.

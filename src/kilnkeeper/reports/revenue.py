@@ -1,0 +1,115 @@
+"""Revenue: charged and collected are different answers, labelled so."""
+
+from __future__ import annotations
+
+from datetime import datetime
+
+from kilnkeeper.errors import ValidationError
+from kilnkeeper.reports.period import Period, report_envelope
+from kilnkeeper.store import Store
+from kilnkeeper.timewin import format_instant
+
+GROUPINGS = ("kind", "month", "kind-month")
+
+
+def revenue_report(
+    store: Store,
+    period: Period,
+    *,
+    group_by: str = "kind",
+    now: datetime | None = None,
+) -> dict[str, object]:
+    """Charged (by kind/month) beside collected (by method).
+
+    Voided charges/payments are excluded from both views and reported
+    separately. Outstanding is a point-in-time derived balance, not a
+    period figure, and is labelled as such. Months are UTC months of
+    ``created_at``; the studio has no configured timezone yet.
+    """
+    if group_by not in GROUPINGS:
+        raise ValidationError(f"group_by must be one of {GROUPINGS}, got {group_by!r}")
+    bounds = {
+        "period_start": format_instant(period.start),
+        "period_end": format_instant(period.end),
+    }
+    if group_by == "kind":
+        select, group = "kind", "kind"
+    elif group_by == "month":
+        select, group = "strftime('%Y-%m', created_at) AS month", "month"
+    else:
+        select = "kind, strftime('%Y-%m', created_at) AS month"
+        group = "kind, month"
+    charged_rows = store.all(
+        f"SELECT {select}, COUNT(*) AS n, SUM(amount_cents) AS total FROM charges"
+        " WHERE voided_at IS NULL AND created_at >= :period_start"
+        f" AND created_at < :period_end GROUP BY {group} ORDER BY {group}",
+        bounds,
+    )
+    charged = [dict(row) for row in charged_rows]
+    collected_rows = store.all(
+        "SELECT method, COUNT(*) AS n, SUM(amount_cents) AS total FROM payments"
+        " WHERE voided_at IS NULL AND created_at >= :period_start"
+        " AND created_at < :period_end GROUP BY method ORDER BY method",
+        bounds,
+    )
+    collected = [dict(row) for row in collected_rows]
+    voided_charges = store.one(
+        "SELECT COUNT(*) AS n, COALESCE(SUM(amount_cents), 0) AS total FROM charges"
+        " WHERE voided_at IS NOT NULL AND created_at >= :period_start"
+        " AND created_at < :period_end",
+        bounds,
+    )
+    voided_payments = store.one(
+        "SELECT COUNT(*) AS n, COALESCE(SUM(amount_cents), 0) AS total FROM payments"
+        " WHERE voided_at IS NOT NULL AND created_at >= :period_start"
+        " AND created_at < :period_end",
+        bounds,
+    )
+    outstanding = store.one(
+        """
+        SELECT COALESCE(SUM(balance), 0) AS total,
+               COALESCE(SUM(balance > 0), 0) AS owing
+        FROM (
+          SELECT m.id,
+            COALESCE((SELECT SUM(amount_cents) FROM charges c
+                      WHERE c.member_id = m.id AND c.voided_at IS NULL), 0)
+            - COALESCE((SELECT SUM(amount_cents) FROM payments p
+                        WHERE p.member_id = m.id AND p.voided_at IS NULL), 0)
+            AS balance
+          FROM members m
+        )
+        """
+    )
+    assert voided_charges is not None and voided_payments is not None
+    assert outstanding is not None
+    payload = report_envelope("revenue", period, now=now)
+    payload.update(
+        {
+            "group_by": group_by,
+            "month_basis": "UTC month of created_at",
+            "charged": {
+                "label": "charged (non-voided charges in period)",
+                "rows": charged,
+                "total_cents": sum(int(row["total"]) for row in charged),
+                "count": sum(int(row["n"]) for row in charged),
+            },
+            "collected": {
+                "label": "collected (non-voided payments in period)",
+                "rows": collected,
+                "total_cents": sum(int(row["total"]) for row in collected),
+                "count": sum(int(row["n"]) for row in collected),
+            },
+            "voided": {
+                "charges_count": int(voided_charges["n"]),
+                "charges_cents": int(voided_charges["total"]),
+                "payments_count": int(voided_payments["n"]),
+                "payments_cents": int(voided_payments["total"]),
+            },
+            "outstanding": {
+                "label": "outstanding at report time (period-independent)",
+                "total_cents": int(outstanding["total"]),
+                "members_owing": int(outstanding["owing"]),
+            },
+        }
+    )
+    return payload
