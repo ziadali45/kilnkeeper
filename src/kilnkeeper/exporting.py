@@ -142,6 +142,18 @@ def export_records(
     """Export members/pieces to a file or stdout payload, audited."""
     actor = require_actor(actor)
     resolved = infer_format(destination, file_format)
+    if destination != "-" and str(store.path) != ":memory:":
+        # Writing the export over the live database would replace it
+        # with CSV/JSON and the audit insert would fail afterwards,
+        # too late to un-replace the file. Refuse before writing.
+        target = Path(destination)
+        if target.resolve() == store.path.resolve() or (
+            target.exists() and store.path.exists() and target.samefile(store.path)
+        ):
+            raise ValidationError(
+                "export destination is the database itself; choose another path",
+                details={"destination": target.name},
+            )
     with store.transaction():
         rows = export_rows(store, kind)
         text = render_export(kind, rows, resolved)

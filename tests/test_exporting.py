@@ -98,3 +98,18 @@ def test_full_round_trip_a_to_b(memory_store: Store) -> None:
             )
     finally:
         other.close()
+
+
+def test_export_onto_database_path_refused(store: Store, tmp_path: Path) -> None:
+    create_member(store, name="Ada", email="ada@example.org", actor=ACTOR)
+    before = (tmp_path / "studio.db").read_bytes()
+    with pytest.raises(ValidationError):
+        export_records(
+            store,
+            "members",
+            destination=str(tmp_path / "studio.db"),
+            actor=ACTOR,
+            file_format="csv",
+            force=True,
+        )
+    assert (tmp_path / "studio.db").read_bytes() == before
