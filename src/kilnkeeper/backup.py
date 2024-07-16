@@ -20,7 +20,7 @@ from datetime import datetime
 from pathlib import Path
 
 from kilnkeeper import __version__
-from kilnkeeper.errors import ConflictError, EnvironmentError_, require_actor
+from kilnkeeper.errors import ConflictError, EnvironmentError_, ValidationError, require_actor
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import format_instant, now_utc
 
@@ -210,6 +210,18 @@ def create_backup(
     """Snapshot the database, verify it, then publish backup+manifest."""
     actor = require_actor(actor)
     manifest_destination = manifest_path_for(destination)
+    if str(store.path) != ":memory:":
+        # Publishing a backup (or its manifest) over the live database
+        # replaces it with its own snapshot and the audit insert then
+        # fails against a readonly file. Refuse before writing.
+        for candidate in (destination, manifest_destination):
+            if candidate.resolve() == store.path.resolve() or (
+                candidate.exists() and store.path.exists() and candidate.samefile(store.path)
+            ):
+                raise ValidationError(
+                    "backup destination is the database itself; choose another path",
+                    details={"destination": candidate.name},
+                )
     if not force and (destination.exists() or manifest_destination.exists()):
         raise ConflictError(
             f"{destination} already exists; pass --force to overwrite it",

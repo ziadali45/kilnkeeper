@@ -126,3 +126,14 @@ def test_restore_newer_schema_refused(store: Store, tmp_path: Path) -> None:
     with pytest.raises(EnvironmentError_, match="newer Kilnkeeper"):
         restore_backup(backup, tmp_path / "target.db", actor=ACTOR)
     assert not (tmp_path / "target.db").exists()
+
+
+def test_backup_onto_database_path_refused(store: Store, tmp_path: Path) -> None:
+    from kilnkeeper.errors import ValidationError
+
+    create_member(store, name="Ada", email="ada@example.org", actor=ACTOR)
+    before = (tmp_path / "studio.db").read_bytes()
+    with pytest.raises(ValidationError):
+        create_backup(store, tmp_path / "studio.db", actor=ACTOR, force=True)
+    assert (tmp_path / "studio.db").read_bytes() == before
+    assert not manifest_path_for(tmp_path / "studio.db").exists()
