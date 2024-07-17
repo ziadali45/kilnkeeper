@@ -12,7 +12,7 @@ from kilnkeeper.backup import (
     restore_backup,
     verify_backup,
 )
-from kilnkeeper.errors import ConflictError, EnvironmentError_
+from kilnkeeper.errors import ConflictError, EnvironmentError_, ValidationError
 from kilnkeeper.members import create_member
 from kilnkeeper.store import Store
 
@@ -129,11 +129,36 @@ def test_restore_newer_schema_refused(store: Store, tmp_path: Path) -> None:
 
 
 def test_backup_onto_database_path_refused(store: Store, tmp_path: Path) -> None:
-    from kilnkeeper.errors import ValidationError
-
     create_member(store, name="Ada", email="ada@example.org", actor=ACTOR)
     before = (tmp_path / "studio.db").read_bytes()
     with pytest.raises(ValidationError):
         create_backup(store, tmp_path / "studio.db", actor=ACTOR, force=True)
     assert (tmp_path / "studio.db").read_bytes() == before
     assert not manifest_path_for(tmp_path / "studio.db").exists()
+
+
+def test_restore_over_corrupt_target_preserves_it_aside(store: Store, tmp_path: Path) -> None:
+    create_member(store, name="Ada", email="ada@example.org", actor=ACTOR)
+    backup = tmp_path / "good.db"
+    create_backup(store, backup, actor=ACTOR)
+    target = tmp_path / "live.db"
+    target.write_bytes(b"not a database at all")
+    payload = restore_backup(backup, target, actor=ACTOR, force=True)
+    safety = Path(str(payload["safety_backup"]))
+    assert safety.read_bytes() == b"not a database at all"
+    restored = Store.open(target, create=False)
+    try:
+        assert restored.scalar("SELECT COUNT(*) FROM members") == 1
+    finally:
+        restored.close()
+
+
+def test_restore_over_empty_target(store: Store, tmp_path: Path) -> None:
+    create_member(store, name="Ada", email="ada@example.org", actor=ACTOR)
+    backup = tmp_path / "good.db"
+    create_backup(store, backup, actor=ACTOR)
+    target = tmp_path / "live.db"
+    target.write_bytes(b"")
+    payload = restore_backup(backup, target, actor=ACTOR, force=True)
+    assert Path(str(payload["safety_backup"])).read_bytes() == b""
+    assert verify_backup(target, no_manifest=True)["ok"] is True

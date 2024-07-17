@@ -309,18 +309,29 @@ def restore_backup(
                 " (a safety backup is taken first)",
                 details={"destination": target_path.name},
             )
+        if not target_path.is_file():
+            raise EnvironmentError_(f"restore target is not a file: {target_path}")
         stamp = (now or now_utc()).strftime("%Y%m%dT%H%M%SZ")
         safety_path = target_path.with_name(f"{target_path.name}.pre-restore-{stamp}")
         suffix = 2
         while safety_path.exists() or manifest_path_for(safety_path).exists():
             safety_path = target_path.with_name(f"{target_path.name}.pre-restore-{stamp}-{suffix}")
             suffix += 1
-        current = Store.open(target_path, create=False, migrate=False)
         try:
-            create_backup(current, safety_path, actor=actor)
-        finally:
-            current.close()
-        verify_backup(safety_path)
+            verify_backup(target_path, no_manifest=True)
+        except EnvironmentError_:
+            # The target is corrupt or empty — exactly the case restore
+            # exists for. It cannot be safety-backed-up, so preserve it
+            # untouched beside the restored database instead of opening
+            # it and aborting.
+            os.replace(target_path, safety_path)
+        else:
+            current = Store.open(target_path, create=False, migrate=False)
+            try:
+                create_backup(current, safety_path, actor=actor)
+            finally:
+                current.close()
+            verify_backup(safety_path)
     handle, temp_name = tempfile.mkstemp(
         dir=target_path.parent, prefix=f".{target_path.name}.", suffix=".tmp"
     )
