@@ -8,7 +8,7 @@ from pathlib import Path
 from kilnkeeper.cli.common import HandlerMap, SubParsers, add_actor
 from kilnkeeper.errors import EnvironmentError_, ValidationError
 from kilnkeeper.exporting import export_records, infer_format
-from kilnkeeper.importing import DUPLICATE_POLICIES, import_rows
+from kilnkeeper.importing import DUPLICATE_POLICIES, PIECE_DUPLICATE_POLICIES, import_rows
 from kilnkeeper.store import Store
 from kilnkeeper.transfer import FORMATS, KINDS, parse_transfer
 
@@ -22,8 +22,8 @@ def register(sub: SubParsers) -> HandlerMap:
         command.add_argument("--format", choices=FORMATS, help="default: infer from extension")
         command.add_argument("--atomic", action="store_true", help="roll back all on any failure")
         command.add_argument("--dry-run", action="store_true", help="validate without writing")
-        if kind == "members":
-            command.add_argument("--on-duplicate", choices=DUPLICATE_POLICIES, default="error")
+        policies = DUPLICATE_POLICIES if kind == "members" else PIECE_DUPLICATE_POLICIES
+        command.add_argument("--on-duplicate", choices=policies, default="error")
         add_actor(command)
 
     exporting = sub.add_parser("export", help="export members or pieces to a file")
