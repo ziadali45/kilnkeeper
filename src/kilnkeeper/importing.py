@@ -38,6 +38,9 @@ from kilnkeeper.transfer import (
 )
 
 DUPLICATE_POLICIES = ("error", "skip", "update")
+# Pieces have no natural key, so "update" is meaningless for them; an
+# exact-match duplicate is an error, a skip, or explicitly allowed.
+PIECE_DUPLICATE_POLICIES = ("error", "skip", "allow")
 
 
 def _apply_member_row(
@@ -124,7 +127,9 @@ def _resolve_shelf(store: Store, fields: dict[str, object], row: TransferRow) ->
     return resource.id
 
 
-def _apply_piece_row(store: Store, row: TransferRow, *, actor: str) -> RowResult:
+def _apply_piece_row(
+    store: Store, row: TransferRow, *, actor: str, on_duplicate: str = "error"
+) -> RowResult:
     fields = clean_row_fields("pieces", row)
     member_email = parse_str_field(fields, "member_email", required=True)
     title = parse_str_field(fields, "title", required=True)
@@ -137,17 +142,50 @@ def _apply_piece_row(store: Store, row: TransferRow, *, actor: str) -> RowResult
             details={"row": row.number, "member_email": member_email},
         )
     state = parse_str_field(fields, "state") or "thrown"
+    weight_grams = parse_int_field(fields, "weight_grams")
+    shelf_units = (
+        parse_int_field(fields, "shelf_units") if field_present(fields, "shelf_units") else 1
+    )
+    shelf_resource_id = _resolve_shelf(store, fields, row)
+    if on_duplicate != "allow":
+        # Re-importing the same file must not silently double shelf
+        # stock: an exact match on every imported field is a duplicate.
+        existing = store.one(
+            "SELECT id FROM pieces WHERE member_id = ? AND title = ? AND clay_body = ?"
+            " AND weight_grams = ? AND shelf_units = ? AND state = ?"
+            " AND shelf_resource_id IS ? ORDER BY id LIMIT 1",
+            (
+                member.id,
+                " ".join(title.split()),
+                " ".join(clay_body.split()),
+                weight_grams,
+                shelf_units,
+                state,
+                shelf_resource_id,
+            ),
+        )
+        if existing is not None:
+            if on_duplicate == "skip":
+                return RowResult(
+                    row=row.number,
+                    status="skipped",
+                    record_id=int(existing["id"]),
+                    ignored_fields=ignored_exported_fields(row),
+                )
+            raise ConflictError(
+                f"an identical piece already exists for {member_email}: {title!r}"
+                " (pass --on-duplicate skip or allow to proceed)",
+                details={"piece_id": int(existing["id"]), "row": row.number},
+            )
     piece = create_piece(
         store,
         member_id=member.id,
         title=title,
         clay_body=clay_body,
-        weight_grams=parse_int_field(fields, "weight_grams"),
+        weight_grams=weight_grams,
         actor=actor,
-        shelf_units=parse_int_field(fields, "shelf_units")
-        if field_present(fields, "shelf_units")
-        else 1,
-        shelf_resource_id=_resolve_shelf(store, fields, row),
+        shelf_units=shelf_units,
+        shelf_resource_id=shelf_resource_id,
         initial_state=state,
         event_note="imported" if state != "thrown" else "",
         audit_detail={"via": "import", "row": row.number},
@@ -185,10 +223,9 @@ def import_rows(
     actor = require_actor(actor)
     if kind not in ("members", "pieces"):
         raise ValidationError(f"kind must be 'members' or 'pieces', got {kind!r}")
-    if on_duplicate not in DUPLICATE_POLICIES:
-        raise ValidationError(
-            f"on_duplicate must be one of {DUPLICATE_POLICIES}, got {on_duplicate!r}"
-        )
+    allowed = DUPLICATE_POLICIES if kind == "members" else PIECE_DUPLICATE_POLICIES
+    if on_duplicate not in allowed:
+        raise ValidationError(f"on_duplicate must be one of {allowed}, got {on_duplicate!r}")
     results: list[RowResult] = []
     rolled_back = False
     with store.transaction():
@@ -202,7 +239,9 @@ def import_rows(
                                     store, row, actor=actor, on_duplicate=on_duplicate
                                 )
                             else:
-                                result = _apply_piece_row(store, row, actor=actor)
+                                result = _apply_piece_row(
+                                    store, row, actor=actor, on_duplicate=on_duplicate
+                                )
                     except KilnkeeperError as error:
                         result = RowResult(
                             row=row.number,

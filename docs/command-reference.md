@@ -368,13 +368,15 @@ load items exist; cancel or move those first.
   Duplicate emails error by default, or are skipped/updated with
   `--on-duplicate` (update never changes email or `joined_on`).
 - `import pieces --file PATH [--format csv|json] [--atomic]
-  [--dry-run] --actor ACTOR` — import pieces (`member_email`, `title`,
-  `clay_body`, `weight_grams` required; `shelf_units`, `state`,
-  `shelf` optional, shelf as `shelf:Name`). A piece imported in a
-  later state gets one honest `NULL -> state` history event noted
-  `imported`, not a fabricated walk through earlier states. Pieces
-  have no natural key: importing the same file twice creates
-  duplicates, so use `--dry-run` first.
+  [--on-duplicate error|skip|allow] [--dry-run] --actor ACTOR` —
+  import pieces (`member_email`, `title`, `clay_body`, `weight_grams`
+  required; `shelf_units`, `state`, `shelf` optional, shelf as
+  `shelf:Name`). A piece imported in a later state gets one honest
+  `NULL -> state` history event noted `imported`, not a fabricated
+  walk through earlier states. Pieces have no natural key, so an
+  exact match on every imported field is a duplicate: it errors by
+  default, is skipped with `--on-duplicate skip`, and is created
+  anyway only with `--on-duplicate allow`.
 
 Bookings and billing are deliberately not importable; importing money
 history or capacity claims from a spreadsheet is how ledgers corrupt.

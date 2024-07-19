@@ -20,7 +20,7 @@ from datetime import datetime
 from pathlib import Path
 
 from kilnkeeper import __version__
-from kilnkeeper.errors import ConflictError, EnvironmentError_, require_actor
+from kilnkeeper.errors import ConflictError, EnvironmentError_, ValidationError, require_actor
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import format_instant, now_utc
 
@@ -210,6 +210,18 @@ def create_backup(
     """Snapshot the database, verify it, then publish backup+manifest."""
     actor = require_actor(actor)
     manifest_destination = manifest_path_for(destination)
+    if str(store.path) != ":memory:":
+        # Publishing a backup (or its manifest) over the live database
+        # replaces it with its own snapshot and the audit insert then
+        # fails against a readonly file. Refuse before writing.
+        for candidate in (destination, manifest_destination):
+            if candidate.resolve() == store.path.resolve() or (
+                candidate.exists() and store.path.exists() and candidate.samefile(store.path)
+            ):
+                raise ValidationError(
+                    "backup destination is the database itself; choose another path",
+                    details={"destination": candidate.name},
+                )
     if not force and (destination.exists() or manifest_destination.exists()):
         raise ConflictError(
             f"{destination} already exists; pass --force to overwrite it",
@@ -297,18 +309,29 @@ def restore_backup(
                 " (a safety backup is taken first)",
                 details={"destination": target_path.name},
             )
+        if not target_path.is_file():
+            raise EnvironmentError_(f"restore target is not a file: {target_path}")
         stamp = (now or now_utc()).strftime("%Y%m%dT%H%M%SZ")
         safety_path = target_path.with_name(f"{target_path.name}.pre-restore-{stamp}")
         suffix = 2
         while safety_path.exists() or manifest_path_for(safety_path).exists():
             safety_path = target_path.with_name(f"{target_path.name}.pre-restore-{stamp}-{suffix}")
             suffix += 1
-        current = Store.open(target_path, create=False, migrate=False)
         try:
-            create_backup(current, safety_path, actor=actor)
-        finally:
-            current.close()
-        verify_backup(safety_path)
+            verify_backup(target_path, no_manifest=True)
+        except EnvironmentError_:
+            # The target is corrupt or empty — exactly the case restore
+            # exists for. It cannot be safety-backed-up, so preserve it
+            # untouched beside the restored database instead of opening
+            # it and aborting.
+            os.replace(target_path, safety_path)
+        else:
+            current = Store.open(target_path, create=False, migrate=False)
+            try:
+                create_backup(current, safety_path, actor=actor)
+            finally:
+                current.close()
+            verify_backup(safety_path)
     handle, temp_name = tempfile.mkstemp(
         dir=target_path.parent, prefix=f".{target_path.name}.", suffix=".tmp"
     )
