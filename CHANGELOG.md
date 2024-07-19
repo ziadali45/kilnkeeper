@@ -6,6 +6,15 @@ source of truth and packaging reads it from there.
 
 ## Unreleased
 
+## 0.13.1 — 2026-12-27
+
+- Export and backup refuse a destination equal to the live database
+  path instead of replacing it and failing afterwards. Restore over
+  a corrupt or empty target preserves the unreadable file untouched
+  beside the restored database instead of aborting. Piece import
+  gains `--on-duplicate error|skip|allow` on exact field match, so
+  re-importing a pieces file no longer silently duplicates stock.
+
 ## 0.13.0 — 2026-12-27
 
 - Read-only reports (`report utilisation|revenue|pieces|kilns|
