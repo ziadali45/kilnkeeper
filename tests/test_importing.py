@@ -153,3 +153,25 @@ def test_piece_import_state_shelf_and_unknown_member(memory_store: Store) -> Non
     assert history[0].from_state is None
     assert history[0].to_state == "ready"
     assert history[0].note == "imported"
+
+
+def test_piece_reimport_duplicate_policies(memory_store: Store) -> None:
+    create_member(memory_store, name="Ada", email="ada@example.org", actor=ACTOR)
+    text = (
+        "member_email,title,clay_body,weight_grams,state\nada@example.org,Mug,stoneware,420,ready\n"
+    )
+    first = import_rows(memory_store, "pieces", piece_rows(text), actor=ACTOR)
+    assert first.rows[0].status == "created"
+    again = import_rows(memory_store, "pieces", piece_rows(text), actor=ACTOR)
+    assert again.rows[0].status == "error"
+    assert again.rows[0].code == "conflict"
+    skipped = import_rows(
+        memory_store, "pieces", piece_rows(text), actor=ACTOR, on_duplicate="skip"
+    )
+    assert skipped.rows[0].status == "skipped"
+    assert skipped.rows[0].record_id == first.rows[0].record_id
+    allowed = import_rows(
+        memory_store, "pieces", piece_rows(text), actor=ACTOR, on_duplicate="allow"
+    )
+    assert allowed.rows[0].status == "created"
+    assert memory_store.scalar("SELECT COUNT(*) FROM pieces") == 2
