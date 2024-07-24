@@ -719,4 +719,81 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
         "CREATE INDEX class_session_resources_resource_idx"
         " ON class_session_resources (resource_id, session_id)",
     ),
+    # 21: enrolments, attendance, refund/clay ledgers, instructor pay.
+    # Refunds and clay issues are ledger rows so sourced charges and
+    # stock consumption stay idempotent per row.
+    (
+        """
+        CREATE TABLE enrolments (
+            id INTEGER PRIMARY KEY,
+            offering_id INTEGER NOT NULL REFERENCES class_offerings(id),
+            member_id INTEGER NOT NULL REFERENCES members(id),
+            status TEXT NOT NULL DEFAULT 'enrolled'
+                CHECK (status IN ('enrolled', 'waitlisted', 'withdrawn', 'completed')),
+            enrolled_at TEXT NOT NULL,
+            withdrawn_at TEXT,
+            fee_charged_cents INTEGER NOT NULL DEFAULT 0
+                CHECK (fee_charged_cents >= 0),
+            created_by TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            UNIQUE (offering_id, member_id)
+        )
+        """,
+        "CREATE INDEX enrolments_offering_idx ON enrolments (offering_id, status, id)",
+        "CREATE INDEX enrolments_member_idx ON enrolments (member_id, status, id)",
+        """
+        CREATE TABLE attendance (
+            id INTEGER PRIMARY KEY,
+            session_id INTEGER NOT NULL REFERENCES class_sessions(id),
+            enrolment_id INTEGER NOT NULL REFERENCES enrolments(id),
+            mark TEXT NOT NULL CHECK (mark IN ('present', 'late', 'absent', 'excused')),
+            recorded_by TEXT NOT NULL,
+            recorded_at TEXT NOT NULL,
+            UNIQUE (session_id, enrolment_id)
+        )
+        """,
+        """
+        CREATE TABLE enrolment_refunds (
+            id INTEGER PRIMARY KEY,
+            enrolment_id INTEGER NOT NULL REFERENCES enrolments(id),
+            session_id INTEGER REFERENCES class_sessions(id),
+            amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
+            reason TEXT NOT NULL CHECK (length(trim(reason)) > 0),
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        )
+        """,
+        "CREATE UNIQUE INDEX enrolment_refunds_session_idx"
+        " ON enrolment_refunds (enrolment_id, session_id)"
+        " WHERE session_id IS NOT NULL",
+        """
+        CREATE TABLE class_clay_issues (
+            id INTEGER PRIMARY KEY,
+            enrolment_id INTEGER NOT NULL REFERENCES enrolments(id),
+            session_id INTEGER REFERENCES class_sessions(id),
+            grams INTEGER NOT NULL CHECK (grams > 0),
+            issued_by TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        )
+        """,
+        """
+        CREATE TABLE instructor_payments (
+            id INTEGER PRIMARY KEY,
+            instructor_id INTEGER NOT NULL REFERENCES instructors(id),
+            session_id INTEGER REFERENCES class_sessions(id),
+            amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
+            method TEXT NOT NULL DEFAULT 'transfer'
+                CHECK (method IN ('cash', 'card', 'transfer', 'other')),
+            reference TEXT NOT NULL DEFAULT '',
+            paid_by TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            voided_at TEXT,
+            voided_by TEXT,
+            void_reason TEXT
+        )
+        """,
+        "CREATE UNIQUE INDEX instructor_payments_session_idx"
+        " ON instructor_payments (session_id)"
+        " WHERE session_id IS NOT NULL AND voided_at IS NULL",
+    ),
 )
