@@ -622,4 +622,44 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
         "CREATE INDEX charges_member_idx ON charges (member_id, created_at, id)",
         "CREATE INDEX charges_created_kind_idx ON charges (created_at, kind)",
     ),
+    # 19: class instructors and course templates. Terms live on the
+    # course; offerings snapshot them when a cohort is scheduled.
+    (
+        """
+        CREATE TABLE instructors (
+            id INTEGER PRIMARY KEY,
+            member_id INTEGER REFERENCES members(id),
+            name TEXT NOT NULL CHECK (length(trim(name)) > 0),
+            email TEXT NOT NULL UNIQUE CHECK (email LIKE '%@%.%'),
+            hourly_pay_cents INTEGER NOT NULL DEFAULT 0 CHECK (hourly_pay_cents >= 0),
+            status TEXT NOT NULL DEFAULT 'active'
+                CHECK (status IN ('active', 'inactive')),
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """,
+        """
+        CREATE TABLE courses (
+            id INTEGER PRIMARY KEY,
+            title TEXT NOT NULL CHECK (length(trim(title)) > 0),
+            level TEXT NOT NULL DEFAULT ''
+                CHECK (level IN ('', 'intro', 'intermediate', 'advanced', 'all_levels')),
+            description TEXT NOT NULL DEFAULT '',
+            session_count INTEGER NOT NULL CHECK (session_count >= 1),
+            session_minutes INTEGER NOT NULL CHECK (session_minutes >= 15),
+            capacity INTEGER NOT NULL CHECK (capacity >= 1),
+            fee_cents INTEGER NOT NULL DEFAULT 0 CHECK (fee_cents >= 0),
+            clay_grams_included INTEGER NOT NULL DEFAULT 0
+                CHECK (clay_grams_included >= 0),
+            clay_material_id INTEGER REFERENCES materials(id),
+            firing_units_included INTEGER NOT NULL DEFAULT 0
+                CHECK (firing_units_included >= 0),
+            status TEXT NOT NULL DEFAULT 'active'
+                CHECK (status IN ('active', 'retired')),
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """,
+    ),
 )
