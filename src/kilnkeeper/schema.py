@@ -662,4 +662,61 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
         )
         """,
     ),
+    # 20: scheduled cohorts. Offerings snapshot course terms; sessions
+    # are materialised rows holding explicit resource allocations.
+    (
+        """
+        CREATE TABLE class_offerings (
+            id INTEGER PRIMARY KEY,
+            course_id INTEGER NOT NULL REFERENCES courses(id),
+            instructor_id INTEGER NOT NULL REFERENCES instructors(id),
+            room_resource_id INTEGER NOT NULL REFERENCES resources(id),
+            title TEXT NOT NULL CHECK (length(trim(title)) > 0),
+            session_minutes INTEGER NOT NULL CHECK (session_minutes >= 15),
+            capacity INTEGER NOT NULL CHECK (capacity >= 1),
+            fee_cents INTEGER NOT NULL DEFAULT 0 CHECK (fee_cents >= 0),
+            clay_grams_included INTEGER NOT NULL DEFAULT 0
+                CHECK (clay_grams_included >= 0),
+            clay_material_id INTEGER REFERENCES materials(id),
+            firing_units_included INTEGER NOT NULL DEFAULT 0
+                CHECK (firing_units_included >= 0),
+            instructor_pay_cents_per_session INTEGER NOT NULL DEFAULT 0
+                CHECK (instructor_pay_cents_per_session >= 0),
+            status TEXT NOT NULL DEFAULT 'scheduled'
+                CHECK (status IN ('scheduled', 'running', 'completed', 'cancelled')),
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """,
+        """
+        CREATE TABLE class_sessions (
+            id INTEGER PRIMARY KEY,
+            offering_id INTEGER NOT NULL REFERENCES class_offerings(id),
+            sequence INTEGER NOT NULL CHECK (sequence >= 1),
+            starts_at TEXT NOT NULL,
+            ends_at TEXT NOT NULL CHECK (ends_at > starts_at),
+            status TEXT NOT NULL DEFAULT 'scheduled'
+                CHECK (status IN ('scheduled', 'completed', 'cancelled')),
+            cancel_reason TEXT NOT NULL DEFAULT '',
+            is_makeup INTEGER NOT NULL DEFAULT 0 CHECK (is_makeup IN (0, 1)),
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            UNIQUE (offering_id, sequence)
+        )
+        """,
+        "CREATE INDEX class_sessions_window_idx ON class_sessions (status, starts_at, ends_at)",
+        "CREATE INDEX class_sessions_offering_idx ON class_sessions (offering_id, sequence)",
+        """
+        CREATE TABLE class_session_resources (
+            id INTEGER PRIMARY KEY,
+            session_id INTEGER NOT NULL REFERENCES class_sessions(id),
+            resource_id INTEGER NOT NULL REFERENCES resources(id),
+            quantity INTEGER NOT NULL DEFAULT 1 CHECK (quantity >= 1),
+            UNIQUE (session_id, resource_id)
+        )
+        """,
+        "CREATE INDEX class_session_resources_resource_idx"
+        " ON class_session_resources (resource_id, session_id)",
+    ),
 )
