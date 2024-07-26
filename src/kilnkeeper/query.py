@@ -59,6 +59,7 @@ _COLUMNS = frozenset(
         "session_id",
         "sku",
         "kind",
+        "level",
         "member_id",
         "name",
         "piece_id",
