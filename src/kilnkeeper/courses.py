@@ -10,7 +10,7 @@ from __future__ import annotations
 import sqlite3
 from dataclasses import dataclass
 
-from kilnkeeper.errors import ValidationError, require_actor
+from kilnkeeper.errors import ConflictError, ValidationError, require_actor
 from kilnkeeper.materials import get_material
 from kilnkeeper.money import format_cents
 from kilnkeeper.query import ClauseBuilder, get_or_404, page_clause
@@ -184,3 +184,76 @@ def list_courses(
     sql = f"SELECT * FROM courses{builder.where()} ORDER BY title COLLATE NOCASE, id{page}"
     rows = store.all(sql, [*builder.params, *page_params])
     return [_from_row(row) for row in rows]
+
+
+def retire_course(store: Store, course_id: int, *, actor: str) -> Course:
+    """Retire a template; scheduled offerings keep their snapshot terms."""
+    actor = require_actor(actor)
+    with store.transaction():
+        course = get_course(store, course_id)
+        if course.status == "retired":
+            raise ConflictError(f"course {course_id} is already retired")
+        store.execute(
+            "UPDATE courses SET status = 'retired', updated_at = ? WHERE id = ?",
+            (format_instant(now_utc()), course_id),
+        )
+        store.audit(
+            actor=actor,
+            action="course.retired",
+            entity="course",
+            entity_id=course_id,
+            detail={"title": course.title},
+        )
+        return get_course(store, course_id)
+
+
+def update_course_terms(
+    store: Store,
+    course_id: int,
+    *,
+    actor: str,
+    title: str | None = None,
+    fee_cents: int | None = None,
+    capacity: int | None = None,
+    session_count: int | None = None,
+    session_minutes: int | None = None,
+) -> Course:
+    """Edit template terms for future offerings; sold cohorts are snapshots."""
+    actor = require_actor(actor)
+    with store.transaction():
+        course = get_course(store, course_id)
+        merged = {
+            "title": course.title if title is None else title,
+            "level": course.level,
+            "session_count": course.session_count if session_count is None else session_count,
+            "session_minutes": (
+                course.session_minutes if session_minutes is None else session_minutes
+            ),
+            "capacity": course.capacity if capacity is None else capacity,
+            "fee_cents": course.fee_cents if fee_cents is None else fee_cents,
+            "clay_grams_included": course.clay_grams_included,
+            "clay_material_id": course.clay_material_id,
+            "firing_units_included": course.firing_units_included,
+        }
+        cleaned = _validate_terms(**merged)  # type: ignore[arg-type]
+        store.execute(
+            "UPDATE courses SET title = ?, fee_cents = ?, capacity = ?,"
+            " session_count = ?, session_minutes = ?, updated_at = ? WHERE id = ?",
+            (
+                cleaned,
+                merged["fee_cents"],
+                merged["capacity"],
+                merged["session_count"],
+                merged["session_minutes"],
+                format_instant(now_utc()),
+                course_id,
+            ),
+        )
+        store.audit(
+            actor=actor,
+            action="course.terms_updated",
+            entity="course",
+            entity_id=course_id,
+            detail={"title": cleaned, "fee_cents": merged["fee_cents"]},
+        )
+        return get_course(store, course_id)
