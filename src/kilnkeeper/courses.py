@@ -222,29 +222,31 @@ def update_course_terms(
     actor = require_actor(actor)
     with store.transaction():
         course = get_course(store, course_id)
-        merged = {
-            "title": course.title if title is None else title,
-            "level": course.level,
-            "session_count": course.session_count if session_count is None else session_count,
-            "session_minutes": (
-                course.session_minutes if session_minutes is None else session_minutes
-            ),
-            "capacity": course.capacity if capacity is None else capacity,
-            "fee_cents": course.fee_cents if fee_cents is None else fee_cents,
-            "clay_grams_included": course.clay_grams_included,
-            "clay_material_id": course.clay_material_id,
-            "firing_units_included": course.firing_units_included,
-        }
-        cleaned = _validate_terms(**merged)  # type: ignore[arg-type]
+        new_title = course.title if title is None else title
+        new_fee = course.fee_cents if fee_cents is None else fee_cents
+        new_capacity = course.capacity if capacity is None else capacity
+        new_count = course.session_count if session_count is None else session_count
+        new_minutes = course.session_minutes if session_minutes is None else session_minutes
+        cleaned = _validate_terms(
+            title=new_title,
+            level=course.level,
+            session_count=new_count,
+            session_minutes=new_minutes,
+            capacity=new_capacity,
+            fee_cents=new_fee,
+            clay_grams_included=course.clay_grams_included,
+            clay_material_id=course.clay_material_id,
+            firing_units_included=course.firing_units_included,
+        )
         store.execute(
             "UPDATE courses SET title = ?, fee_cents = ?, capacity = ?,"
             " session_count = ?, session_minutes = ?, updated_at = ? WHERE id = ?",
             (
                 cleaned,
-                merged["fee_cents"],
-                merged["capacity"],
-                merged["session_count"],
-                merged["session_minutes"],
+                new_fee,
+                new_capacity,
+                new_count,
+                new_minutes,
                 format_instant(now_utc()),
                 course_id,
             ),
@@ -254,6 +256,6 @@ def update_course_terms(
             action="course.terms_updated",
             entity="course",
             entity_id=course_id,
-            detail={"title": cleaned, "fee_cents": merged["fee_cents"]},
+            detail={"title": cleaned, "fee_cents": new_fee},
         )
         return get_course(store, course_id)
