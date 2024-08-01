@@ -35,6 +35,7 @@ class Span:
 
     window: Window
     quantity: int
+    origin: str = ""
 
 
 def price_for_minutes(hourly_rate_cents: int, minutes: int, quantity: int) -> int:
@@ -53,13 +54,16 @@ def _overlap_bounds(resource: Resource, window: Window) -> tuple[str, str]:
     return format_instant(buffered.end + reach), format_instant(buffered.start - reach)
 
 
-def _spans(rows: list[sqlite3.Row], resource: Resource, window: Window) -> list[Span]:
+def _spans(
+    rows: list[sqlite3.Row], resource: Resource, window: Window, origin: str = ""
+) -> list[Span]:
     buffered = resource.buffered(window)
     spans = []
     for row in rows:
         span = Span(
             Window(parse_instant(str(row["starts_at"])), parse_instant(str(row["ends_at"]))),
             int(row["quantity"]),
+            origin,
         )
         if resource.buffered(span.window).overlaps(buffered):
             spans.append(span)
@@ -75,7 +79,7 @@ def confirmed_spans(store: Store, resource: Resource, window: Window) -> list[Sp
         " AND starts_at < ? AND ? < ends_at ORDER BY starts_at, id",
         (resource.id, end_bound, start_bound),
     )
-    return _spans(list(rows), resource, window)
+    return _spans(list(rows), resource, window, "booking")
 
 
 def offered_hold_spans(
@@ -94,7 +98,28 @@ def offered_hold_spans(
         " ORDER BY starts_at, id",
         (resource.id, end_bound, start_bound, exclude_entry_id),
     )
-    return _spans(list(rows), resource, window)
+    return _spans(list(rows), resource, window, "waitlist_hold")
+
+
+def session_spans(
+    store: Store,
+    resource: Resource,
+    window: Window,
+    *,
+    exclude_session_id: int | None = None,
+) -> list[Span]:
+    """Scheduled class-session allocations count against capacity."""
+    end_bound, start_bound = _overlap_bounds(resource, window)
+    rows = store.all(
+        "SELECT s.starts_at AS starts_at, s.ends_at AS ends_at, a.quantity AS quantity"
+        " FROM class_session_resources a"
+        " JOIN class_sessions s ON s.id = a.session_id"
+        " WHERE a.resource_id = ? AND s.status = 'scheduled'"
+        " AND s.starts_at < ? AND ? < s.ends_at AND s.id IS NOT ?"
+        " ORDER BY s.starts_at, s.id",
+        (resource.id, end_bound, start_bound, exclude_session_id),
+    )
+    return _spans(list(rows), resource, window, "class_session")
 
 
 def peak_usage(spans: list[Span], resource: Resource, window: Window) -> int:
@@ -117,16 +142,42 @@ def peak_usage(spans: list[Span], resource: Resource, window: Window) -> int:
     return peak
 
 
+def resource_commitments(
+    store: Store,
+    resource: Resource,
+    window: Window,
+    *,
+    exclude_entry_id: int | None = None,
+    exclude_session_id: int | None = None,
+) -> list[Span]:
+    """Every capacity consumer of a resource in ``window``, one list.
+
+    Confirmed bookings, offered waitlist holds and scheduled class
+    sessions all feed the same buffered peak logic, in both creation
+    directions, so the rules cannot drift apart.
+    """
+    spans = confirmed_spans(store, resource, window)
+    spans += offered_hold_spans(store, resource, window, exclude_entry_id=exclude_entry_id)
+    spans += session_spans(store, resource, window, exclude_session_id=exclude_session_id)
+    return spans
+
+
 def capacity_peak(
     store: Store,
     resource: Resource,
     window: Window,
     *,
     exclude_entry_id: int | None = None,
+    exclude_session_id: int | None = None,
 ) -> int:
-    """Peak usage from confirmed bookings plus offered waitlist holds."""
-    spans = confirmed_spans(store, resource, window)
-    spans += offered_hold_spans(store, resource, window, exclude_entry_id=exclude_entry_id)
+    """Peak committed usage of a resource inside ``window``."""
+    spans = resource_commitments(
+        store,
+        resource,
+        window,
+        exclude_entry_id=exclude_entry_id,
+        exclude_session_id=exclude_session_id,
+    )
     return peak_usage(spans, resource, window)
 
 
