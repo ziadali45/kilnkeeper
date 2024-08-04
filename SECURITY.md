@@ -47,6 +47,29 @@ itself:
   toolchain is pinned in `uv.lock`, installed in CI from the lockfile
   only, audited with `pip-audit`, and kept current by Dependabot.
 
+## Checklist (claims tied to tests)
+
+Each claim above is pinned by a test that runs in CI; if a claim stops
+being true, the suite goes red before the docs can lie:
+
+- Database, backup, manifest and export files are created `0600`
+  (`tests/test_store.py`, `tests/test_backup.py`,
+  `tests/test_exporting.py`).
+- Log events carry only allowlisted fields, never member PII
+  (`tests/test_observability.py`).
+- No secret-shaped strings or internal notes are tracked in the repo
+  (`tests/test_hygiene.py`).
+- Sourced charges are idempotent, so retries cannot double-charge
+  (billing and domain tests per charge kind).
+- Coverage is enforced in CI at the measured floor (`fail_under` in
+  `pyproject.toml`, run by `.github/workflows/ci.yml`), and
+  dependencies are audited with `pip-audit` in the same workflow.
+
+New command areas must extend this list when they add a surface (a new
+file output, a new log event, a new charge kind), and the threat model
+above is re-read whenever a command starts writing outside the
+database file.
+
 ## Out of scope
 
 Multi-user concurrent access from several machines, network exposure,
