@@ -13,15 +13,19 @@ from __future__ import annotations
 
 import sqlite3
 from dataclasses import dataclass
+from datetime import datetime
 from itertools import pairwise
 
 from kilnkeeper.booking_rules import capacity_peak, maintenance_blockers
-from kilnkeeper.errors import ConflictError, ValidationError
+from kilnkeeper.courses import get_course
+from kilnkeeper.errors import ConflictError, ValidationError, require_actor
+from kilnkeeper.instructors import get_instructor
 from kilnkeeper.money import format_cents
 from kilnkeeper.query import ClauseBuilder, get_or_404, page_clause
+from kilnkeeper.recurrence import expand_series, validate_typed_anchor
 from kilnkeeper.resources import Resource, get_resource, list_resources
 from kilnkeeper.store import Store
-from kilnkeeper.timewin import Window, format_instant, parse_instant
+from kilnkeeper.timewin import Window, format_instant, now_utc, parse_instant
 
 STATUSES = ("scheduled", "running", "completed", "cancelled")
 SESSION_STATUSES = ("scheduled", "completed", "cancelled")
@@ -276,3 +280,149 @@ def resolve_allocations(
         for window in windows:
             check_allocation(store, resource, window)
     return allocated
+
+
+def schedule_offering(
+    store: Store,
+    *,
+    course_id: int,
+    instructor_id: int,
+    room_resource_id: int,
+    windows: list[Window],
+    actor: str,
+    wheel_count: int | None = None,
+    resource_ids: list[int] | None = None,
+    instructor_pay_cents_per_session: int | None = None,
+    now: datetime | None = None,
+) -> Offering:
+    """Schedule a cohort with explicit session windows, terms snapshotted."""
+    actor = require_actor(actor)
+    moment = now or now_utc()
+    if not windows:
+        raise ValidationError("an offering needs at least one session window")
+    if instructor_pay_cents_per_session is not None and instructor_pay_cents_per_session < 0:
+        raise ValidationError("instructor pay per session must not be negative")
+    ordered = sorted(windows, key=lambda item: item.start)
+    with store.transaction():
+        course = get_course(store, course_id)
+        if course.status != "active":
+            raise ConflictError(f"course {course_id} is retired and cannot be scheduled")
+        instructor = get_instructor(store, instructor_id)
+        if instructor.status != "active":
+            raise ConflictError(f"instructor {instructor_id} is inactive")
+        for window in ordered:
+            if window.start < moment:
+                raise ValidationError("a class session cannot start in the past")
+            if window.minutes != course.session_minutes:
+                raise ValidationError(
+                    f"session windows must last {course.session_minutes} minutes"
+                    f" (the course session length), got {window.minutes}"
+                )
+        check_instructor_free(store, instructor_id, ordered)
+        allocated = resolve_allocations(
+            store,
+            room_resource_id=room_resource_id,
+            windows=ordered,
+            wheel_count=wheel_count,
+            resource_ids=resource_ids,
+        )
+        pay = instructor_pay_cents_per_session
+        if pay is None:
+            pay = (instructor.hourly_pay_cents * course.session_minutes + 30) // 60
+        stamp = format_instant(moment)
+        cursor = store.execute(
+            "INSERT INTO class_offerings (course_id, instructor_id, room_resource_id,"
+            " title, session_minutes, capacity, fee_cents, clay_grams_included,"
+            " clay_material_id, firing_units_included,"
+            " instructor_pay_cents_per_session, status, created_by, created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'scheduled', ?, ?, ?)",
+            (
+                course.id,
+                instructor.id,
+                room_resource_id,
+                course.title,
+                course.session_minutes,
+                course.capacity,
+                course.fee_cents,
+                course.clay_grams_included,
+                course.clay_material_id,
+                course.firing_units_included,
+                pay,
+                actor,
+                stamp,
+                stamp,
+            ),
+        )
+        offering_id = int(cursor.lastrowid or 0)
+        for sequence, window in enumerate(ordered, start=1):
+            session_cursor = store.execute(
+                "INSERT INTO class_sessions (offering_id, sequence, starts_at, ends_at,"
+                " status, created_at, updated_at)"
+                " VALUES (?, ?, ?, ?, 'scheduled', ?, ?)",
+                (
+                    offering_id,
+                    sequence,
+                    format_instant(window.start),
+                    format_instant(window.end),
+                    stamp,
+                    stamp,
+                ),
+            )
+            session_id = int(session_cursor.lastrowid or 0)
+            for resource in allocated:
+                store.execute(
+                    "INSERT INTO class_session_resources (session_id, resource_id, quantity)"
+                    " VALUES (?, ?, 1)",
+                    (session_id, resource.id),
+                )
+        store.audit(
+            actor=actor,
+            action="class.offering_scheduled",
+            entity="class_offering",
+            entity_id=offering_id,
+            detail={
+                "course_id": course.id,
+                "instructor_id": instructor.id,
+                "sessions": len(ordered),
+                "resource_ids": [resource.id for resource in allocated],
+            },
+        )
+        return get_offering(store, offering_id)
+
+
+def schedule_weekly_offering(
+    store: Store,
+    *,
+    course_id: int,
+    instructor_id: int,
+    room_resource_id: int,
+    first_start: datetime,
+    timezone_name: str,
+    actor: str,
+    wheel_count: int | None = None,
+    resource_ids: list[int] | None = None,
+    instructor_pay_cents_per_session: int | None = None,
+    now: datetime | None = None,
+) -> Offering:
+    """Weekly cohort: same local time each week, DST rules shared with series."""
+    validate_typed_anchor(first_start, timezone_name)
+    course = get_course(store, course_id)
+    occurrences = expand_series(
+        first_start,
+        timezone_name=timezone_name,
+        interval_weeks=1,
+        count=course.session_count,
+        duration_minutes=course.session_minutes,
+    )
+    return schedule_offering(
+        store,
+        course_id=course_id,
+        instructor_id=instructor_id,
+        room_resource_id=room_resource_id,
+        windows=[occurrence.window for occurrence in occurrences],
+        actor=actor,
+        wheel_count=wheel_count,
+        resource_ids=resource_ids,
+        instructor_pay_cents_per_session=instructor_pay_cents_per_session,
+        now=now,
+    )
