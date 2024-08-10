@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 
@@ -9,7 +9,12 @@ from kilnkeeper.courses import create_course, retire_course, update_course_terms
 from kilnkeeper.errors import ConflictError, ValidationError
 from kilnkeeper.instructors import create_instructor
 from kilnkeeper.members import create_member
-from kilnkeeper.offerings import get_offering, list_sessions, schedule_offering
+from kilnkeeper.offerings import (
+    get_offering,
+    list_sessions,
+    schedule_offering,
+    schedule_weekly_offering,
+)
 from kilnkeeper.resources import add_maintenance, create_resource
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import Window
@@ -187,3 +192,22 @@ def test_schedule_refusals(memory_store: Store) -> None:
             actor=ACTOR,
             now=NOW,
         )
+
+
+def test_weekly_scheduling_keeps_local_time_across_dst(memory_store: Store) -> None:
+    course_id, instructor_id, room_id, _wheels = seed(memory_store)
+    # Europe/Berlin springs forward on 2027-03-28; 18:00 local stays 18:00.
+    first = datetime(2027, 3, 23, 18, 0, tzinfo=timezone(timedelta(hours=1)))
+    offering = schedule_weekly_offering(
+        memory_store,
+        course_id=course_id,
+        instructor_id=instructor_id,
+        room_resource_id=room_id,
+        first_start=first,
+        timezone_name="Europe/Berlin",
+        actor=ACTOR,
+        now=NOW,
+    )
+    sessions = list_sessions(memory_store, offering.id)
+    assert sessions[0].window.start == datetime(2027, 3, 23, 17, 0, tzinfo=UTC)
+    assert sessions[1].window.start == datetime(2027, 3, 30, 16, 0, tzinfo=UTC)
