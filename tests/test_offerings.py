@@ -130,7 +130,9 @@ def test_schedule_conflicts_both_directions(memory_store: Store) -> None:
 
 def test_schedule_refusals(memory_store: Store) -> None:
     course_id, instructor_id, room_id, wheels = seed(memory_store)
-    kiln = create_resource(memory_store, kind="kiln", name="Kiln 1", actor=ACTOR, capacity=10)
+    kiln = create_resource(
+        memory_store, kind="kiln", name="Kiln 1", actor=ACTOR, capacity=10, max_temp_c=1300
+    )
     with pytest.raises(ValidationError):
         schedule_offering(
             memory_store,
