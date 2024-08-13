@@ -197,6 +197,19 @@ def check_member_hands_on(store: Store, member_id: int, resource: Resource, wind
                 "member already holds a hands-on booking in that window",
                 details={"booking_id": int(row["id"])},
             )
+    session = store.one(
+        "SELECT s.id AS session_id FROM class_sessions s"
+        " JOIN enrolments e ON e.offering_id = s.offering_id"
+        " WHERE e.member_id = ? AND e.status = 'enrolled'"
+        " AND s.status = 'scheduled' AND s.starts_at < ? AND ? < s.ends_at"
+        " ORDER BY s.starts_at, s.id LIMIT 1",
+        (member_id, format_instant(window.end), format_instant(window.start)),
+    )
+    if session is not None:
+        raise ConflictError(
+            "member is in a class session in that window",
+            details={"session_id": int(session["session_id"])},
+        )
 
 
 def check_kiln_loads(store: Store, resource: Resource, window: Window) -> None:
