@@ -796,4 +796,34 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
         " ON instructor_payments (session_id)"
         " WHERE session_id IS NOT NULL AND voided_at IS NULL",
     ),
+    # 22: a withdrawn enrolment is history; re-enrolling creates a new
+    # row (its own sourced fee charge) instead of resurrecting the old
+    # one, whose charge may already be voided. SQLite cannot drop the
+    # table-level UNIQUE, so rebuild enrolments with a partial index.
+    (
+        """
+        CREATE TABLE enrolments_new (
+            id INTEGER PRIMARY KEY,
+            offering_id INTEGER NOT NULL REFERENCES class_offerings(id),
+            member_id INTEGER NOT NULL REFERENCES members(id),
+            status TEXT NOT NULL DEFAULT 'enrolled'
+                CHECK (status IN ('enrolled', 'waitlisted', 'withdrawn', 'completed')),
+            enrolled_at TEXT NOT NULL,
+            withdrawn_at TEXT,
+            fee_charged_cents INTEGER NOT NULL DEFAULT 0
+                CHECK (fee_charged_cents >= 0),
+            created_by TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """,
+        "INSERT INTO enrolments_new SELECT id, offering_id, member_id, status,"
+        " enrolled_at, withdrawn_at, fee_charged_cents, created_by, updated_at"
+        " FROM enrolments",
+        "DROP TABLE enrolments",
+        "ALTER TABLE enrolments_new RENAME TO enrolments",
+        "CREATE UNIQUE INDEX enrolments_live_unique_idx"
+        " ON enrolments (offering_id, member_id) WHERE status != 'withdrawn'",
+        "CREATE INDEX enrolments_offering_idx ON enrolments (offering_id, status, id)",
+        "CREATE INDEX enrolments_member_idx ON enrolments (member_id, status, id)",
+    ),
 )

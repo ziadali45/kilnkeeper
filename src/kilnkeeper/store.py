@@ -128,13 +128,29 @@ class Store:
         for version, statements in enumerate(MIGRATIONS, start=1):
             if version in applied:
                 continue
-            with self.transaction():
-                for statement in statements:
-                    self._conn.execute(statement)
-                self._conn.execute(
-                    "INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)",
-                    (version, format_instant(now_utc())),
-                )
+            # Table rebuilds (create/copy/drop/rename) cannot run with
+            # foreign keys enforced: dropping the old parent table is an
+            # implicit delete the children still reference. Follow the
+            # SQLite-recommended procedure — FK off outside the
+            # transaction, verify with foreign_key_check before commit,
+            # FK back on afterwards whatever happens.
+            self._conn.execute("PRAGMA foreign_keys = OFF")
+            try:
+                with self.transaction():
+                    for statement in statements:
+                        self._conn.execute(statement)
+                    violations = self._conn.execute("PRAGMA foreign_key_check").fetchall()
+                    if violations:
+                        raise EnvironmentError_(
+                            f"migration {version} left {len(violations)}"
+                            " foreign key violations; rolled back"
+                        )
+                    self._conn.execute(
+                        "INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)",
+                        (version, format_instant(now_utc())),
+                    )
+            finally:
+                self._conn.execute("PRAGMA foreign_keys = ON")
             newly.append(version)
         return newly
 

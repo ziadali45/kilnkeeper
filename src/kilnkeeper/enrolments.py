@@ -179,10 +179,11 @@ def enrol(
         if sessions and all(session.window.end <= moment for session in sessions):
             raise ConflictError("offering has already finished")
         existing = store.one(
-            "SELECT id, status FROM enrolments WHERE offering_id = ? AND member_id = ?",
+            "SELECT id, status FROM enrolments WHERE offering_id = ? AND member_id = ?"
+            " AND status != 'withdrawn'",
             (offering_id, member_id),
         )
-        if existing is not None and str(existing["status"]) != "withdrawn":
+        if existing is not None:
             raise ConflictError(
                 f"member {member_id} is already {existing['status']} in this offering",
                 details={"enrolment_id": int(existing["id"])},
@@ -201,20 +202,14 @@ def enrol(
         if status == "enrolled":
             _check_member_free(store, member_id, offering_id)
         stamp = format_instant(moment)
-        if existing is not None:
-            enrolment_id = int(existing["id"])
-            store.execute(
-                "UPDATE enrolments SET status = ?, enrolled_at = ?, withdrawn_at = NULL,"
-                " fee_charged_cents = 0, created_by = ?, updated_at = ? WHERE id = ?",
-                (status, stamp, actor, stamp, enrolment_id),
-            )
-        else:
-            cursor = store.execute(
-                "INSERT INTO enrolments (offering_id, member_id, status, enrolled_at,"
-                " created_by, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
-                (offering_id, member_id, status, stamp, actor, stamp),
-            )
-            enrolment_id = int(cursor.lastrowid or 0)
+        # Always a new row: a withdrawn enrolment is history with its
+        # own (possibly voided) fee charge, never resurrected.
+        cursor = store.execute(
+            "INSERT INTO enrolments (offering_id, member_id, status, enrolled_at,"
+            " created_by, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+            (offering_id, member_id, status, stamp, actor, stamp),
+        )
+        enrolment_id = int(cursor.lastrowid or 0)
         store.audit(
             actor=actor,
             action="class.enrolled" if status == "enrolled" else "class.waitlisted",
