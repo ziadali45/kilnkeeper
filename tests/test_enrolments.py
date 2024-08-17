@@ -118,3 +118,75 @@ def test_enrol_hands_on_guards_both_directions(memory_store: Store) -> None:
         actor=ACTOR,
         now=NOW,
     )
+
+
+def test_withdraw_pre_start_voids_and_promotes_fifo(memory_store: Store) -> None:
+    from kilnkeeper.enrolments import get_enrolment, withdraw
+
+    oid = offering_id(memory_store)
+    ada, bob, cid, dee = (member(memory_store, name) for name in ("Ada", "Bob", "Cid", "Dee"))
+    first = enrol(memory_store, offering_id=oid, member_id=ada, actor=ACTOR, now=NOW)
+    enrol(memory_store, offering_id=oid, member_id=bob, actor=ACTOR, now=NOW)
+    waiting1 = enrol(
+        memory_store, offering_id=oid, member_id=cid, actor=ACTOR, waitlist=True, now=NOW
+    )
+    waiting2 = enrol(
+        memory_store, offering_id=oid, member_id=dee, actor=ACTOR, waitlist=True, now=NOW
+    )
+    withdrawn = withdraw(memory_store, first.id, actor=ACTOR, now=NOW)
+    assert withdrawn.status == "withdrawn"
+    assert member_balance_cents(memory_store, ada) == 0
+    promoted = get_enrolment(memory_store, waiting1.id)
+    assert promoted.status == "enrolled"
+    assert promoted.fee_charged_cents == 12000
+    assert member_balance_cents(memory_store, cid) == 12000
+    assert get_enrolment(memory_store, waiting2.id).status == "waitlisted"
+    with pytest.raises(ConflictError):
+        withdraw(memory_store, first.id, actor=ACTOR, now=NOW)
+    # Re-enrolling after withdrawal is a fresh row with a fresh charge.
+    again = enrol(memory_store, offering_id=oid, member_id=ada, actor=ACTOR, waitlist=True, now=NOW)
+    assert again.id != first.id
+    assert again.status == "waitlisted"
+
+
+def test_withdraw_mid_course_prorated_refund(memory_store: Store) -> None:
+    from kilnkeeper.enrolments import withdraw
+
+    oid = offering_id(memory_store, fee_cents=10001)
+    ada = member(memory_store, "Ada")
+    enrolled = enrol(memory_store, offering_id=oid, member_id=ada, actor=ACTOR, now=NOW)
+    after_first = windows()[0].end + timedelta(hours=1)
+    withdrawn = withdraw(memory_store, enrolled.id, actor=ACTOR, now=after_first)
+    # Two sessions, one started: split 10001 as [5001, 5000], refund 5000.
+    assert withdrawn.refund_cents == 5000
+    assert member_balance_cents(memory_store, ada) == 5001
+
+
+def test_refund_cap_and_session_idempotency(memory_store: Store) -> None:
+    from kilnkeeper.enrolments import record_refund
+    from kilnkeeper.offerings import list_sessions
+
+    oid = offering_id(memory_store)
+    ada = member(memory_store, "Ada")
+    enrolled = enrol(memory_store, offering_id=oid, member_id=ada, actor=ACTOR, now=NOW)
+    session_id = list_sessions(memory_store, oid)[0].id
+    first = record_refund(
+        memory_store,
+        enrolled.id,
+        amount_cents=6000,
+        reason="session cancelled",
+        actor=ACTOR,
+        session_id=session_id,
+    )
+    again = record_refund(
+        memory_store,
+        enrolled.id,
+        amount_cents=6000,
+        reason="session cancelled",
+        actor=ACTOR,
+        session_id=session_id,
+    )
+    assert again == first
+    assert member_balance_cents(memory_store, ada) == 6000
+    with pytest.raises(ConflictError):
+        record_refund(memory_store, enrolled.id, amount_cents=6001, reason="too much", actor=ACTOR)
