@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
+from kilnkeeper.billing import find_source_charge, void_charge
 from kilnkeeper.enrolments import list_enrolments, record_refund
 from kilnkeeper.errors import (
     ConflictError,
@@ -22,6 +23,7 @@ from kilnkeeper.errors import (
 from kilnkeeper.money import split_cents
 from kilnkeeper.offerings import (
     ClassSession,
+    Offering,
     check_allocation,
     check_instructor_free,
     get_offering,
@@ -253,3 +255,72 @@ def move_session(
             detail={"offering_id": offering.id},
         )
         return get_session(store, session_id)
+
+
+def cancel_offering(store: Store, offering_id: int, *, actor: str, reason: str) -> Offering:
+    """Cancel a whole cohort: sessions cancelled, students refunded.
+
+    Enrolled students get back everything not already refunded (voiding
+    the fee charge when nothing was consumed yet, refund rows for the
+    remainder otherwise); the waitlist is cleared to withdrawn.
+    Instructor pay for sessions already taught stands.
+    """
+    actor = require_actor(actor)
+    if not reason.strip():
+        raise ValidationError("cancelling an offering needs a reason")
+    with store.transaction():
+        offering = get_offering(store, offering_id)
+        if offering.status in ("completed", "cancelled"):
+            raise ConflictError(f"offering {offering_id} is {offering.status}")
+        stamp = format_instant(now_utc())
+        for session in list_sessions(store, offering_id):
+            if session.status == "scheduled":
+                _set_session_status(store, session, "cancelled", actor=actor, reason=reason.strip())
+        for enrolment in list_enrolments(store, offering_id=offering_id, limit=1000):
+            if enrolment.status == "waitlisted":
+                store.execute(
+                    "UPDATE enrolments SET status = 'withdrawn', withdrawn_at = ?,"
+                    " updated_at = ? WHERE id = ?",
+                    (stamp, stamp, enrolment.id),
+                )
+            elif enrolment.status == "enrolled":
+                remaining = enrolment.fee_charged_cents - enrolment.refund_cents
+                if remaining > 0 and enrolment.refund_cents == 0:
+                    charge = find_source_charge(
+                        store, source_type="enrolment", source_id=enrolment.id, kind="class"
+                    )
+                    if charge is not None and not charge.is_voided:
+                        void_charge(store, charge.id, actor=actor, reason="offering cancelled")
+                    else:
+                        record_refund(
+                            store,
+                            enrolment.id,
+                            amount_cents=remaining,
+                            reason="offering cancelled",
+                            actor=actor,
+                        )
+                elif remaining > 0:
+                    record_refund(
+                        store,
+                        enrolment.id,
+                        amount_cents=remaining,
+                        reason="offering cancelled",
+                        actor=actor,
+                    )
+                store.execute(
+                    "UPDATE enrolments SET status = 'withdrawn', withdrawn_at = ?,"
+                    " updated_at = ? WHERE id = ?",
+                    (stamp, stamp, enrolment.id),
+                )
+        store.execute(
+            "UPDATE class_offerings SET status = 'cancelled', updated_at = ? WHERE id = ?",
+            (stamp, offering_id),
+        )
+        store.audit(
+            actor=actor,
+            action="class.offering_cancelled",
+            entity="class_offering",
+            entity_id=offering_id,
+            detail={"reason": reason.strip()},
+        )
+        return get_offering(store, offering_id)
