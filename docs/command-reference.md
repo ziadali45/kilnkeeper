@@ -469,3 +469,34 @@ Percentages are one-decimal; a zero denominator renders `null`
   minutes, by kind), pieces created/in progress, period charges and
   payments, current balance and last activity; plus the inactive
   list of active members with no activity in the window.
+
+## `instructor`
+
+- `instructor add --name NAME --email EMAIL [--member ID]
+  [--hourly-pay AMOUNT] --actor ACTOR` — add an instructor (email is
+  unique; the member link is optional).
+- `instructor list [--status active|inactive]` — list instructors.
+- `instructor show ID` — show one instructor.
+- `instructor status ID active|inactive --actor ACTOR` — flip status;
+  inactive instructors cannot be scheduled.
+- `instructor pay --session ID [--amount AMOUNT] [--method M]
+  [--reference TEXT] [--pay-cancelled] --actor ACTOR` — record pay for
+  a completed session (default amount is the offering rate; a retry
+  with the same amount returns the existing payment, a different
+  amount conflicts; cancelled sessions pay only with `--pay-cancelled`).
+- `instructor void-pay ID --reason TEXT --actor ACTOR` — void a payment.
+- `instructor statement ID` — sessions taught, paid and unpaid totals.
+
+## `course`
+
+- `course add --title TITLE [--level LEVEL] [--sessions N]
+  [--session-minutes N] [--capacity N] [--fee AMOUNT] [--clay-grams N]
+  [--clay-material ID] [--firing-units N] --actor ACTOR` — add a
+  course template. Included clay needs its material.
+- `course list [--status active|retired] [--level LEVEL]` — list templates.
+- `course show ID` — show one template.
+- `course retire ID --actor ACTOR` — retire a template; scheduled
+  offerings keep their snapshot terms.
+- `course update ID [--title T] [--fee AMOUNT] [--capacity N]
+  [--sessions N] [--session-minutes N] --actor ACTOR` — edit template
+  terms for future offerings only.

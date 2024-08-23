@@ -23,6 +23,7 @@ from kilnkeeper.cli import (
     backup_cmds,
     billing_cmds,
     booking_cmds,
+    class_cmds,
     glaze_cmds,
     kiln_cmds,
     member_cmds,
@@ -58,6 +59,7 @@ _COMMAND_MODULES = (
     transfer_cmds,
     backup_cmds,
     report_cmds,
+    class_cmds,
 )
 _SUBCOMMAND_ATTRS = (
     "member_command",
@@ -77,6 +79,9 @@ _SUBCOMMAND_ATTRS = (
     "export_command",
     "backup_command",
     "report_command",
+    "instructor_command",
+    "course_command",
+    "class_command",
 )
 
 
