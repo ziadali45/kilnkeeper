@@ -183,3 +183,46 @@ def test_class_cli_end_to_end(cli_db: str, capsys: pytest.CaptureFixture[str]) -
         == 2
     )
     capsys.readouterr()
+
+
+def test_class_cli_listing_and_session_ops(cli_db: str, capsys: pytest.CaptureFixture[str]) -> None:
+    test_class_cli_end_to_end(cli_db, capsys)
+    for argv in (
+        ("instructor", "list"),
+        ("instructor", "show", "1"),
+        ("course", "list"),
+        ("course", "show", "1"),
+        ("class", "list"),
+        ("class", "show", "1"),
+        ("class", "enrolments", "--offering", "1"),
+        ("class", "session-list", "1"),
+    ):
+        assert run_cli(cli_db, "--json", *argv) == 0, argv
+        capsys.readouterr()
+    assert run_cli(cli_db, "course", "update", "1", "--fee", "130.00", "--actor", "desk") == 0
+    capsys.readouterr()
+    assert run_cli(cli_db, "instructor", "status", "1", "inactive", "--actor", "desk") == 0
+    capsys.readouterr()
+    assert run_cli(cli_db, "instructor", "status", "1", "active", "--actor", "desk") == 0
+    capsys.readouterr()
+    assert (
+        run_cli(
+            cli_db,
+            "class",
+            "session-cancel",
+            "2",
+            "--reason",
+            "snow",
+            "--refund",
+            "--actor",
+            "desk",
+        )
+        == 0
+    )
+    capsys.readouterr()
+    # Cancelling the last session completed the offering and enrolment,
+    # so withdrawing afterwards is a conflict, not a silent success.
+    assert run_cli(cli_db, "class", "withdraw", "1", "--actor", "desk") == 1
+    capsys.readouterr()
+    assert run_cli(cli_db, "course", "retire", "1", "--actor", "desk") == 0
+    capsys.readouterr()

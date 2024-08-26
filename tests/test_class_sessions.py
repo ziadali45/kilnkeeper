@@ -181,3 +181,70 @@ def test_instructor_pay_once_and_statement(memory_store: Store) -> None:
     assert statement["sessions_taught"] == 1
     assert statement["paid_cents"] == 9000
     assert statement["unpaid_cents"] == 0
+
+
+def test_cancel_offering_after_partial_refund(memory_store: Store) -> None:
+    oid = offering_id(memory_store)
+    ada = member(memory_store, "Ada")
+    enrolled = enrol(memory_store, offering_id=oid, member_id=ada, actor=ACTOR, now=NOW)
+    sessions = list_sessions(memory_store, oid)
+    cancel_session(memory_store, sessions[0].id, actor=ACTOR, reason="snow", refund=True)
+    assert member_balance_cents(memory_store, ada) == 6000
+    cancel_offering(memory_store, oid, actor=ACTOR, reason="studio closed")
+    assert member_balance_cents(memory_store, ada) == 0
+    assert get_enrolment(memory_store, enrolled.id).refund_cents == 12000
+    with pytest.raises(ConflictError):
+        cancel_offering(memory_store, oid, actor=ACTOR, reason="again")
+
+
+def test_attendance_and_clay_guards(memory_store: Store) -> None:
+    oid = offering_id(memory_store)
+    ada = member(memory_store, "Ada")
+    enrolled = enrol(memory_store, offering_id=oid, member_id=ada, actor=ACTOR, now=NOW)
+    sessions = list_sessions(memory_store, oid)
+    with pytest.raises(ValidationError):
+        record_attendance(
+            memory_store,
+            session_id=sessions[0].id,
+            enrolment_id=enrolled.id,
+            mark="sleepy",
+            actor=ACTOR,
+        )
+    cancel_session(memory_store, sessions[0].id, actor=ACTOR, reason="snow")
+    with pytest.raises(ConflictError):
+        record_attendance(
+            memory_store,
+            session_id=sessions[0].id,
+            enrolment_id=enrolled.id,
+            mark="present",
+            actor=ACTOR,
+        )
+    # This offering includes no clay.
+    with pytest.raises(ConflictError):
+        issue_clay(memory_store, enrolment_id=enrolled.id, grams=100, actor=ACTOR)
+    with pytest.raises(ValidationError):
+        issue_clay(memory_store, enrolment_id=enrolled.id, grams=0, actor=ACTOR)
+
+
+def test_makeup_and_move_refusals(memory_store: Store) -> None:
+    oid = offering_id(memory_store)
+    sessions = list_sessions(memory_store, oid)
+    with pytest.raises(ValidationError):
+        add_makeup_session(
+            memory_store, oid, windows()[0], actor=ACTOR, now=NOW + timedelta(days=365)
+        )
+    with pytest.raises(ValidationError):
+        add_makeup_session(
+            memory_store,
+            oid,
+            Window(windows()[0].start, windows()[0].start + timedelta(hours=1)),
+            actor=ACTOR,
+            now=NOW,
+        )
+    with pytest.raises(ConflictError):
+        move_session(
+            memory_store, sessions[0].id, windows()[1], actor=ACTOR, now=windows()[0].start
+        )
+    cancel_session(memory_store, sessions[1].id, actor=ACTOR, reason="snow")
+    with pytest.raises(StateTransitionError):
+        move_session(memory_store, sessions[1].id, windows()[0], actor=ACTOR, now=NOW)
