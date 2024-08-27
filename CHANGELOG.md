@@ -6,6 +6,22 @@ source of truth and packaging reads it from there.
 
 ## Unreleased
 
+## 0.14.0 — 2026-12-27
+
+- Classes: instructors, course templates, and scheduled cohorts with
+  snapshot terms and materialised sessions holding explicit
+  room/wheel/table allocations that count against booking capacity in
+  both directions (shared `resource_commitments` peak logic).
+  Enrolment with capacity, sourced fee charges, FIFO waitlist
+  promotion charged at promotion, withdrawal refunds prorated
+  cent-exact by sessions remaining, session complete/cancel/makeup/
+  move, offering cancellation refunds, attendance and roster,
+  included-clay issues consuming material stock, and per-session
+  instructor pay with statements. Migrations 18–22 (charge kinds
+  widened for class/shop, class tables, live-enrolment uniqueness);
+  migrations now run with foreign keys off and a
+  `foreign_key_check` before commit so table rebuilds are safe.
+
 ## 0.13.1 — 2026-12-27
 
 - Export and backup refuse a destination equal to the live database
