@@ -1,0 +1,192 @@
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from kilnkeeper.billing import member_balance_cents
+from kilnkeeper.bookings import create_booking
+from kilnkeeper.courses import update_course_terms
+from kilnkeeper.enrolments import enrol, list_enrolments
+from kilnkeeper.errors import ConflictError
+from kilnkeeper.members import create_member, set_member_status
+from kilnkeeper.offerings import schedule_offering
+from kilnkeeper.resources import create_resource
+from kilnkeeper.store import Store
+from kilnkeeper.timewin import Window
+from test_offerings import NOW, seed, windows
+
+ACTOR = "desk"
+
+
+def offering_id(store: Store, *, capacity: int = 2, fee_cents: int = 12000) -> int:
+    course_id, instructor_id, room_id, _wheels = seed(store)
+    if capacity != 2 or fee_cents != 12000:
+        update_course_terms(store, course_id, actor=ACTOR, capacity=capacity, fee_cents=fee_cents)
+    offering = schedule_offering(
+        store,
+        course_id=course_id,
+        instructor_id=instructor_id,
+        room_resource_id=room_id,
+        windows=windows(),
+        actor=ACTOR,
+        wheel_count=2,
+        now=NOW,
+    )
+    return offering.id
+
+
+def member(store: Store, name: str) -> int:
+    return create_member(store, name=name, email=f"{name.lower()}@example.org", actor=ACTOR).id
+
+
+def test_enrol_charges_fee_once_and_capacity(memory_store: Store) -> None:
+    oid = offering_id(memory_store)
+    ada, bob, cid = (member(memory_store, name) for name in ("Ada", "Bob", "Cid"))
+    first = enrol(memory_store, offering_id=oid, member_id=ada, actor=ACTOR, now=NOW)
+    assert first.status == "enrolled"
+    assert first.fee_charged_cents == 12000
+    assert member_balance_cents(memory_store, ada) == 12000
+    with pytest.raises(ConflictError):
+        enrol(memory_store, offering_id=oid, member_id=ada, actor=ACTOR, now=NOW)
+    enrol(memory_store, offering_id=oid, member_id=bob, actor=ACTOR, now=NOW)
+    with pytest.raises(ConflictError) as caught:
+        enrol(memory_store, offering_id=oid, member_id=cid, actor=ACTOR, now=NOW)
+    assert caught.value.details == {"capacity": 2, "enrolled": 2}
+    waiting = enrol(
+        memory_store, offering_id=oid, member_id=cid, actor=ACTOR, waitlist=True, now=NOW
+    )
+    assert waiting.status == "waitlisted"
+    assert waiting.fee_charged_cents == 0
+    assert member_balance_cents(memory_store, cid) == 0
+    assert [e.member_id for e in list_enrolments(memory_store, offering_id=oid)] == [
+        ada,
+        bob,
+        cid,
+    ]
+
+
+def test_enrol_member_states_and_zero_fee(memory_store: Store) -> None:
+    oid = offering_id(memory_store, fee_cents=0)
+    ada = member(memory_store, "Ada")
+    set_member_status(memory_store, ada, "paused", actor=ACTOR)
+    enrolled = enrol(memory_store, offering_id=oid, member_id=ada, actor=ACTOR, now=NOW)
+    assert enrolled.fee_charged_cents == 0
+    assert member_balance_cents(memory_store, ada) == 0
+    bob = member(memory_store, "Bob")
+    set_member_status(memory_store, bob, "left", actor=ACTOR)
+    with pytest.raises(ConflictError):
+        enrol(memory_store, offering_id=oid, member_id=bob, actor=ACTOR, now=NOW)
+
+
+def test_enrol_hands_on_guards_both_directions(memory_store: Store) -> None:
+    oid = offering_id(memory_store)
+    ada = member(memory_store, "Ada")
+    table = create_resource(memory_store, kind="table", name="Table 1", actor=ACTOR)
+    create_booking(
+        memory_store,
+        member_id=ada,
+        resource_id=table.id,
+        window=windows()[0],
+        actor=ACTOR,
+        now=NOW,
+    )
+    with pytest.raises(ConflictError):
+        enrol(memory_store, offering_id=oid, member_id=ada, actor=ACTOR, now=NOW)
+    bob = member(memory_store, "Bob")
+    enrol(memory_store, offering_id=oid, member_id=bob, actor=ACTOR, now=NOW)
+    with pytest.raises(ConflictError) as caught:
+        create_booking(
+            memory_store,
+            member_id=bob,
+            resource_id=table.id,
+            window=Window(
+                datetime(2027, 1, 5, 19, 0, tzinfo=UTC),
+                datetime(2027, 1, 5, 20, 0, tzinfo=UTC),
+            ),
+            actor=ACTOR,
+            now=NOW,
+        )
+    assert "session_id" in caught.value.details
+    # A shelf booking is unattended and stays allowed during class.
+    shelf = create_resource(memory_store, kind="shelf", name="Shelf A", actor=ACTOR, capacity=5)
+    create_booking(
+        memory_store,
+        member_id=bob,
+        resource_id=shelf.id,
+        window=Window(windows()[0].start, windows()[0].start + timedelta(days=7)),
+        actor=ACTOR,
+        now=NOW,
+    )
+
+
+def test_withdraw_pre_start_voids_and_promotes_fifo(memory_store: Store) -> None:
+    from kilnkeeper.enrolments import get_enrolment, withdraw
+
+    oid = offering_id(memory_store)
+    ada, bob, cid, dee = (member(memory_store, name) for name in ("Ada", "Bob", "Cid", "Dee"))
+    first = enrol(memory_store, offering_id=oid, member_id=ada, actor=ACTOR, now=NOW)
+    enrol(memory_store, offering_id=oid, member_id=bob, actor=ACTOR, now=NOW)
+    waiting1 = enrol(
+        memory_store, offering_id=oid, member_id=cid, actor=ACTOR, waitlist=True, now=NOW
+    )
+    waiting2 = enrol(
+        memory_store, offering_id=oid, member_id=dee, actor=ACTOR, waitlist=True, now=NOW
+    )
+    withdrawn = withdraw(memory_store, first.id, actor=ACTOR, now=NOW)
+    assert withdrawn.status == "withdrawn"
+    assert member_balance_cents(memory_store, ada) == 0
+    promoted = get_enrolment(memory_store, waiting1.id)
+    assert promoted.status == "enrolled"
+    assert promoted.fee_charged_cents == 12000
+    assert member_balance_cents(memory_store, cid) == 12000
+    assert get_enrolment(memory_store, waiting2.id).status == "waitlisted"
+    with pytest.raises(ConflictError):
+        withdraw(memory_store, first.id, actor=ACTOR, now=NOW)
+    # Re-enrolling after withdrawal is a fresh row with a fresh charge.
+    again = enrol(memory_store, offering_id=oid, member_id=ada, actor=ACTOR, waitlist=True, now=NOW)
+    assert again.id != first.id
+    assert again.status == "waitlisted"
+
+
+def test_withdraw_mid_course_prorated_refund(memory_store: Store) -> None:
+    from kilnkeeper.enrolments import withdraw
+
+    oid = offering_id(memory_store, fee_cents=10001)
+    ada = member(memory_store, "Ada")
+    enrolled = enrol(memory_store, offering_id=oid, member_id=ada, actor=ACTOR, now=NOW)
+    after_first = windows()[0].end + timedelta(hours=1)
+    withdrawn = withdraw(memory_store, enrolled.id, actor=ACTOR, now=after_first)
+    # Two sessions, one started: split 10001 as [5001, 5000], refund 5000.
+    assert withdrawn.refund_cents == 5000
+    assert member_balance_cents(memory_store, ada) == 5001
+
+
+def test_refund_cap_and_session_idempotency(memory_store: Store) -> None:
+    from kilnkeeper.enrolments import record_refund
+    from kilnkeeper.offerings import list_sessions
+
+    oid = offering_id(memory_store)
+    ada = member(memory_store, "Ada")
+    enrolled = enrol(memory_store, offering_id=oid, member_id=ada, actor=ACTOR, now=NOW)
+    session_id = list_sessions(memory_store, oid)[0].id
+    first = record_refund(
+        memory_store,
+        enrolled.id,
+        amount_cents=6000,
+        reason="session cancelled",
+        actor=ACTOR,
+        session_id=session_id,
+    )
+    again = record_refund(
+        memory_store,
+        enrolled.id,
+        amount_cents=6000,
+        reason="session cancelled",
+        actor=ACTOR,
+        session_id=session_id,
+    )
+    assert again == first
+    assert member_balance_cents(memory_store, ada) == 6000
+    with pytest.raises(ConflictError):
+        record_refund(memory_store, enrolled.id, amount_cents=6001, reason="too much", actor=ACTOR)

@@ -39,6 +39,8 @@ CHARGE_KINDS = (
     "adjustment",
     "membership",
     "glaze",
+    "class",
+    "shop",
 )
 PAYMENT_METHODS = ("cash", "card", "transfer", "other")
 

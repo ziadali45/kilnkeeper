@@ -469,3 +469,71 @@ Percentages are one-decimal; a zero denominator renders `null`
   minutes, by kind), pieces created/in progress, period charges and
   payments, current balance and last activity; plus the inactive
   list of active members with no activity in the window.
+
+## `instructor`
+
+- `instructor add --name NAME --email EMAIL [--member ID]
+  [--hourly-pay AMOUNT] --actor ACTOR` — add an instructor (email is
+  unique; the member link is optional).
+- `instructor list [--status active|inactive]` — list instructors.
+- `instructor show ID` — show one instructor.
+- `instructor status ID active|inactive --actor ACTOR` — flip status;
+  inactive instructors cannot be scheduled.
+- `instructor pay --session ID [--amount AMOUNT] [--method M]
+  [--reference TEXT] [--pay-cancelled] --actor ACTOR` — record pay for
+  a completed session (default amount is the offering rate; a retry
+  with the same amount returns the existing payment, a different
+  amount conflicts; cancelled sessions pay only with `--pay-cancelled`).
+- `instructor void-pay ID --reason TEXT --actor ACTOR` — void a payment.
+- `instructor statement ID` — sessions taught, paid and unpaid totals.
+
+## `course`
+
+- `course add --title TITLE [--level LEVEL] [--sessions N]
+  [--session-minutes N] [--capacity N] [--fee AMOUNT] [--clay-grams N]
+  [--clay-material ID] [--firing-units N] --actor ACTOR` — add a
+  course template. Included clay needs its material.
+- `course list [--status active|retired] [--level LEVEL]` — list templates.
+- `course show ID` — show one template.
+- `course retire ID --actor ACTOR` — retire a template; scheduled
+  offerings keep their snapshot terms.
+- `course update ID [--title T] [--fee AMOUNT] [--capacity N]
+  [--sessions N] [--session-minutes N] --actor ACTOR` — edit template
+  terms for future offerings only.
+
+## `class`
+
+- `class schedule --course ID --instructor ID --room ID
+  (--session START/END ... | --first-start ISO --timezone ZONE)
+  [--wheels N | --resource ID ...] [--pay-per-session AMOUNT]
+  --actor ACTOR` — schedule a cohort. Terms snapshot from the course;
+  sessions materialise with explicit room/wheel/table allocations that
+  count against booking capacity (kilns/shelves refused). Weekly
+  scheduling keeps the same local time across DST.
+- `class list [--status S] [--instructor ID] [--course ID]` — list offerings.
+- `class show ID` — offering with its sessions and allocations.
+- `class roster ID` — students with attendance counts, capacity, sessions.
+- `class cancel ID --reason TEXT --actor ACTOR` — cancel the cohort:
+  sessions cancelled, enrolled students refunded, waitlist cleared.
+- `class enrol --offering ID --member ID [--waitlist] --actor ACTOR` —
+  enrol (fee charged once at enrolment, or at promotion from the
+  waitlist); full offerings refuse unless `--waitlist`.
+- `class enrolments [--offering ID] [--member ID]` — list enrolments.
+- `class withdraw ID --actor ACTOR` — withdraw with refund by sessions
+  remaining; the waitlist head is promoted and charged.
+- `class attendance --session ID --enrolment ID --mark MARK
+  --actor ACTOR` — record present/late/absent/excused (idempotent for
+  the same mark).
+- `class clay-issue --enrolment ID --grams N [--session ID]
+  --actor ACTOR` — issue included clay from material stock; overage
+  is refused.
+- `class session-list ID` — sessions of an offering.
+- `class session-complete ID --actor ACTOR` — complete a session;
+  completing the last one completes offering and enrolments.
+- `class session-cancel ID --reason TEXT [--refund] --actor ACTOR` —
+  cancel a session, releasing its resources; `--refund` returns that
+  session's share of the fee to enrolled students.
+- `class session-move ID --start ISO --end ISO --actor ACTOR` — move
+  a session with full conflict re-checks.
+- `class session-makeup ID --start ISO --end ISO --actor ACTOR` — add
+  a makeup session with the offering's allocations.

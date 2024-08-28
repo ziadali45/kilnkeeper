@@ -87,6 +87,14 @@ documented in the command reference; a healthy run is silent.
   separation, charged beside collected revenue, piece aging with a
   stale-pickup list, kiln fill/outcomes/fees, and member activity
   with an inactive follow-up list.
+- `instructor add|list|show|status|pay|void-pay|statement` — class
+  instructors and per-session pay.
+- `course add|list|show|retire|update` — course templates with
+  snapshot terms for scheduled cohorts.
+- `class schedule|list|show|roster|cancel|enrol|enrolments|withdraw|attendance|clay-issue|session-list|session-complete|session-cancel|session-move|session-makeup`
+  — cohorts with materialised sessions holding explicit room/wheel
+  allocations, enrolment fees and prorated refunds, FIFO waitlist
+  promotion, attendance and included-clay issues.
 
 Run `kilnkeeper <command> --help` for the flags of any command. Booking
 and load windows are ISO-8601 datetimes with a timezone, for example

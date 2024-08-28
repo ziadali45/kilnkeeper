@@ -585,4 +585,245 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
         "CREATE INDEX payments_created_method_idx ON payments (created_at, method)",
         "CREATE INDEX kiln_loads_starts_state_idx ON kiln_loads (starts_at, state)",
     ),
+    # 18: widen charge kinds once for both class fees and shop sales, so
+    # neither round rebuilds charges again. Same create/copy/drop/rename
+    # as migration 8; every charges index is recreated, including the
+    # report index from migration 17.
+    (
+        """
+        CREATE TABLE charges_new (
+            id INTEGER PRIMARY KEY,
+            member_id INTEGER NOT NULL REFERENCES members(id),
+            kind TEXT NOT NULL CHECK (kind IN (
+                'booking', 'cancellation', 'firing', 'manual', 'adjustment',
+                'membership', 'glaze', 'class', 'shop'
+            )),
+            amount_cents INTEGER NOT NULL CHECK (amount_cents != 0),
+            description TEXT NOT NULL CHECK (length(trim(description)) > 0),
+            source_type TEXT,
+            source_id INTEGER,
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            voided_at TEXT,
+            voided_by TEXT,
+            void_reason TEXT,
+            CHECK ((source_type IS NULL) = (source_id IS NULL))
+        )
+        """,
+        "INSERT INTO charges_new (id, member_id, kind, amount_cents, description,"
+        " source_type, source_id, created_by, created_at, voided_at, voided_by,"
+        " void_reason) SELECT id, member_id, kind, amount_cents, description,"
+        " source_type, source_id, created_by, created_at, voided_at, voided_by,"
+        " void_reason FROM charges",
+        "DROP TABLE charges",
+        "ALTER TABLE charges_new RENAME TO charges",
+        "CREATE UNIQUE INDEX charges_source_idx ON charges (source_type, source_id, kind)"
+        " WHERE source_type IS NOT NULL",
+        "CREATE INDEX charges_member_idx ON charges (member_id, created_at, id)",
+        "CREATE INDEX charges_created_kind_idx ON charges (created_at, kind)",
+    ),
+    # 19: class instructors and course templates. Terms live on the
+    # course; offerings snapshot them when a cohort is scheduled.
+    (
+        """
+        CREATE TABLE instructors (
+            id INTEGER PRIMARY KEY,
+            member_id INTEGER REFERENCES members(id),
+            name TEXT NOT NULL CHECK (length(trim(name)) > 0),
+            email TEXT NOT NULL UNIQUE CHECK (email LIKE '%@%.%'),
+            hourly_pay_cents INTEGER NOT NULL DEFAULT 0 CHECK (hourly_pay_cents >= 0),
+            status TEXT NOT NULL DEFAULT 'active'
+                CHECK (status IN ('active', 'inactive')),
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """,
+        """
+        CREATE TABLE courses (
+            id INTEGER PRIMARY KEY,
+            title TEXT NOT NULL CHECK (length(trim(title)) > 0),
+            level TEXT NOT NULL DEFAULT ''
+                CHECK (level IN ('', 'intro', 'intermediate', 'advanced', 'all_levels')),
+            description TEXT NOT NULL DEFAULT '',
+            session_count INTEGER NOT NULL CHECK (session_count >= 1),
+            session_minutes INTEGER NOT NULL CHECK (session_minutes >= 15),
+            capacity INTEGER NOT NULL CHECK (capacity >= 1),
+            fee_cents INTEGER NOT NULL DEFAULT 0 CHECK (fee_cents >= 0),
+            clay_grams_included INTEGER NOT NULL DEFAULT 0
+                CHECK (clay_grams_included >= 0),
+            clay_material_id INTEGER REFERENCES materials(id),
+            firing_units_included INTEGER NOT NULL DEFAULT 0
+                CHECK (firing_units_included >= 0),
+            status TEXT NOT NULL DEFAULT 'active'
+                CHECK (status IN ('active', 'retired')),
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """,
+    ),
+    # 20: scheduled cohorts. Offerings snapshot course terms; sessions
+    # are materialised rows holding explicit resource allocations.
+    (
+        """
+        CREATE TABLE class_offerings (
+            id INTEGER PRIMARY KEY,
+            course_id INTEGER NOT NULL REFERENCES courses(id),
+            instructor_id INTEGER NOT NULL REFERENCES instructors(id),
+            room_resource_id INTEGER NOT NULL REFERENCES resources(id),
+            title TEXT NOT NULL CHECK (length(trim(title)) > 0),
+            session_minutes INTEGER NOT NULL CHECK (session_minutes >= 15),
+            capacity INTEGER NOT NULL CHECK (capacity >= 1),
+            fee_cents INTEGER NOT NULL DEFAULT 0 CHECK (fee_cents >= 0),
+            clay_grams_included INTEGER NOT NULL DEFAULT 0
+                CHECK (clay_grams_included >= 0),
+            clay_material_id INTEGER REFERENCES materials(id),
+            firing_units_included INTEGER NOT NULL DEFAULT 0
+                CHECK (firing_units_included >= 0),
+            instructor_pay_cents_per_session INTEGER NOT NULL DEFAULT 0
+                CHECK (instructor_pay_cents_per_session >= 0),
+            status TEXT NOT NULL DEFAULT 'scheduled'
+                CHECK (status IN ('scheduled', 'running', 'completed', 'cancelled')),
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """,
+        """
+        CREATE TABLE class_sessions (
+            id INTEGER PRIMARY KEY,
+            offering_id INTEGER NOT NULL REFERENCES class_offerings(id),
+            sequence INTEGER NOT NULL CHECK (sequence >= 1),
+            starts_at TEXT NOT NULL,
+            ends_at TEXT NOT NULL CHECK (ends_at > starts_at),
+            status TEXT NOT NULL DEFAULT 'scheduled'
+                CHECK (status IN ('scheduled', 'completed', 'cancelled')),
+            cancel_reason TEXT NOT NULL DEFAULT '',
+            is_makeup INTEGER NOT NULL DEFAULT 0 CHECK (is_makeup IN (0, 1)),
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            UNIQUE (offering_id, sequence)
+        )
+        """,
+        "CREATE INDEX class_sessions_window_idx ON class_sessions (status, starts_at, ends_at)",
+        "CREATE INDEX class_sessions_offering_idx ON class_sessions (offering_id, sequence)",
+        """
+        CREATE TABLE class_session_resources (
+            id INTEGER PRIMARY KEY,
+            session_id INTEGER NOT NULL REFERENCES class_sessions(id),
+            resource_id INTEGER NOT NULL REFERENCES resources(id),
+            quantity INTEGER NOT NULL DEFAULT 1 CHECK (quantity >= 1),
+            UNIQUE (session_id, resource_id)
+        )
+        """,
+        "CREATE INDEX class_session_resources_resource_idx"
+        " ON class_session_resources (resource_id, session_id)",
+    ),
+    # 21: enrolments, attendance, refund/clay ledgers, instructor pay.
+    # Refunds and clay issues are ledger rows so sourced charges and
+    # stock consumption stay idempotent per row.
+    (
+        """
+        CREATE TABLE enrolments (
+            id INTEGER PRIMARY KEY,
+            offering_id INTEGER NOT NULL REFERENCES class_offerings(id),
+            member_id INTEGER NOT NULL REFERENCES members(id),
+            status TEXT NOT NULL DEFAULT 'enrolled'
+                CHECK (status IN ('enrolled', 'waitlisted', 'withdrawn', 'completed')),
+            enrolled_at TEXT NOT NULL,
+            withdrawn_at TEXT,
+            fee_charged_cents INTEGER NOT NULL DEFAULT 0
+                CHECK (fee_charged_cents >= 0),
+            created_by TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            UNIQUE (offering_id, member_id)
+        )
+        """,
+        "CREATE INDEX enrolments_offering_idx ON enrolments (offering_id, status, id)",
+        "CREATE INDEX enrolments_member_idx ON enrolments (member_id, status, id)",
+        """
+        CREATE TABLE attendance (
+            id INTEGER PRIMARY KEY,
+            session_id INTEGER NOT NULL REFERENCES class_sessions(id),
+            enrolment_id INTEGER NOT NULL REFERENCES enrolments(id),
+            mark TEXT NOT NULL CHECK (mark IN ('present', 'late', 'absent', 'excused')),
+            recorded_by TEXT NOT NULL,
+            recorded_at TEXT NOT NULL,
+            UNIQUE (session_id, enrolment_id)
+        )
+        """,
+        """
+        CREATE TABLE enrolment_refunds (
+            id INTEGER PRIMARY KEY,
+            enrolment_id INTEGER NOT NULL REFERENCES enrolments(id),
+            session_id INTEGER REFERENCES class_sessions(id),
+            amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
+            reason TEXT NOT NULL CHECK (length(trim(reason)) > 0),
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        )
+        """,
+        "CREATE UNIQUE INDEX enrolment_refunds_session_idx"
+        " ON enrolment_refunds (enrolment_id, session_id)"
+        " WHERE session_id IS NOT NULL",
+        """
+        CREATE TABLE class_clay_issues (
+            id INTEGER PRIMARY KEY,
+            enrolment_id INTEGER NOT NULL REFERENCES enrolments(id),
+            session_id INTEGER REFERENCES class_sessions(id),
+            grams INTEGER NOT NULL CHECK (grams > 0),
+            issued_by TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        )
+        """,
+        """
+        CREATE TABLE instructor_payments (
+            id INTEGER PRIMARY KEY,
+            instructor_id INTEGER NOT NULL REFERENCES instructors(id),
+            session_id INTEGER REFERENCES class_sessions(id),
+            amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
+            method TEXT NOT NULL DEFAULT 'transfer'
+                CHECK (method IN ('cash', 'card', 'transfer', 'other')),
+            reference TEXT NOT NULL DEFAULT '',
+            paid_by TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            voided_at TEXT,
+            voided_by TEXT,
+            void_reason TEXT
+        )
+        """,
+        "CREATE UNIQUE INDEX instructor_payments_session_idx"
+        " ON instructor_payments (session_id)"
+        " WHERE session_id IS NOT NULL AND voided_at IS NULL",
+    ),
+    # 22: a withdrawn enrolment is history; re-enrolling creates a new
+    # row (its own sourced fee charge) instead of resurrecting the old
+    # one, whose charge may already be voided. SQLite cannot drop the
+    # table-level UNIQUE, so rebuild enrolments with a partial index.
+    (
+        """
+        CREATE TABLE enrolments_new (
+            id INTEGER PRIMARY KEY,
+            offering_id INTEGER NOT NULL REFERENCES class_offerings(id),
+            member_id INTEGER NOT NULL REFERENCES members(id),
+            status TEXT NOT NULL DEFAULT 'enrolled'
+                CHECK (status IN ('enrolled', 'waitlisted', 'withdrawn', 'completed')),
+            enrolled_at TEXT NOT NULL,
+            withdrawn_at TEXT,
+            fee_charged_cents INTEGER NOT NULL DEFAULT 0
+                CHECK (fee_charged_cents >= 0),
+            created_by TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """,
+        "INSERT INTO enrolments_new SELECT id, offering_id, member_id, status,"
+        " enrolled_at, withdrawn_at, fee_charged_cents, created_by, updated_at"
+        " FROM enrolments",
+        "DROP TABLE enrolments",
+        "ALTER TABLE enrolments_new RENAME TO enrolments",
+        "CREATE UNIQUE INDEX enrolments_live_unique_idx"
+        " ON enrolments (offering_id, member_id) WHERE status != 'withdrawn'",
+        "CREATE INDEX enrolments_offering_idx ON enrolments (offering_id, status, id)",
+        "CREATE INDEX enrolments_member_idx ON enrolments (member_id, status, id)",
+    ),
 )

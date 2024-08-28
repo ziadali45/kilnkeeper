@@ -73,12 +73,16 @@ ledger sums) are done in SQL, not by loading tables into Python.
 edited, the next change is the next migration. Applied versions must be
 contiguous from 1, each migration runs in its own transaction, and
 `Store.open()` migrates on open, so any command brings an older database
-forward. Current schema (migration 15) covers the audit log, members,
+forward. Current schema (migration 21) covers the audit log, members,
 resources and maintenance, bookings, pieces and their events, firing
 programs, kiln loads and items, charges and payments, membership plans,
 periods, freezes and the allowance ledger, glaze materials and stock
 movements, glaze recipes and ingredients, glaze batches, batch
-events and applications, and waitlist entries. `schema.py` is the one
+events and applications, waitlist entries, recurring booking series,
+report indexes, class instructors and courses, scheduled offerings
+with materialised sessions and explicit resource allocations, and
+enrolments with attendance, refund and clay ledgers and instructor
+payments. `schema.py` is the one
 module over 500 lines and stays whole deliberately: it is a single
 ordered, append-only migration list, and splitting it would scatter
 the contiguity story across files for no reader benefit.
