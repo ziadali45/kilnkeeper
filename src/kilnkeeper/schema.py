@@ -826,4 +826,45 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
         "CREATE INDEX enrolments_offering_idx ON enrolments (offering_id, status, id)",
         "CREATE INDEX enrolments_member_idx ON enrolments (member_id, status, id)",
     ),
+    # 23: shop products and their countable stock ledger. Material-
+    # linked products draw on the materials milligram ledger instead;
+    # one ledger per physical stock, never two that can disagree.
+    (
+        """
+        CREATE TABLE shop_products (
+            id INTEGER PRIMARY KEY,
+            sku TEXT NOT NULL UNIQUE CHECK (length(trim(sku)) > 0),
+            name TEXT NOT NULL CHECK (length(trim(name)) > 0),
+            description TEXT NOT NULL DEFAULT '',
+            price_cents INTEGER NOT NULL CHECK (price_cents >= 0),
+            material_id INTEGER REFERENCES materials(id),
+            material_mg_per_unit INTEGER CHECK (material_mg_per_unit > 0),
+            status TEXT NOT NULL DEFAULT 'active'
+                CHECK (status IN ('active', 'retired')),
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            CHECK ((material_id IS NULL) = (material_mg_per_unit IS NULL))
+        )
+        """,
+        """
+        CREATE TABLE shop_stock_movements (
+            id INTEGER PRIMARY KEY,
+            product_id INTEGER NOT NULL REFERENCES shop_products(id),
+            kind TEXT NOT NULL CHECK (kind IN
+                ('receive', 'sale', 'return', 'adjust', 'waste')),
+            quantity INTEGER NOT NULL CHECK (quantity != 0),
+            source_type TEXT,
+            source_id INTEGER,
+            note TEXT NOT NULL DEFAULT '',
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            CHECK ((source_type IS NULL) = (source_id IS NULL))
+        )
+        """,
+        "CREATE INDEX shop_stock_product_idx ON shop_stock_movements (product_id, id)",
+        "CREATE UNIQUE INDEX shop_stock_source_idx"
+        " ON shop_stock_movements (source_type, source_id, product_id)"
+        " WHERE source_type IS NOT NULL",
+    ),
 )
