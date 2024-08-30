@@ -867,4 +867,72 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
         " ON shop_stock_movements (source_type, source_id, product_id)"
         " WHERE source_type IS NOT NULL",
     ),
+    # 24: consignment listings, sales and sale items. Sale totals and
+    # item descriptions are snapshots so a reprinted receipt never
+    # recomputes from changed prices.
+    (
+        """
+        CREATE TABLE shop_listings (
+            id INTEGER PRIMARY KEY,
+            piece_id INTEGER NOT NULL REFERENCES pieces(id),
+            price_cents INTEGER NOT NULL CHECK (price_cents > 0),
+            commission_percent INTEGER NOT NULL DEFAULT 0
+                CHECK (commission_percent BETWEEN 0 AND 100),
+            status TEXT NOT NULL DEFAULT 'listed'
+                CHECK (status IN ('listed', 'sold', 'withdrawn')),
+            listed_by TEXT NOT NULL,
+            listed_at TEXT NOT NULL,
+            closed_at TEXT
+        )
+        """,
+        "CREATE UNIQUE INDEX shop_listings_active_piece_idx"
+        " ON shop_listings (piece_id) WHERE status = 'listed'",
+        """
+        CREATE TABLE shop_sales (
+            id INTEGER PRIMARY KEY,
+            receipt_number INTEGER NOT NULL UNIQUE,
+            member_id INTEGER REFERENCES members(id),
+            status TEXT NOT NULL DEFAULT 'completed'
+                CHECK (status IN ('completed', 'voided', 'partially_returned',
+                                  'returned')),
+            gross_cents INTEGER NOT NULL CHECK (gross_cents >= 0),
+            discount_percent INTEGER NOT NULL DEFAULT 0
+                CHECK (discount_percent BETWEEN 0 AND 100),
+            discount_cents INTEGER NOT NULL DEFAULT 0 CHECK (discount_cents >= 0),
+            discount_reason TEXT NOT NULL DEFAULT '',
+            tax_percent INTEGER NOT NULL DEFAULT 0
+                CHECK (tax_percent BETWEEN 0 AND 100),
+            tax_cents INTEGER NOT NULL DEFAULT 0 CHECK (tax_cents >= 0),
+            total_cents INTEGER NOT NULL CHECK (total_cents >= 0),
+            payment_method TEXT CHECK (payment_method IN
+                ('cash', 'card', 'transfer', 'other')),
+            charge_id INTEGER REFERENCES charges(id),
+            sold_by TEXT NOT NULL,
+            sold_at TEXT NOT NULL,
+            voided_at TEXT,
+            voided_by TEXT,
+            void_reason TEXT,
+            CHECK ((payment_method IS NULL) != (charge_id IS NULL)
+                   OR total_cents = 0)
+        )
+        """,
+        "CREATE INDEX shop_sales_sold_idx ON shop_sales (sold_at, id)",
+        "CREATE INDEX shop_sales_member_idx ON shop_sales (member_id, sold_at, id)",
+        """
+        CREATE TABLE shop_sale_items (
+            id INTEGER PRIMARY KEY,
+            sale_id INTEGER NOT NULL REFERENCES shop_sales(id),
+            product_id INTEGER REFERENCES shop_products(id),
+            listing_id INTEGER REFERENCES shop_listings(id),
+            description TEXT NOT NULL,
+            quantity INTEGER NOT NULL CHECK (quantity >= 1),
+            unit_price_cents INTEGER NOT NULL CHECK (unit_price_cents >= 0),
+            line_total_cents INTEGER NOT NULL CHECK (line_total_cents >= 0),
+            returned_quantity INTEGER NOT NULL DEFAULT 0
+                CHECK (returned_quantity >= 0 AND returned_quantity <= quantity),
+            CHECK ((product_id IS NULL) != (listing_id IS NULL))
+        )
+        """,
+        "CREATE INDEX shop_sale_items_sale_idx ON shop_sale_items (sale_id, id)",
+    ),
 )
