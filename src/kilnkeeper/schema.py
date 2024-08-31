@@ -935,4 +935,75 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
         """,
         "CREATE INDEX shop_sale_items_sale_idx ON shop_sale_items (sale_id, id)",
     ),
+    # 25: maker payouts for consigned pieces and the returns ledger.
+    # Each return row sources its refund adjustment charge, mirroring
+    # enrolment refunds.
+    (
+        """
+        CREATE TABLE maker_payouts (
+            id INTEGER PRIMARY KEY,
+            member_id INTEGER NOT NULL REFERENCES members(id),
+            listing_id INTEGER NOT NULL REFERENCES shop_listings(id),
+            sale_item_id INTEGER NOT NULL REFERENCES shop_sale_items(id),
+            gross_cents INTEGER NOT NULL CHECK (gross_cents >= 0),
+            commission_cents INTEGER NOT NULL CHECK (commission_cents >= 0),
+            owed_cents INTEGER NOT NULL CHECK (owed_cents >= 0),
+            status TEXT NOT NULL DEFAULT 'owed'
+                CHECK (status IN ('owed', 'paid', 'reversed')),
+            paid_method TEXT CHECK (paid_method IN
+                ('cash', 'card', 'transfer', 'other')),
+            paid_reference TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL,
+            paid_at TEXT,
+            paid_by TEXT,
+            UNIQUE (sale_item_id)
+        )
+        """,
+        "CREATE INDEX maker_payouts_member_idx ON maker_payouts (member_id, status, id)",
+        """
+        CREATE TABLE shop_returns (
+            id INTEGER PRIMARY KEY,
+            sale_id INTEGER NOT NULL REFERENCES shop_sales(id),
+            sale_item_id INTEGER NOT NULL REFERENCES shop_sale_items(id),
+            quantity INTEGER NOT NULL CHECK (quantity >= 1),
+            refund_cents INTEGER NOT NULL CHECK (refund_cents >= 0),
+            refund_method TEXT CHECK (refund_method IN
+                ('cash', 'card', 'transfer', 'other')),
+            reason TEXT NOT NULL DEFAULT '',
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        )
+        """,
+        "CREATE INDEX shop_returns_sale_idx ON shop_returns (sale_id, id)",
+    ),
+    # 26: pieces gain a 'sold' state, reachable only through a shop
+    # sale (via_shop guard in pieces.py). Rebuild pieces widening the
+    # state CHECK; child tables keep referencing the name.
+    (
+        """
+        CREATE TABLE pieces_new (
+            id INTEGER PRIMARY KEY,
+            member_id INTEGER NOT NULL REFERENCES members(id),
+            title TEXT NOT NULL CHECK (length(trim(title)) > 0),
+            clay_body TEXT NOT NULL CHECK (length(trim(clay_body)) > 0),
+            weight_grams INTEGER NOT NULL CHECK (weight_grams > 0),
+            shelf_units INTEGER NOT NULL DEFAULT 1 CHECK (shelf_units >= 1),
+            state TEXT NOT NULL DEFAULT 'thrown' CHECK (state IN (
+                'thrown', 'drying', 'trimmed', 'bisque_queued', 'bisque_fired',
+                'glazing', 'glaze_queued', 'glaze_fired', 'ready', 'picked_up',
+                'cracked', 'discarded', 'sold'
+            )),
+            shelf_resource_id INTEGER REFERENCES resources(id),
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """,
+        "INSERT INTO pieces_new SELECT id, member_id, title, clay_body,"
+        " weight_grams, shelf_units, state, shelf_resource_id, created_at,"
+        " updated_at FROM pieces",
+        "DROP TABLE pieces",
+        "ALTER TABLE pieces_new RENAME TO pieces",
+        "CREATE INDEX pieces_member_idx ON pieces (member_id, state, id)",
+        "CREATE INDEX pieces_state_idx ON pieces (state, updated_at, id)",
+    ),
 )
