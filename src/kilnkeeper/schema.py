@@ -912,8 +912,7 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
             voided_at TEXT,
             voided_by TEXT,
             void_reason TEXT,
-            CHECK ((payment_method IS NULL) != (charge_id IS NULL)
-                   OR total_cents = 0)
+            CHECK (payment_method IS NULL OR charge_id IS NULL)
         )
         """,
         "CREATE INDEX shop_sales_sold_idx ON shop_sales (sold_at, id)",
