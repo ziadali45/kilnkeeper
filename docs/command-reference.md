@@ -537,3 +537,44 @@ Percentages are one-decimal; a zero denominator renders `null`
   a session with full conflict re-checks.
 - `class session-makeup ID --start ISO --end ISO --actor ACTOR` — add
   a makeup session with the offering's allocations.
+
+## `product`
+
+- `product add --sku SKU --name NAME [--price AMOUNT]
+  [--description TEXT] [--material ID --material-mg-per-unit MG]
+  --actor ACTOR` — create a product. Material-linked products (a
+  clay bag) derive stock from the material ledger.
+- `product list [--status S]` — products with stock units.
+- `product show ID` — one product with stock.
+- `product retire ID --actor ACTOR` — retire a product.
+- `product receive ID --quantity N --actor ACTOR` — receive
+  countable stock.
+- `product adjust ID --quantity DELTA --reason TEXT [--waste]
+  --actor ACTOR` — signed stock correction; never below zero.
+
+## `listing`
+
+- `listing add --piece ID --price AMOUNT [--commission-percent N]
+  --actor ACTOR` — consign a ready piece; one active listing each.
+- `listing list [--status S] [--member ID]` — consignment listings.
+- `listing show ID` — one listing.
+- `listing withdraw ID --actor ACTOR` — withdraw an unsold listing.
+
+## `shop`
+
+- `shop sell [--product ID:QTY ...] [--listing ID ...]
+  [--member ID] (--pay METHOD | --on-account)
+  [--discount-percent N --discount-reason TEXT] [--tax-percent N]
+  --actor ACTOR` — one atomic sale with a sequential receipt
+  number. Discount before tax; consignment discounts are shared
+  with the maker before commission. On-account needs a member.
+- `shop sales [--status S] [--member ID]` — list sales.
+- `shop sale [ID] [--receipt NUMBER]` — one sale with its items.
+- `shop void ID --reason TEXT --actor ACTOR` — void a same-day
+  sale, reversing stock, listings and unpaid payouts.
+- `shop return ID --item ITEM_ID [--quantity N]
+  [--refund-method METHOD] [--reason TEXT] --actor ACTOR` — return
+  part of a sale; refund shares are cent-exact.
+- `shop payouts [--member ID] [--status S]` — maker payouts.
+- `shop payout-pay ID --method METHOD [--reference TEXT]
+  --actor ACTOR` — pay a maker exactly once.

@@ -95,6 +95,12 @@ documented in the command reference; a healthy run is silent.
   — cohorts with materialised sessions holding explicit room/wheel
   allocations, enrolment fees and prorated refunds, FIFO waitlist
   promotion, attendance and included-clay issues.
+- `product add|list|show|retire|receive|adjust`,
+  `listing add|list|show|withdraw`,
+  `shop sell|sales|sale|void|return|payouts|payout-pay` — retail
+  and consignment: countable and material-linked stock, atomic
+  sales with sequential receipts, discount/tax snapshots, same-day
+  voids, cent-exact partial returns and maker payouts.
 
 Run `kilnkeeper <command> --help` for the flags of any command. Booking
 and load windows are ISO-8601 datetimes with a timezone, for example
