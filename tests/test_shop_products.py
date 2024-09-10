@@ -104,3 +104,43 @@ def test_listing_requires_ready_piece(memory_store: Store) -> None:
     )
     with pytest.raises(ConflictError):
         list_piece(memory_store, piece.id, price_cents=1000, actor=ACTOR)
+
+
+def test_material_linked_sale_and_return(memory_store: Store) -> None:
+    from kilnkeeper.materials import stock_balance_mg
+    from kilnkeeper.shop_returns import return_item
+    from kilnkeeper.shop_sales import create_sale
+
+    clay = create_material(memory_store, name="Stoneware", actor=ACTOR)
+    record_purchase(memory_store, clay.id, amount_mg=25_000_000, total_cost_cents=5000, actor=ACTOR)
+    bag = create_product(
+        memory_store,
+        sku="CLAY-10",
+        name="Stoneware 10 kg bag",
+        actor=ACTOR,
+        price_cents=3200,
+        material_id=clay.id,
+        material_mg_per_unit=10_000_000,
+    )
+    sale = create_sale(
+        memory_store, actor=ACTOR, product_items=[(bag.id, 2)], payment_method="cash"
+    )
+    assert stock_balance_mg(memory_store, clay.id) == 5_000_000
+    assert product_stock(memory_store, bag) == 0
+    return_item(memory_store, sale.id, sale.items[0].id, 1, actor=ACTOR, refund_method="cash")
+    assert stock_balance_mg(memory_store, clay.id) == 15_000_000
+    assert product_stock(memory_store, bag) == 1
+
+
+def test_product_validation(memory_store: Store) -> None:
+    with pytest.raises(ValidationError):
+        create_product(memory_store, sku=" ", name="X", actor=ACTOR)
+    with pytest.raises(ValidationError):
+        create_product(memory_store, sku="X", name=" ", actor=ACTOR)
+    with pytest.raises(ValidationError):
+        create_product(memory_store, sku="X", name="X", actor=ACTOR, price_cents=-1)
+    product = create_product(memory_store, sku="X", name="X", actor=ACTOR)
+    with pytest.raises(ValidationError):
+        receive_stock(memory_store, product.id, 0, actor=ACTOR)
+    with pytest.raises(ValidationError):
+        adjust_stock(memory_store, product.id, 0, actor=ACTOR, reason="none")

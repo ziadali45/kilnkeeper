@@ -162,3 +162,57 @@ def test_shop_cli_end_to_end(cli_db: str, capsys: pytest.CaptureFixture[str]) ->
         == 1
     )
     capsys.readouterr()
+
+
+def test_shop_cli_listing_and_void(cli_db: str, capsys: pytest.CaptureFixture[str]) -> None:
+    test_shop_cli_end_to_end(cli_db, capsys)
+    for argv in (
+        ("product", "list"),
+        ("listing", "list"),
+        ("listing", "show", "1"),
+        ("shop", "sales"),
+        ("shop", "payouts"),
+    ):
+        assert run_cli(cli_db, "--json", *argv) == 0, argv
+        capsys.readouterr()
+    assert (
+        run_cli(
+            cli_db,
+            "product",
+            "adjust",
+            "1",
+            "--quantity",
+            "-1",
+            "--reason",
+            "damaged",
+            "--waste",
+            "--actor",
+            "desk",
+        )
+        == 0
+    )
+    capsys.readouterr()
+    assert (
+        run_cli(
+            cli_db,
+            "--json",
+            "shop",
+            "sell",
+            "--product",
+            "1:1",
+            "--pay",
+            "cash",
+            "--actor",
+            "desk",
+        )
+        == 0
+    )
+    sale = _json(capsys)
+    assert isinstance(sale, dict)
+    assert (
+        run_cli(cli_db, "shop", "void", str(sale["id"]), "--reason", "mistake", "--actor", "desk")
+        == 0
+    )
+    capsys.readouterr()
+    assert run_cli(cli_db, "product", "retire", "1", "--actor", "desk") == 0
+    capsys.readouterr()
