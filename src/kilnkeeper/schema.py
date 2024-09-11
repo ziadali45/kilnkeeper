@@ -826,4 +826,183 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
         "CREATE INDEX enrolments_offering_idx ON enrolments (offering_id, status, id)",
         "CREATE INDEX enrolments_member_idx ON enrolments (member_id, status, id)",
     ),
+    # 23: shop products and their countable stock ledger. Material-
+    # linked products draw on the materials milligram ledger instead;
+    # one ledger per physical stock, never two that can disagree.
+    (
+        """
+        CREATE TABLE shop_products (
+            id INTEGER PRIMARY KEY,
+            sku TEXT NOT NULL UNIQUE CHECK (length(trim(sku)) > 0),
+            name TEXT NOT NULL CHECK (length(trim(name)) > 0),
+            description TEXT NOT NULL DEFAULT '',
+            price_cents INTEGER NOT NULL CHECK (price_cents >= 0),
+            material_id INTEGER REFERENCES materials(id),
+            material_mg_per_unit INTEGER CHECK (material_mg_per_unit > 0),
+            status TEXT NOT NULL DEFAULT 'active'
+                CHECK (status IN ('active', 'retired')),
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            CHECK ((material_id IS NULL) = (material_mg_per_unit IS NULL))
+        )
+        """,
+        """
+        CREATE TABLE shop_stock_movements (
+            id INTEGER PRIMARY KEY,
+            product_id INTEGER NOT NULL REFERENCES shop_products(id),
+            kind TEXT NOT NULL CHECK (kind IN
+                ('receive', 'sale', 'return', 'adjust', 'waste')),
+            quantity INTEGER NOT NULL CHECK (quantity != 0),
+            source_type TEXT,
+            source_id INTEGER,
+            note TEXT NOT NULL DEFAULT '',
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            CHECK ((source_type IS NULL) = (source_id IS NULL))
+        )
+        """,
+        "CREATE INDEX shop_stock_product_idx ON shop_stock_movements (product_id, id)",
+        "CREATE UNIQUE INDEX shop_stock_source_idx"
+        " ON shop_stock_movements (source_type, source_id, product_id)"
+        " WHERE source_type IS NOT NULL",
+    ),
+    # 24: consignment listings, sales and sale items. Sale totals and
+    # item descriptions are snapshots so a reprinted receipt never
+    # recomputes from changed prices.
+    (
+        """
+        CREATE TABLE shop_listings (
+            id INTEGER PRIMARY KEY,
+            piece_id INTEGER NOT NULL REFERENCES pieces(id),
+            price_cents INTEGER NOT NULL CHECK (price_cents > 0),
+            commission_percent INTEGER NOT NULL DEFAULT 0
+                CHECK (commission_percent BETWEEN 0 AND 100),
+            status TEXT NOT NULL DEFAULT 'listed'
+                CHECK (status IN ('listed', 'sold', 'withdrawn')),
+            listed_by TEXT NOT NULL,
+            listed_at TEXT NOT NULL,
+            closed_at TEXT
+        )
+        """,
+        "CREATE UNIQUE INDEX shop_listings_active_piece_idx"
+        " ON shop_listings (piece_id) WHERE status = 'listed'",
+        """
+        CREATE TABLE shop_sales (
+            id INTEGER PRIMARY KEY,
+            receipt_number INTEGER NOT NULL UNIQUE,
+            member_id INTEGER REFERENCES members(id),
+            status TEXT NOT NULL DEFAULT 'completed'
+                CHECK (status IN ('completed', 'voided', 'partially_returned',
+                                  'returned')),
+            gross_cents INTEGER NOT NULL CHECK (gross_cents >= 0),
+            discount_percent INTEGER NOT NULL DEFAULT 0
+                CHECK (discount_percent BETWEEN 0 AND 100),
+            discount_cents INTEGER NOT NULL DEFAULT 0 CHECK (discount_cents >= 0),
+            discount_reason TEXT NOT NULL DEFAULT '',
+            tax_percent INTEGER NOT NULL DEFAULT 0
+                CHECK (tax_percent BETWEEN 0 AND 100),
+            tax_cents INTEGER NOT NULL DEFAULT 0 CHECK (tax_cents >= 0),
+            total_cents INTEGER NOT NULL CHECK (total_cents >= 0),
+            payment_method TEXT CHECK (payment_method IN
+                ('cash', 'card', 'transfer', 'other')),
+            charge_id INTEGER REFERENCES charges(id),
+            sold_by TEXT NOT NULL,
+            sold_at TEXT NOT NULL,
+            voided_at TEXT,
+            voided_by TEXT,
+            void_reason TEXT,
+            CHECK (payment_method IS NULL OR charge_id IS NULL)
+        )
+        """,
+        "CREATE INDEX shop_sales_sold_idx ON shop_sales (sold_at, id)",
+        "CREATE INDEX shop_sales_member_idx ON shop_sales (member_id, sold_at, id)",
+        """
+        CREATE TABLE shop_sale_items (
+            id INTEGER PRIMARY KEY,
+            sale_id INTEGER NOT NULL REFERENCES shop_sales(id),
+            product_id INTEGER REFERENCES shop_products(id),
+            listing_id INTEGER REFERENCES shop_listings(id),
+            description TEXT NOT NULL,
+            quantity INTEGER NOT NULL CHECK (quantity >= 1),
+            unit_price_cents INTEGER NOT NULL CHECK (unit_price_cents >= 0),
+            line_total_cents INTEGER NOT NULL CHECK (line_total_cents >= 0),
+            returned_quantity INTEGER NOT NULL DEFAULT 0
+                CHECK (returned_quantity >= 0 AND returned_quantity <= quantity),
+            CHECK ((product_id IS NULL) != (listing_id IS NULL))
+        )
+        """,
+        "CREATE INDEX shop_sale_items_sale_idx ON shop_sale_items (sale_id, id)",
+    ),
+    # 25: maker payouts for consigned pieces and the returns ledger.
+    # Each return row sources its refund adjustment charge, mirroring
+    # enrolment refunds.
+    (
+        """
+        CREATE TABLE maker_payouts (
+            id INTEGER PRIMARY KEY,
+            member_id INTEGER NOT NULL REFERENCES members(id),
+            listing_id INTEGER NOT NULL REFERENCES shop_listings(id),
+            sale_item_id INTEGER NOT NULL REFERENCES shop_sale_items(id),
+            gross_cents INTEGER NOT NULL CHECK (gross_cents >= 0),
+            commission_cents INTEGER NOT NULL CHECK (commission_cents >= 0),
+            owed_cents INTEGER NOT NULL CHECK (owed_cents >= 0),
+            status TEXT NOT NULL DEFAULT 'owed'
+                CHECK (status IN ('owed', 'paid', 'reversed')),
+            paid_method TEXT CHECK (paid_method IN
+                ('cash', 'card', 'transfer', 'other')),
+            paid_reference TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL,
+            paid_at TEXT,
+            paid_by TEXT,
+            UNIQUE (sale_item_id)
+        )
+        """,
+        "CREATE INDEX maker_payouts_member_idx ON maker_payouts (member_id, status, id)",
+        """
+        CREATE TABLE shop_returns (
+            id INTEGER PRIMARY KEY,
+            sale_id INTEGER NOT NULL REFERENCES shop_sales(id),
+            sale_item_id INTEGER NOT NULL REFERENCES shop_sale_items(id),
+            quantity INTEGER NOT NULL CHECK (quantity >= 1),
+            refund_cents INTEGER NOT NULL CHECK (refund_cents >= 0),
+            refund_method TEXT CHECK (refund_method IN
+                ('cash', 'card', 'transfer', 'other')),
+            reason TEXT NOT NULL DEFAULT '',
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        )
+        """,
+        "CREATE INDEX shop_returns_sale_idx ON shop_returns (sale_id, id)",
+    ),
+    # 26: pieces gain a 'sold' state, reachable only through a shop
+    # sale (via_shop guard in pieces.py). Rebuild pieces widening the
+    # state CHECK; child tables keep referencing the name.
+    (
+        """
+        CREATE TABLE pieces_new (
+            id INTEGER PRIMARY KEY,
+            member_id INTEGER NOT NULL REFERENCES members(id),
+            title TEXT NOT NULL CHECK (length(trim(title)) > 0),
+            clay_body TEXT NOT NULL CHECK (length(trim(clay_body)) > 0),
+            weight_grams INTEGER NOT NULL CHECK (weight_grams > 0),
+            shelf_units INTEGER NOT NULL DEFAULT 1 CHECK (shelf_units >= 1),
+            state TEXT NOT NULL DEFAULT 'thrown' CHECK (state IN (
+                'thrown', 'drying', 'trimmed', 'bisque_queued', 'bisque_fired',
+                'glazing', 'glaze_queued', 'glaze_fired', 'ready', 'picked_up',
+                'cracked', 'discarded', 'sold'
+            )),
+            shelf_resource_id INTEGER REFERENCES resources(id),
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """,
+        "INSERT INTO pieces_new SELECT id, member_id, title, clay_body,"
+        " weight_grams, shelf_units, state, shelf_resource_id, created_at,"
+        " updated_at FROM pieces",
+        "DROP TABLE pieces",
+        "ALTER TABLE pieces_new RENAME TO pieces",
+        "CREATE INDEX pieces_member_idx ON pieces (member_id, state, id)",
+        "CREATE INDEX pieces_state_idx ON pieces (state, updated_at, id)",
+    ),
 )

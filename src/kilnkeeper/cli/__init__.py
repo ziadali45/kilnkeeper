@@ -32,6 +32,7 @@ from kilnkeeper.cli import (
     report_cmds,
     resource_cmds,
     series_cmds,
+    shop_cmds,
     transfer_cmds,
     waitlist_cmds,
 )
@@ -60,6 +61,7 @@ _COMMAND_MODULES = (
     backup_cmds,
     report_cmds,
     class_cmds,
+    shop_cmds,
 )
 _SUBCOMMAND_ATTRS = (
     "member_command",
@@ -82,6 +84,9 @@ _SUBCOMMAND_ATTRS = (
     "instructor_command",
     "course_command",
     "class_command",
+    "product_command",
+    "listing_command",
+    "shop_command",
 )
 
 

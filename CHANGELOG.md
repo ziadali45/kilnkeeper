@@ -6,6 +6,17 @@ source of truth and packaging reads it from there.
 
 ## Unreleased
 
+## 0.15.0 — 2026-12-27
+
+- Shop: products with countable stock ledgers and material-linked
+  products drawing on the milligram ledger, consignment listings
+  (one active per ready piece, price/commission snapshots), atomic
+  sales with sequential receipt numbers, discount-before-tax
+  snapshots, paid-now or on-account settlement, maker payouts
+  computed on the discounted share, same-day voids, cent-exact
+  partial returns, and a `sold` piece state reachable only through
+  the shop. Migrations 23–26.
+
 ## 0.14.0 — 2026-12-27
 
 - Classes: instructors, course templates, and scheduled cohorts with

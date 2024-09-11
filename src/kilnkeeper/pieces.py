@@ -39,6 +39,7 @@ STATES = (
     "picked_up",
     "cracked",
     "discarded",
+    "sold",
 )
 
 TRANSITIONS: dict[str, tuple[str, ...]] = {
@@ -50,13 +51,16 @@ TRANSITIONS: dict[str, tuple[str, ...]] = {
     "glazing": ("glaze_queued", "bisque_fired", "cracked", "discarded"),
     "glaze_queued": ("glaze_fired", "glazing", "cracked"),
     "glaze_fired": ("ready", "glazing", "cracked"),
-    "ready": ("picked_up", "cracked", "discarded"),
-    "picked_up": (),
+    "ready": ("picked_up", "cracked", "discarded", "sold"),
+    "picked_up": ("sold",),
     "cracked": ("discarded",),
     "discarded": (),
+    # Sold is terminal for ordinary purposes; only a shop return or
+    # void moves a piece back to ready.
+    "sold": ("ready",),
 }
 
-TERMINAL_STATES = ("picked_up", "discarded")
+TERMINAL_STATES = ("picked_up", "discarded", "sold")
 
 
 @dataclass(frozen=True)
@@ -162,6 +166,8 @@ def create_piece(
         raise ValidationError("shelf_units must be at least 1")
     if initial_state not in STATES:
         raise ValidationError(f"state must be one of {STATES}, got {initial_state!r}")
+    if initial_state == "sold":
+        raise ValidationError("a piece becomes sold only through a shop sale")
     stamp = format_instant(now_utc())
     with store.transaction():
         get_member(store, member_id)
@@ -223,6 +229,7 @@ def transition_piece(
     actor: str,
     note: str = "",
     via_load: bool = False,
+    via_shop: bool = False,
 ) -> Piece:
     """Move a piece along its lifecycle.
 
@@ -230,12 +237,20 @@ def transition_piece(
     transitions are refused so a queued piece cannot be moved out from
     under the load (which would wedge the unload and could put the piece
     in two loads at once). Load operations pass ``via_load=True``.
+    Likewise ``sold`` is reachable only through a shop sale and left
+    only through a shop return/void: shop operations pass
+    ``via_shop=True``, the desk cannot mark a piece sold by hand.
     """
     actor = require_actor(actor)
     if to_state not in STATES:
         raise ValidationError(f"state must be one of {STATES}, got {to_state!r}")
     with store.transaction():
         piece = get_piece(store, piece_id)
+        if not via_shop and (to_state == "sold" or piece.state == "sold"):
+            raise ConflictError(
+                "sold pieces move only through the shop, not by hand",
+                details={"piece_id": piece_id, "state": piece.state},
+            )
         if not via_load:
             load_id = active_load_id(store, piece_id)
             if load_id is not None:
