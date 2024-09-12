@@ -1005,4 +1005,56 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
         "CREATE INDEX pieces_member_idx ON pieces (member_id, state, id)",
         "CREATE INDEX pieces_state_idx ON pieces (state, updated_at, id)",
     ),
+    # 27: kiln maintenance. Element wear is derived from unloaded
+    # loads after a baseline watermark (loads before the profile
+    # existed, or before the last element change, never count), so
+    # there is no stored counter to drift. Overrides are reasoned
+    # rows, one per load that fired while overdue.
+    (
+        """
+        CREATE TABLE kiln_maintenance_profiles (
+            id INTEGER PRIMARY KEY,
+            kiln_resource_id INTEGER NOT NULL UNIQUE REFERENCES resources(id),
+            element_interval_firings INTEGER NOT NULL
+                CHECK (element_interval_firings > 0),
+            warn_percent INTEGER NOT NULL DEFAULT 80
+                CHECK (warn_percent BETWEEN 1 AND 100),
+            baseline_load_id INTEGER NOT NULL DEFAULT 0,
+            baseline_firings INTEGER NOT NULL DEFAULT 0
+                CHECK (baseline_firings >= 0),
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """,
+        """
+        CREATE TABLE kiln_service_records (
+            id INTEGER PRIMARY KEY,
+            kiln_resource_id INTEGER NOT NULL REFERENCES resources(id),
+            kind TEXT NOT NULL CHECK (kind IN
+                ('element_change', 'inspection', 'repair', 'cleaning')),
+            performed_at TEXT NOT NULL,
+            resets_elements INTEGER NOT NULL DEFAULT 0
+                CHECK (resets_elements IN (0, 1)),
+            baseline_load_id INTEGER,
+            notes TEXT NOT NULL DEFAULT '',
+            recorded_by TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        )
+        """,
+        "CREATE INDEX kiln_service_kiln_idx"
+        " ON kiln_service_records (kiln_resource_id, performed_at, id)",
+        """
+        CREATE TABLE kiln_maintenance_overrides (
+            id INTEGER PRIMARY KEY,
+            load_id INTEGER NOT NULL REFERENCES kiln_loads(id),
+            kiln_resource_id INTEGER NOT NULL REFERENCES resources(id),
+            reason TEXT NOT NULL CHECK (length(trim(reason)) > 0),
+            firings_since_service INTEGER NOT NULL,
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            UNIQUE (load_id)
+        )
+        """,
+    ),
 )
