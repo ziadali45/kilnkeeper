@@ -18,7 +18,10 @@ from __future__ import annotations
 import sqlite3
 from dataclasses import dataclass
 
+from kilnkeeper.errors import ValidationError, require_actor
+from kilnkeeper.resources import get_resource
 from kilnkeeper.store import Store
+from kilnkeeper.timewin import format_instant, now_utc
 
 SERVICE_KINDS = ("element_change", "inspection", "repair", "cleaning")
 
@@ -75,10 +78,6 @@ def set_profile(
     set at creation to the newest load, so firings before tracking
     began never count; ``baseline_firings`` records wear the elements
     already had. Updating interval/warn keeps the watermark."""
-    from kilnkeeper.errors import ValidationError, require_actor
-    from kilnkeeper.resources import get_resource
-    from kilnkeeper.timewin import format_instant, now_utc
-
     actor = require_actor(actor)
     if element_interval_firings <= 0:
         raise ValidationError("element interval must be greater than zero")
@@ -129,3 +128,66 @@ def set_profile(
         profile = get_profile(store, kiln_resource_id)
         assert profile is not None
         return profile
+
+
+@dataclass(frozen=True)
+class KilnHealth:
+    kiln_resource_id: int
+    status: str  # unknown | ok | due_soon | overdue
+    firings_since_service: int | None
+    weighted_milli_firings: int | None
+    hot_minutes: int | None
+    element_interval_firings: int | None
+    remaining_firings: int | None
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "kiln_resource_id": self.kiln_resource_id,
+            "status": self.status,
+            "firings_since_service": self.firings_since_service,
+            "weighted_milli_firings": self.weighted_milli_firings,
+            "hot_minutes": self.hot_minutes,
+            "element_interval_firings": self.element_interval_firings,
+            "remaining_firings": self.remaining_firings,
+        }
+
+
+def kiln_health(store: Store, kiln_resource_id: int) -> KilnHealth:
+    """Derived wear: unloaded loads after the baseline watermark.
+
+    The raw firing count is authoritative for status; the weighted
+    figure (target temperature in milli-firings, so a 1000C glaze
+    firing counts 1000 and a 600C bisque 600) and hot minutes are
+    informational. Without a profile the status is ``unknown``."""
+    get_resource(store, kiln_resource_id)
+    profile = get_profile(store, kiln_resource_id)
+    if profile is None:
+        return KilnHealth(kiln_resource_id, "unknown", None, None, None, None, None)
+    row = store.one(
+        "SELECT COUNT(*) AS firings,"
+        " COALESCE(SUM(p.target_temp_c), 0) AS weighted,"
+        " COALESCE(SUM(CAST((julianday(l.ends_at) - julianday(l.starts_at))"
+        "   * 1440 AS INTEGER)), 0) AS hot_minutes"
+        " FROM kiln_loads l JOIN firing_programs p ON p.id = l.program_id"
+        " WHERE l.kiln_resource_id = ? AND l.state = 'unloaded'"
+        " AND l.id > ?",
+        (kiln_resource_id, profile.baseline_load_id),
+    )
+    assert row is not None
+    firings = profile.baseline_firings + int(row["firings"])
+    interval = profile.element_interval_firings
+    if firings >= interval:
+        status = "overdue"
+    elif firings * 100 >= interval * profile.warn_percent:
+        status = "due_soon"
+    else:
+        status = "ok"
+    return KilnHealth(
+        kiln_resource_id=kiln_resource_id,
+        status=status,
+        firings_since_service=firings,
+        weighted_milli_firings=int(row["weighted"]),
+        hot_minutes=int(row["hot_minutes"]),
+        element_interval_firings=interval,
+        remaining_firings=max(interval - firings, 0),
+    )
