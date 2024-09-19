@@ -18,7 +18,8 @@ from __future__ import annotations
 import sqlite3
 from dataclasses import dataclass
 
-from kilnkeeper.errors import ValidationError, require_actor
+from kilnkeeper.errors import ConflictError, ValidationError, require_actor
+from kilnkeeper.query import page_clause
 from kilnkeeper.resources import get_resource
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import format_instant, now_utc
@@ -278,3 +279,90 @@ def record_service(
             resets_elements=bool(row["resets_elements"]),
             notes=str(row["notes"]),
         )
+
+
+def check_kiln_usable(
+    store: Store,
+    kiln_resource_id: int,
+    *,
+    load_id: int | None,
+    actor: str,
+    override_reason: str = "",
+) -> KilnHealth:
+    """Refuse an overdue kiln unless a reasoned override is recorded
+    for this load. ``unknown`` and ``due_soon`` never block; the
+    caller surfaces due-soon as a warning. One override row per load
+    (unique), so planning with an override covers starting it."""
+    health = kiln_health(store, kiln_resource_id)
+    if health.status != "overdue":
+        return health
+    if load_id is not None:
+        existing = store.one(
+            "SELECT id FROM kiln_maintenance_overrides WHERE load_id = ?", (load_id,)
+        )
+        if existing is not None:
+            return health
+    if not override_reason.strip():
+        raise ConflictError(
+            f"kiln {kiln_resource_id} is overdue for element service"
+            f" ({health.firings_since_service} firings); service it or"
+            " pass an override reason",
+            details={
+                "kiln_resource_id": kiln_resource_id,
+                "firings_since_service": health.firings_since_service,
+                "element_interval_firings": health.element_interval_firings,
+            },
+        )
+    if load_id is None:
+        raise ConflictError("an override must attach to a planned load")
+    actor = require_actor(actor)
+    store.execute(
+        "INSERT INTO kiln_maintenance_overrides (load_id, kiln_resource_id, reason,"
+        " firings_since_service, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+        (
+            load_id,
+            kiln_resource_id,
+            override_reason.strip(),
+            health.firings_since_service or 0,
+            actor,
+            format_instant(now_utc()),
+        ),
+    )
+    store.audit(
+        actor=actor,
+        action="kiln.maintenance_overridden",
+        entity="kiln_load",
+        entity_id=load_id,
+        detail={"kiln_resource_id": kiln_resource_id, "reason": override_reason.strip()},
+    )
+    return health
+
+
+def list_service_records(
+    store: Store, kiln_resource_id: int, *, limit: int | None = None, offset: int = 0
+) -> list[ServiceRecord]:
+    get_resource(store, kiln_resource_id)
+    page, page_params = page_clause(limit, offset)
+    rows = store.all(
+        "SELECT * FROM kiln_service_records WHERE kiln_resource_id = ?"
+        f" ORDER BY performed_at DESC, id DESC{page}",
+        [kiln_resource_id, *page_params],
+    )
+    return [
+        ServiceRecord(
+            id=int(row["id"]),
+            kiln_resource_id=int(row["kiln_resource_id"]),
+            kind=str(row["kind"]),
+            performed_at=str(row["performed_at"]),
+            resets_elements=bool(row["resets_elements"]),
+            notes=str(row["notes"]),
+        )
+        for row in rows
+    ]
+
+
+def all_kiln_health(store: Store) -> list[KilnHealth]:
+    rows = store.all(
+        "SELECT id FROM resources WHERE kind = 'kiln' AND status = 'in_service' ORDER BY id"
+    )
+    return [kiln_health(store, int(row["id"])) for row in rows]
