@@ -191,3 +191,90 @@ def kiln_health(store: Store, kiln_resource_id: int) -> KilnHealth:
         element_interval_firings=interval,
         remaining_firings=max(interval - firings, 0),
     )
+
+
+@dataclass(frozen=True)
+class ServiceRecord:
+    id: int
+    kiln_resource_id: int
+    kind: str
+    performed_at: str
+    resets_elements: bool
+    notes: str
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "id": self.id,
+            "kiln_resource_id": self.kiln_resource_id,
+            "kind": self.kind,
+            "performed_at": self.performed_at,
+            "resets_elements": self.resets_elements,
+            "notes": self.notes,
+        }
+
+
+def record_service(
+    store: Store,
+    kiln_resource_id: int,
+    *,
+    kind: str,
+    actor: str,
+    notes: str = "",
+) -> ServiceRecord:
+    """Record kiln service. An element change (or any record with
+    ``resets_elements`` implied by that kind) moves the profile
+    watermark to the newest load and zeroes baseline wear, so the
+    derived count restarts without deleting load history."""
+    actor = require_actor(actor)
+    if kind not in SERVICE_KINDS:
+        raise ValidationError(f"service kind must be one of {SERVICE_KINDS}, got {kind!r}")
+    stamp = format_instant(now_utc())
+    resets = kind == "element_change"
+    with store.transaction():
+        kiln = get_resource(store, kiln_resource_id)
+        if kiln.kind != "kiln":
+            raise ValidationError(f"resource {kiln_resource_id} is a {kiln.kind}, not a kiln")
+        watermark = store.scalar(
+            "SELECT COALESCE(MAX(id), 0) FROM kiln_loads WHERE kiln_resource_id = ?",
+            (kiln_resource_id,),
+        )
+        watermark_id = watermark if isinstance(watermark, int) else 0
+        cursor = store.execute(
+            "INSERT INTO kiln_service_records (kiln_resource_id, kind, performed_at,"
+            " resets_elements, baseline_load_id, notes, recorded_by, created_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                kiln_resource_id,
+                kind,
+                stamp,
+                1 if resets else 0,
+                watermark_id if resets else None,
+                notes.strip(),
+                actor,
+                stamp,
+            ),
+        )
+        record_id = int(cursor.lastrowid or 0)
+        if resets and get_profile(store, kiln_resource_id) is not None:
+            store.execute(
+                "UPDATE kiln_maintenance_profiles SET baseline_load_id = ?,"
+                " baseline_firings = 0, updated_at = ? WHERE kiln_resource_id = ?",
+                (watermark_id, stamp, kiln_resource_id),
+            )
+        store.audit(
+            actor=actor,
+            action="kiln.service_recorded",
+            entity="resource",
+            entity_id=kiln_resource_id,
+            detail={"kind": kind, "resets_elements": resets},
+        )
+        row = store.one("SELECT * FROM kiln_service_records WHERE id = ?", (record_id,))
+        assert row is not None
+        return ServiceRecord(
+            id=int(row["id"]),
+            kiln_resource_id=int(row["kiln_resource_id"]),
+            kind=str(row["kind"]),
+            performed_at=str(row["performed_at"]),
+            resets_elements=bool(row["resets_elements"]),
+            notes=str(row["notes"]),
+        )
