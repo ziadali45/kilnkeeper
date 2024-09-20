@@ -30,6 +30,7 @@ from kilnkeeper.errors import (
     ValidationError,
     require_actor,
 )
+from kilnkeeper.kiln_maintenance import check_kiln_usable
 from kilnkeeper.memberships import coverage
 from kilnkeeper.pieces import active_load_id, get_piece, transition_piece
 from kilnkeeper.programs import INPUT_STATE, OUTPUT_STATE, QUEUED_STATE, get_program
@@ -155,6 +156,7 @@ def plan_load(
     program_id: int,
     window: Window,
     actor: str,
+    maintenance_override_reason: str = "",
 ) -> KilnLoad:
     actor = require_actor(actor)
     with store.transaction():
@@ -233,6 +235,16 @@ def plan_load(
             ),
         )
         load_id = int(cursor.lastrowid or 0)
+        # Overdue elements refuse the load; the check runs after the
+        # insert so a reasoned override can attach to this load, and
+        # a refusal rolls the whole plan back.
+        check_kiln_usable(
+            store,
+            kiln_resource_id,
+            load_id=load_id,
+            actor=actor,
+            override_reason=maintenance_override_reason,
+        )
         store.audit(
             actor=actor,
             action="load.planned",
@@ -380,12 +392,22 @@ def _set_load_state(store: Store, load: KilnLoad, state: str, *, actor: str) -> 
     return get_load(store, load.id)
 
 
-def start_load(store: Store, load_id: int, *, actor: str) -> KilnLoad:
+def start_load(
+    store: Store, load_id: int, *, actor: str, maintenance_override_reason: str = ""
+) -> KilnLoad:
     actor = require_actor(actor)
     with store.transaction():
         load = get_load(store, load_id)
         if load.state == "planned" and load.item_count == 0:
             raise ConflictError("cannot fire an empty kiln load")
+        if load.state == "planned":
+            check_kiln_usable(
+                store,
+                load.kiln_resource_id,
+                load_id=load.id,
+                actor=actor,
+                override_reason=maintenance_override_reason,
+            )
         return _set_load_state(store, load, "firing", actor=actor)
 
 
