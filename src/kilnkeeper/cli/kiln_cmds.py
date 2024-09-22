@@ -48,6 +48,7 @@ def register(sub: SubParsers) -> HandlerMap:
     plan.add_argument("--program", type=int, required=True)
     plan.add_argument("--start", required=True, help="ISO-8601 with timezone")
     plan.add_argument("--end", required=True, help="ISO-8601 with timezone")
+    plan.add_argument("--maintenance-override", default="", help="reason to fire an overdue kiln")
     add_actor(plan)
 
     load_listing = load_cmds.add_parser("list", help="list kiln loads")
@@ -77,6 +78,12 @@ def register(sub: SubParsers) -> HandlerMap:
     ):
         command = load_cmds.add_parser(name, help=help_text)
         command.add_argument("load_id", type=int)
+        if name == "start":
+            command.add_argument(
+                "--maintenance-override",
+                default="",
+                help="reason to fire an overdue kiln",
+            )
         add_actor(command)
 
     unload = load_cmds.add_parser("unload", help="unload a cooled kiln")
@@ -133,6 +140,7 @@ def _load_plan(store: Store, args: argparse.Namespace) -> object:
         program_id=args.program,
         window=parse_window(args.start, args.end),
         actor=args.actor,
+        maintenance_override_reason=args.maintenance_override,
     )
     return load.to_dict()
 
@@ -163,7 +171,12 @@ def _load_remove_piece(store: Store, args: argparse.Namespace) -> object:
 
 
 def _load_start(store: Store, args: argparse.Namespace) -> object:
-    return start_load(store, args.load_id, actor=args.actor).to_dict()
+    return start_load(
+        store,
+        args.load_id,
+        actor=args.actor,
+        maintenance_override_reason=args.maintenance_override,
+    ).to_dict()
 
 
 def _load_cool(store: Store, args: argparse.Namespace) -> object:
