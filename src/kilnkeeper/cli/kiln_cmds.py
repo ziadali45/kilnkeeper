@@ -6,6 +6,14 @@ import argparse
 
 from kilnkeeper.cli.common import HandlerMap, SubParsers, add_actor, add_page_args
 from kilnkeeper.errors import ValidationError
+from kilnkeeper.kiln_maintenance import (
+    SERVICE_KINDS,
+    all_kiln_health,
+    kiln_health,
+    list_service_records,
+    record_service,
+    set_profile,
+)
 from kilnkeeper.loads import (
     OUTCOMES,
     add_piece_to_load,
@@ -97,6 +105,25 @@ def register(sub: SubParsers) -> HandlerMap:
     )
     add_actor(unload)
 
+    kiln = sub.add_parser("kiln", help="kiln element maintenance")
+    kiln_cmds = kiln.add_subparsers(dest="kiln_command", required=True)
+    profile = kiln_cmds.add_parser("profile", help="set the element service interval")
+    profile.add_argument("kiln_id", type=int)
+    profile.add_argument("--interval-firings", type=int, required=True)
+    profile.add_argument("--warn-percent", type=int, default=80)
+    profile.add_argument("--baseline-firings", type=int, default=0)
+    add_actor(profile)
+    health = kiln_cmds.add_parser("health", help="element wear for one or all kilns")
+    health.add_argument("kiln_id", type=int, nargs="?")
+    service = kiln_cmds.add_parser("service", help="record kiln service")
+    service.add_argument("kiln_id", type=int)
+    service.add_argument("--kind", required=True, choices=SERVICE_KINDS)
+    service.add_argument("--notes", default="")
+    add_actor(service)
+    service_list = kiln_cmds.add_parser("service-list", help="service history")
+    service_list.add_argument("kiln_id", type=int)
+    add_page_args(service_list)
+
     return {
         ("program", "create"): _program_create,
         ("program", "list"): _program_list,
@@ -110,6 +137,10 @@ def register(sub: SubParsers) -> HandlerMap:
         ("load", "cool"): _load_cool,
         ("load", "cancel"): _load_cancel,
         ("load", "unload"): _load_unload,
+        ("kiln", "profile"): _kiln_profile,
+        ("kiln", "health"): _kiln_health,
+        ("kiln", "service"): _kiln_service,
+        ("kiln", "service-list"): _kiln_service_list,
     }
 
 
@@ -200,3 +231,35 @@ def parse_outcomes(raw: list[str]) -> dict[int, str]:
 def _load_unload(store: Store, args: argparse.Namespace) -> object:
     load = unload_load(store, args.load_id, actor=args.actor, outcomes=parse_outcomes(args.outcome))
     return load.to_dict()
+
+
+def _kiln_profile(store: Store, args: argparse.Namespace) -> object:
+    return set_profile(
+        store,
+        args.kiln_id,
+        element_interval_firings=args.interval_firings,
+        actor=args.actor,
+        warn_percent=args.warn_percent,
+        baseline_firings=args.baseline_firings,
+    ).to_dict()
+
+
+def _kiln_health(store: Store, args: argparse.Namespace) -> object:
+    if args.kiln_id is not None:
+        return kiln_health(store, args.kiln_id).to_dict()
+    return [health.to_dict() for health in all_kiln_health(store)]
+
+
+def _kiln_service(store: Store, args: argparse.Namespace) -> object:
+    return record_service(
+        store, args.kiln_id, kind=args.kind, actor=args.actor, notes=args.notes
+    ).to_dict()
+
+
+def _kiln_service_list(store: Store, args: argparse.Namespace) -> object:
+    return [
+        record.to_dict()
+        for record in list_service_records(
+            store, args.kiln_id, limit=args.limit, offset=args.offset
+        )
+    ]
