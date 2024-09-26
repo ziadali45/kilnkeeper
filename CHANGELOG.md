@@ -6,6 +6,16 @@ source of truth and packaging reads it from there.
 
 ## Unreleased
 
+## 0.16.0 — 2026-12-27
+
+- Kiln maintenance: per-kiln element service profiles with derived
+  wear from unloaded loads after a baseline watermark (raw count
+  authoritative, temperature-weighted and hot-minutes
+  informational), unknown/ok/due-soon/overdue status, service
+  records whose element changes reset wear, overdue kilns refusing
+  load planning/starting without a reasoned per-load override, and
+  a doctor check. Migration 27.
+
 ## 0.15.0 — 2026-12-27
 
 - Shop: products with countable stock ledgers and material-linked

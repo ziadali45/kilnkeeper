@@ -113,6 +113,9 @@ documented in the command reference; a healthy run is silent.
   and consignment: countable and material-linked stock, atomic
   sales with sequential receipts, discount/tax snapshots, same-day
   voids, cent-exact partial returns and maker payouts.
+- `kiln profile|health|service|service-list` — element maintenance:
+  wear derived from unloaded loads, due-soon/overdue status, overdue
+  kilns refuse loads without a reasoned override.
 
 Run `kilnkeeper <command> --help` for the flags of any command. Booking
 and load windows are ISO-8601 datetimes with a timezone, for example
