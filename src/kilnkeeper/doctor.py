@@ -245,6 +245,19 @@ def _audit(store: Store) -> Check:
     return Check("audit_trail", "ok", f"{total} audit row(s)")
 
 
+def _kiln_maintenance(store: Store) -> Check:
+    from kilnkeeper.kiln_maintenance import all_kiln_health
+
+    health = all_kiln_health(store)
+    overdue = [item.kiln_resource_id for item in health if item.status == "overdue"]
+    due = [item.kiln_resource_id for item in health if item.status == "due_soon"]
+    if overdue:
+        return Check("kiln_maintenance", "warn", f"kilns overdue for element service: {overdue}")
+    if due:
+        return Check("kiln_maintenance", "warn", f"kilns due soon for service: {due}")
+    return Check("kiln_maintenance", "ok", "no kiln overdue for element service")
+
+
 def run_doctor(
     store: Store, *, stale_days: int = 30, now: datetime | None = None
 ) -> dict[str, object]:
@@ -262,6 +275,7 @@ def run_doctor(
         _stranded(store, format_instant(moment - timedelta(days=stale_days))),
         _balances(store),
         _audit(store),
+        _kiln_maintenance(store),
     ]
     failed = sum(1 for check in checks if check.status == "fail")
     warned = sum(1 for check in checks if check.status == "warn")

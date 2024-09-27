@@ -87,6 +87,7 @@ _SUBCOMMAND_ATTRS = (
     "product_command",
     "listing_command",
     "shop_command",
+    "kiln_command",
 )
 
 

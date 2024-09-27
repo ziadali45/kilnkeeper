@@ -204,10 +204,12 @@ exceptions, and the command exits 1.
 
 ## `load`
 
-- `load plan --kiln ID --program ID --start ISO --end ISO --actor
-  ACTOR` — plan a kiln load. The program's target temperature must not
-  exceed the kiln's rating, the window must fit the program, and the
-  kiln must be free (other loads, bookings and maintenance included).
+- `load plan --kiln ID --program ID --start ISO --end ISO
+  [--maintenance-override REASON] --actor ACTOR` — plan a kiln load.
+  The program's target temperature must not exceed the kiln's rating,
+  the window must fit the program, and the kiln must be free (other
+  loads, bookings and maintenance included). A kiln overdue for
+  element service refuses unless an override reason is recorded.
 - `load list [--kiln ID] [--state STATE]` — list loads with item counts
   and used shelf units.
 - `load show LOAD_ID` / `load items LOAD_ID` — one load / its pieces.
@@ -217,8 +219,9 @@ exceptions, and the command exits 1.
   the net fee computed here.
 - `load remove-piece LOAD_ID PIECE_ID --actor ACTOR` — remove a piece
   from a planned load, releasing its allowance.
-- `load start LOAD_ID --actor ACTOR` — start firing (empty loads are
-  refused). `load cool LOAD_ID --actor ACTOR` — move to cooling.
+- `load start LOAD_ID [--maintenance-override REASON] --actor ACTOR`
+  — start firing (empty loads and overdue kilns without an override
+  are refused). `load cool LOAD_ID --actor ACTOR` — move to cooling.
 - `load unload LOAD_ID [--outcome PIECE_ID=ok|cracked|melted|underfired
   ...] --actor ACTOR` — unload a cooled kiln: pieces move to their
   fired state (or `cracked`), net firing fees are charged to owners.
@@ -578,3 +581,16 @@ Percentages are one-decimal; a zero denominator renders `null`
 - `shop payouts [--member ID] [--status S]` — maker payouts.
 - `shop payout-pay ID --method METHOD [--reference TEXT]
   --actor ACTOR` — pay a maker exactly once.
+
+## `kiln`
+
+- `kiln profile KILN_ID --interval-firings N [--warn-percent N]
+  [--baseline-firings N] --actor ACTOR` — set the element service
+  interval. Wear is derived from unloaded loads after the profile's
+  baseline watermark; baseline firings record pre-existing wear.
+- `kiln health [KILN_ID]` — element wear status per kiln:
+  `unknown` (no profile), `ok`, `due_soon` or `overdue`, with raw
+  and temperature-weighted firing counts.
+- `kiln service KILN_ID --kind KIND [--notes TEXT] --actor ACTOR` —
+  record service; an element change resets derived wear.
+- `kiln service-list KILN_ID` — service history, newest first.

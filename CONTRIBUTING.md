@@ -105,3 +105,18 @@ permissions are the access control and `--actor` is attribution, not
 authentication — do not add features that pretend otherwise, and do
 not add network access or third-party runtime dependencies without a
 design discussion first.
+
+Threat-model review checklist for any change that adds a surface:
+
+- New file output: written atomically, owner-only (`0600`), and
+  refused if it would overwrite the database itself.
+- New log event: allowlisted fields only, no member PII, correlated
+  with the audit row of the mutation it describes.
+- New charge source: sourced and idempotent, so a retry cannot
+  double-charge; refunds mirror the original source.
+- New SQL: bound parameters only; identifiers come from the closed
+  allowlists in `query.py`, extended deliberately.
+- New import/export field: validated strictly on the way in,
+  formula-escaped on the way out.
+- If any answer changes the model in `SECURITY.md`, update it in the
+  same change and tie the claim to a test.

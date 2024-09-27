@@ -30,6 +30,18 @@ Money is always handled as integer USD cents internally; amounts on the
 command line are decimal strings such as `12.50`, and fractional cents are
 refused rather than rounded.
 
+### Container
+
+There is no server to run; the container is just the CLI with the
+database on a named volume:
+
+```bash
+docker compose run --rm kilnkeeper init
+docker compose run --rm kilnkeeper member list
+```
+
+A devcontainer definition is included for editor-based development.
+
 ## Commands
 
 Every command accepts `--db PATH` and `--json` before the command name.
@@ -101,6 +113,9 @@ documented in the command reference; a healthy run is silent.
   and consignment: countable and material-linked stock, atomic
   sales with sequential receipts, discount/tax snapshots, same-day
   voids, cent-exact partial returns and maker payouts.
+- `kiln profile|health|service|service-list` — element maintenance:
+  wear derived from unloaded loads, due-soon/overdue status, overdue
+  kilns refuse loads without a reasoned override.
 
 Run `kilnkeeper <command> --help` for the flags of any command. Booking
 and load windows are ISO-8601 datetimes with a timezone, for example
