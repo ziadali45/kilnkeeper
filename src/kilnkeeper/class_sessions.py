@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
+from kilnkeeper.allocation import check_allocation, check_instructor_free
 from kilnkeeper.billing import find_source_charge, void_charge
 from kilnkeeper.enrolments import get_enrolment, list_enrolments, record_refund
 from kilnkeeper.errors import (
@@ -25,8 +26,6 @@ from kilnkeeper.money import split_cents
 from kilnkeeper.offerings import (
     ClassSession,
     Offering,
-    check_allocation,
-    check_instructor_free,
     get_offering,
     get_session,
     list_sessions,
