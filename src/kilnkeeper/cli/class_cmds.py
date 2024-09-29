@@ -4,17 +4,14 @@ from __future__ import annotations
 
 import argparse
 
+from kilnkeeper.attendance import MARKS, issue_clay, record_attendance, roster
 from kilnkeeper.class_pay import instructor_statement, pay_instructor, void_instructor_payment
 from kilnkeeper.class_sessions import (
-    MARKS,
     add_makeup_session,
     cancel_offering,
     cancel_session,
     complete_session,
-    issue_clay,
     move_session,
-    record_attendance,
-    roster,
 )
 from kilnkeeper.cli.common import HandlerMap, SubParsers, add_actor, add_page_args
 from kilnkeeper.courses import (
