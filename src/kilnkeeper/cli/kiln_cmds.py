@@ -14,16 +14,15 @@ from kilnkeeper.kiln_maintenance import (
     record_service,
     set_profile,
 )
+from kilnkeeper.load_items import add_piece_to_load, remove_piece_from_load
 from kilnkeeper.loads import (
     OUTCOMES,
-    add_piece_to_load,
     cancel_load,
     cool_load,
     get_load,
     list_loads,
     load_items,
     plan_load,
-    remove_piece_from_load,
     start_load,
     unload_load,
 )

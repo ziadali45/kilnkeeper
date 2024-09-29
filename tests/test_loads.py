@@ -4,14 +4,13 @@ import pytest
 
 from kilnkeeper.bookings import create_booking
 from kilnkeeper.errors import ConflictError, StateTransitionError, ValidationError
+from kilnkeeper.load_items import add_piece_to_load, remove_piece_from_load
 from kilnkeeper.loads import (
-    add_piece_to_load,
     cancel_load,
     cool_load,
     list_loads,
     load_items,
     plan_load,
-    remove_piece_from_load,
     start_load,
     unload_load,
 )
