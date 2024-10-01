@@ -8,7 +8,8 @@ import pytest
 
 from kilnkeeper.bookings import cancel_booking, complete_booking, create_booking
 from kilnkeeper.errors import ConflictError, ValidationError
-from kilnkeeper.loads import add_piece_to_load, cancel_load, plan_load
+from kilnkeeper.load_items import add_piece_to_load
+from kilnkeeper.loads import cancel_load, plan_load
 from kilnkeeper.members import create_member
 from kilnkeeper.membership_changes import cancel_period, change_plan, freeze_period
 from kilnkeeper.membership_plans import create_plan

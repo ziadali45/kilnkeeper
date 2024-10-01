@@ -4,6 +4,7 @@ from datetime import timedelta
 
 import pytest
 
+from kilnkeeper.attendance import issue_clay, record_attendance, roster
 from kilnkeeper.billing import member_balance_cents
 from kilnkeeper.bookings import create_booking
 from kilnkeeper.class_pay import instructor_statement, pay_instructor, void_instructor_payment
@@ -12,10 +13,7 @@ from kilnkeeper.class_sessions import (
     cancel_offering,
     cancel_session,
     complete_session,
-    issue_clay,
     move_session,
-    record_attendance,
-    roster,
 )
 from kilnkeeper.courses import create_course
 from kilnkeeper.enrolments import enrol, get_enrolment

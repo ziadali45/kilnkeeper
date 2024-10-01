@@ -18,14 +18,10 @@ from kilnkeeper.errors import (
     ValidationError,
     require_actor,
 )
-from kilnkeeper.materials import (
-    consume_material,
-    get_material,
-    return_stock,
-    stock_balance_mg,
-)
+from kilnkeeper.materials import consume_material, get_material, stock_balance_mg
 from kilnkeeper.money import format_cents
 from kilnkeeper.query import ClauseBuilder, get_or_404, page_clause
+from kilnkeeper.stock_adjustments import return_stock
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import format_instant, now_utc
 

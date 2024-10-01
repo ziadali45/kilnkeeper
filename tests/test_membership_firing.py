@@ -8,12 +8,11 @@ import pytest
 
 from kilnkeeper.allowance import allowance_balance
 from kilnkeeper.billing import list_charges, member_balance_cents
+from kilnkeeper.load_items import add_piece_to_load, remove_piece_from_load
 from kilnkeeper.loads import (
-    add_piece_to_load,
     cancel_load,
     cool_load,
     plan_load,
-    remove_piece_from_load,
     start_load,
     unload_load,
 )

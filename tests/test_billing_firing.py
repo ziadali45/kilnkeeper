@@ -3,7 +3,8 @@ from datetime import datetime, timezone
 import pytest
 
 from kilnkeeper.billing import list_charges, member_balance_cents
-from kilnkeeper.loads import add_piece_to_load, cool_load, plan_load, start_load, unload_load
+from kilnkeeper.load_items import add_piece_to_load
+from kilnkeeper.loads import cool_load, plan_load, start_load, unload_load
 from kilnkeeper.members import create_member
 from kilnkeeper.pieces import create_piece, transition_piece
 from kilnkeeper.programs import create_program

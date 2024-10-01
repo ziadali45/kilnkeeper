@@ -29,7 +29,6 @@ from kilnkeeper.glazes import (
 from kilnkeeper.materials import (
     HAZARDS,
     MATERIAL_STATUSES,
-    adjust_stock,
     create_material,
     get_material,
     list_materials,
@@ -38,10 +37,10 @@ from kilnkeeper.materials import (
     stock_balance_mg,
     stock_movements,
     stock_value_cents,
-    waste_stock,
 )
 from kilnkeeper.money import parse_cents
 from kilnkeeper.query import page_clause
+from kilnkeeper.stock_adjustments import adjust_stock, waste_stock
 from kilnkeeper.store import Store
 
 

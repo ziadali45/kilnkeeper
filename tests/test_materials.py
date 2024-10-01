@@ -7,18 +7,16 @@ from kilnkeeper.errors import (
     ValidationError,
 )
 from kilnkeeper.materials import (
-    adjust_stock,
     consume_material,
     create_material,
     list_materials,
     record_purchase,
     retire_material,
-    return_stock,
     stock_balance_mg,
     stock_movements,
     stock_value_cents,
-    waste_stock,
 )
+from kilnkeeper.stock_adjustments import adjust_stock, return_stock, waste_stock
 from kilnkeeper.store import Store
 
 ACTOR = "studio-manager"
