@@ -190,3 +190,40 @@ def test_refund_cap_and_session_idempotency(memory_store: Store) -> None:
     assert member_balance_cents(memory_store, ada) == 6000
     with pytest.raises(ConflictError):
         record_refund(memory_store, enrolled.id, amount_cents=6001, reason="too much", actor=ACTOR)
+
+
+def test_withdraw_after_session_cancel_refund_never_double_refunds(
+    memory_store: Store,
+) -> None:
+    from kilnkeeper.class_sessions import cancel_session
+    from kilnkeeper.enrolments import withdraw
+    from kilnkeeper.offerings import list_sessions
+
+    oid = offering_id(memory_store)
+    ada = member(memory_store, "Ada")
+    enrolled = enrol(memory_store, offering_id=oid, member_id=ada, actor=ACTOR, now=NOW)
+    first_session = list_sessions(memory_store, oid)[0]
+    cancel_session(memory_store, first_session.id, actor=ACTOR, reason="kiln down", refund=True)
+    assert member_balance_cents(memory_store, ada) == 6000
+    # Withdraw before any session was held: only the unrefunded half
+    # comes back, the balance lands on zero, never negative.
+    withdrawn = withdraw(memory_store, enrolled.id, actor=ACTOR, now=NOW)
+    assert withdrawn.refund_cents == 12000
+    assert member_balance_cents(memory_store, ada) == 0
+
+
+def test_withdraw_after_cancelled_session_date_refunds_rest(memory_store: Store) -> None:
+    from kilnkeeper.class_sessions import cancel_session
+    from kilnkeeper.enrolments import withdraw
+    from kilnkeeper.offerings import list_sessions
+
+    oid = offering_id(memory_store)
+    ada = member(memory_store, "Ada")
+    enrolled = enrol(memory_store, offering_id=oid, member_id=ada, actor=ACTOR, now=NOW)
+    first_session = list_sessions(memory_store, oid)[0]
+    cancel_session(memory_store, first_session.id, actor=ACTOR, reason="kiln down", refund=True)
+    after_first = windows()[0].end + timedelta(hours=1)
+    withdrawn = withdraw(memory_store, enrolled.id, actor=ACTOR, now=after_first)
+    # No session was ever held, so nothing is kept.
+    assert withdrawn.refund_cents == 12000
+    assert member_balance_cents(memory_store, ada) == 0

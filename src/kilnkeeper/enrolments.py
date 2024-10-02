@@ -319,9 +319,11 @@ def withdraw(
 ) -> Enrolment:
     """Withdraw, refund by sessions remaining, promote the waitlist head.
 
-    Before the first session the fee charge is voided in full. After
-    the course starts, whole sessions not yet started are refunded via
-    the refund ledger, split cent-exact so kept + refunded = fee.
+    The studio keeps the shares of sessions that were actually held
+    (started and not cancelled); every other share is refundable, net
+    of refunds already recorded (a session-cancel refund is part of
+    the same total, never paid twice). With nothing held and nothing
+    refunded yet the fee charge is simply voided in full.
     """
     actor = require_actor(actor)
     moment = now or now_utc()
@@ -348,27 +350,28 @@ def withdraw(
             entity_id=enrolment_id,
             detail={"offering_id": enrolment.offering_id, "member_id": enrolment.member_id},
         )
-        if was_enrolled and enrolment.fee_charged_cents > 0:
-            started = [s for s in sessions if s.window.start <= moment]
-            if not started:
+        if was_enrolled and enrolment.fee_charged_cents > 0 and sessions:
+            shares = split_cents(enrolment.fee_charged_cents, [1] * len(sessions))
+            kept = sum(
+                share
+                for share, session in zip(shares, sessions, strict=True)
+                if session.window.start <= moment and session.status != "cancelled"
+            )
+            refund = enrolment.fee_charged_cents - kept - enrolment.refund_cents
+            if refund > 0 and kept == 0 and enrolment.refund_cents == 0:
                 charge = find_source_charge(
                     store, source_type="enrolment", source_id=enrolment_id, kind="class"
                 )
                 if charge is not None and not charge.is_voided:
                     void_charge(store, charge.id, actor=actor, reason="enrolment withdrawn")
-            else:
-                remaining = len(sessions) - len(started)
-                if remaining > 0 and sessions:
-                    shares = split_cents(enrolment.fee_charged_cents, [1] * len(sessions))
-                    refund = sum(shares[len(started) :]) - enrolment.refund_cents
-                    if refund > 0:
-                        record_refund(
-                            store,
-                            enrolment_id,
-                            amount_cents=refund,
-                            reason="enrolment withdrawn",
-                            actor=actor,
-                        )
+            elif refund > 0:
+                record_refund(
+                    store,
+                    enrolment_id,
+                    amount_cents=refund,
+                    reason="enrolment withdrawn",
+                    actor=actor,
+                )
         if was_enrolled:
             _promote_next(store, enrolment.offering_id, actor=actor)
         return get_enrolment(store, enrolment_id)
