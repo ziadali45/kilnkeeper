@@ -288,17 +288,38 @@ def record_refund(
 
 
 def _promote_next(store: Store, offering_id: int, *, actor: str) -> Enrolment | None:
-    """FIFO promotion of exactly one waitlisted enrolment per freed seat."""
-    row = store.one(
+    """FIFO promotion of one waitlisted enrolment per freed seat.
+
+    A waitlisted member whose diary now clashes with the sessions is
+    skipped — they keep their queue place — instead of vetoing the
+    withdrawal that freed the seat; the next member who can actually
+    attend is promoted.
+    """
+    rows = store.all(
         "SELECT id FROM enrolments WHERE offering_id = ? AND status = 'waitlisted'"
-        " ORDER BY enrolled_at, id LIMIT 1",
+        " ORDER BY enrolled_at, id",
         (offering_id,),
     )
-    if row is None:
+    enrolment_id = 0
+    candidate = None
+    for row in rows:
+        candidate = get_enrolment(store, int(row["id"]))
+        try:
+            _check_member_free(store, candidate.member_id, offering_id)
+        except ConflictError:
+            store.audit(
+                actor=actor,
+                action="class.promotion_skipped",
+                entity="enrolment",
+                entity_id=candidate.id,
+                detail={"offering_id": offering_id, "member_id": candidate.member_id},
+            )
+            candidate = None
+            continue
+        enrolment_id = candidate.id
+        break
+    if candidate is None:
         return None
-    enrolment_id = int(row["id"])
-    candidate = get_enrolment(store, enrolment_id)
-    _check_member_free(store, candidate.member_id, offering_id)
     store.execute(
         "UPDATE enrolments SET status = 'enrolled', updated_at = ? WHERE id = ?",
         (format_instant(now_utc()), enrolment_id),
