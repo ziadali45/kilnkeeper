@@ -226,6 +226,13 @@ def create_series(
                     " VALUES (?, ?, 'skip', ?, ?)",
                     (series_id, occurrence.local_date, actor, stamp),
                 )
+        if allow_partial and not bookings:
+            # Zero successes is a failure, not a partial success: roll
+            # back the series row and its skip exceptions entirely.
+            raise ConflictError(
+                "no occurrence could be booked; series not created",
+                details={"skipped": skipped},
+            )
         store.audit(
             actor=actor,
             action="series.created",

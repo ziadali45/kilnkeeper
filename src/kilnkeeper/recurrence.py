@@ -122,6 +122,8 @@ def count_until(
     duration_minutes: int,
 ) -> int:
     """Occurrence count implied by an inclusive local ``until`` date."""
+    if not 1 <= interval_weeks <= MAX_INTERVAL_WEEKS:
+        raise ValidationError(f"interval_weeks must be between 1 and {MAX_INTERVAL_WEEKS}")
     zone = load_timezone(timezone_name)
     try:
         until = datetime.fromisoformat(until_date).date()

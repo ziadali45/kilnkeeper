@@ -212,11 +212,24 @@ def move_occurrence(
     actor: str,
     now: datetime | None = None,
 ) -> SeriesException:
-    """Move one occurrence fee-free; replacement failure changes nothing."""
+    """Move one occurrence fee-free; replacement failure changes nothing.
+
+    A move keeps the series duration: a longer or shorter window is a
+    new booking at a new price, not a fee-free rearrangement.
+    """
     actor = require_actor(actor)
     moment = now or now_utc()
     with store.transaction():
         series = get_series(store, series_id)
+        if new_window.minutes != series.duration_minutes:
+            raise ValidationError(
+                "a moved occurrence keeps the series duration"
+                f" ({series.duration_minutes} minutes), got {new_window.minutes}",
+                details={
+                    "duration_minutes": series.duration_minutes,
+                    "requested_minutes": new_window.minutes,
+                },
+            )
         _check_no_exception(store, series_id, occurrence_date)
         booking = _occurrence(store, series_id, occurrence_date)
         if booking.status != "confirmed" or booking.window.start <= moment:
