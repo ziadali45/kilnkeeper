@@ -280,3 +280,79 @@ def test_stale_offer_does_not_block_direct_booking(
     )
     assert booking.status == "confirmed"
     assert get_entry(memory_store, entry.id).status == "expired"  # type: ignore[attr-defined]
+
+
+def _kiln_and_program(store: Store) -> tuple[int, int]:
+    from kilnkeeper.programs import create_program
+
+    kiln = create_resource(
+        store, kind="kiln", name="Kiln 1", actor=ACTOR, capacity=4, max_temp_c=1300
+    )
+    program = create_program(
+        store, name="Bisque", kind="bisque", target_temp_c=1000, ramp_c_per_hour=100, actor=ACTOR
+    )
+    return kiln.id, program.id
+
+
+def test_offered_kiln_hold_blocks_plan_load(memory_store: Store, studio: dict[str, int]) -> None:
+    from kilnkeeper.loads import plan_load
+
+    kiln_id, program_id = _kiln_and_program(memory_store)
+    window = Window(at(3, 10), at(3, 22))
+    booking = create_booking(
+        memory_store,
+        member_id=studio["ada"],
+        resource_id=kiln_id,
+        window=window,
+        quantity=4,
+        actor=ACTOR,
+        now=NOW,
+    )
+    entry = join_waitlist(
+        memory_store,
+        member_id=studio["grace"],
+        resource_id=kiln_id,
+        window=window,
+        quantity=4,
+        actor=ACTOR,
+        now=NOW,
+    )
+    cancel_booking(memory_store, booking.id, actor=ACTOR, now=NOW)
+    assert get_entry(memory_store, entry.id).status == "offered"
+    with pytest.raises(ConflictError) as caught:
+        plan_load(
+            memory_store,
+            kiln_resource_id=kiln_id,
+            program_id=program_id,
+            window=window,
+            actor=ACTOR,
+            now=NOW,
+        )
+    assert caught.value.details["waitlist_entry_id"] == entry.id
+
+
+def test_cancel_load_promotes_waitlist(memory_store: Store, studio: dict[str, int]) -> None:
+    from kilnkeeper.loads import cancel_load, plan_load
+
+    kiln_id, program_id = _kiln_and_program(memory_store)
+    window = Window(at(3, 10), at(3, 22))
+    load = plan_load(
+        memory_store,
+        kiln_resource_id=kiln_id,
+        program_id=program_id,
+        window=window,
+        actor=ACTOR,
+        now=NOW,
+    )
+    entry = join_waitlist(
+        memory_store,
+        member_id=studio["grace"],
+        resource_id=kiln_id,
+        window=window,
+        quantity=4,
+        actor=ACTOR,
+        now=NOW,
+    )
+    assert get_entry(memory_store, entry.id).status == "waiting"
+    cancel_load(memory_store, load.id, actor=ACTOR, now=NOW)
+    assert get_entry(memory_store, entry.id).status == "offered"

@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import sqlite3
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from kilnkeeper.allowance import release_allowance
 from kilnkeeper.billing import create_charge
@@ -36,6 +36,7 @@ from kilnkeeper.query import ClauseBuilder, get_or_404, page_clause
 from kilnkeeper.resources import get_resource, maintenance_overlapping
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import Window, format_instant, now_utc, parse_instant
+from kilnkeeper.waitlist import expire_waitlist, promote_waitlist
 
 STATES = ("planned", "firing", "cooling", "unloaded", "cancelled")
 OUTCOMES = ("ok", "cracked", "melted", "underfired")
@@ -155,6 +156,7 @@ def plan_load(
     window: Window,
     actor: str,
     maintenance_override_reason: str = "",
+    now: datetime | None = None,
 ) -> KilnLoad:
     actor = require_actor(actor)
     with store.transaction():
@@ -210,6 +212,26 @@ def plan_load(
                 raise ConflictError(
                     "kiln is booked by a member in that window",
                     details={"booking_id": int(row["id"])},
+                )
+        # An offered waitlist hold reserves the kiln for its claim
+        # window; planning a load over it would make the claim fail.
+        expire_waitlist(store, actor=actor, now=now, resource_id=kiln_resource_id)
+        hold_rows = store.all(
+            "SELECT id, starts_at, ends_at FROM waitlist_entries"
+            " WHERE resource_id = ? AND status = 'offered'"
+            " AND starts_at < ? AND ? < ends_at ORDER BY starts_at, id",
+            (
+                kiln_resource_id,
+                format_instant(buffered.end + reach),
+                format_instant(buffered.start - reach),
+            ),
+        )
+        for row in hold_rows:
+            other = Window(parse_instant(str(row["starts_at"])), parse_instant(str(row["ends_at"])))
+            if kiln.buffered(other).overlaps(buffered):
+                raise ConflictError(
+                    "kiln window is held by an offered waitlist entry",
+                    details={"waitlist_entry_id": int(row["id"])},
                 )
         blocked = maintenance_overlapping(store, kiln_resource_id, buffered)
         if blocked:
@@ -364,7 +386,7 @@ def unload_load(
         return updated
 
 
-def cancel_load(store: Store, load_id: int, *, actor: str) -> KilnLoad:
+def cancel_load(store: Store, load_id: int, *, actor: str, now: datetime | None = None) -> KilnLoad:
     actor = require_actor(actor)
     with store.transaction():
         load = get_load(store, load_id)
@@ -382,6 +404,9 @@ def cancel_load(store: Store, load_id: int, *, actor: str) -> KilnLoad:
             transition_piece(
                 store, item.piece_id, INPUT_STATE[program.kind], actor=actor, via_load=True
             )
+        # The freed kiln window may fit a waiting entry.
+        expire_waitlist(store, actor=actor, now=now, resource_id=load.kiln_resource_id)
+        promote_waitlist(store, load.kiln_resource_id, actor=actor, now=now)
         return updated
 
 
