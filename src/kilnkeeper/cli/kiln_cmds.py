@@ -110,7 +110,7 @@ def register(sub: SubParsers) -> HandlerMap:
     profile.add_argument("kiln_id", type=int)
     profile.add_argument("--interval-firings", type=int, required=True)
     profile.add_argument("--warn-percent", type=int, default=80)
-    profile.add_argument("--baseline-firings", type=int, default=0)
+    profile.add_argument("--baseline-firings", type=int, default=None)
     add_actor(profile)
     health = kiln_cmds.add_parser("health", help="element wear for one or all kilns")
     health.add_argument("kiln_id", type=int, nargs="?")

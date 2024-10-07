@@ -73,18 +73,19 @@ def set_profile(
     element_interval_firings: int,
     actor: str,
     warn_percent: int = 80,
-    baseline_firings: int = 0,
+    baseline_firings: int | None = None,
 ) -> MaintenanceProfile:
     """Create or update a kiln's profile. The baseline watermark is
     set at creation to the newest load, so firings before tracking
     began never count; ``baseline_firings`` records wear the elements
-    already had. Updating interval/warn keeps the watermark."""
+    already had. Updating keeps the watermark, and keeps the baseline
+    unless a new one is given explicitly."""
     actor = require_actor(actor)
     if element_interval_firings <= 0:
         raise ValidationError("element interval must be greater than zero")
     if not 1 <= warn_percent <= 100:
         raise ValidationError("warn percent must be between 1 and 100")
-    if baseline_firings < 0:
+    if baseline_firings is not None and baseline_firings < 0:
         raise ValidationError("baseline firings must not be negative")
     stamp = format_instant(now_utc())
     with store.transaction():
@@ -107,7 +108,7 @@ def set_profile(
                     element_interval_firings,
                     warn_percent,
                     watermark if isinstance(watermark, int) else 0,
-                    baseline_firings,
+                    baseline_firings or 0,
                     actor,
                     stamp,
                     stamp,
@@ -116,8 +117,15 @@ def set_profile(
         else:
             store.execute(
                 "UPDATE kiln_maintenance_profiles SET element_interval_firings = ?,"
-                " warn_percent = ?, updated_at = ? WHERE kiln_resource_id = ?",
-                (element_interval_firings, warn_percent, stamp, kiln_resource_id),
+                " warn_percent = ?, baseline_firings = ?, updated_at = ?"
+                " WHERE kiln_resource_id = ?",
+                (
+                    element_interval_firings,
+                    warn_percent,
+                    existing.baseline_firings if baseline_firings is None else baseline_firings,
+                    stamp,
+                    kiln_resource_id,
+                ),
             )
         store.audit(
             actor=actor,

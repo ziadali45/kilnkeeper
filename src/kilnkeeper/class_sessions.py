@@ -82,10 +82,21 @@ def _maybe_complete_offering(store: Store, offering_id: int, *, actor: str) -> N
     )
 
 
-def complete_session(store: Store, session_id: int, *, actor: str) -> ClassSession:
+def complete_session(
+    store: Store, session_id: int, *, actor: str, now: datetime | None = None
+) -> ClassSession:
     actor = require_actor(actor)
+    moment = now or now_utc()
     with store.transaction():
         session = get_session(store, session_id)
+        if session.window.start > moment:
+            raise ConflictError(
+                "a future session cannot be completed",
+                details={
+                    "session_id": session_id,
+                    "starts_at": format_instant(session.window.start),
+                },
+            )
         updated = _set_session_status(store, session, "completed", actor=actor)
         offering = get_offering(store, session.offering_id)
         if offering.status == "scheduled":

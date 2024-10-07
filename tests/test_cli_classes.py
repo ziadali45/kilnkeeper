@@ -150,14 +150,14 @@ def test_class_cli_end_to_end(cli_db: str, capsys: pytest.CaptureFixture[str]) -
         == 0
     )
     capsys.readouterr()
-    assert run_cli(cli_db, "class", "session-complete", "1", "--actor", "desk") == 0
+    # A future session cannot be completed (or paid) early.
+    assert run_cli(cli_db, "class", "session-complete", "1", "--actor", "desk") == 1
     capsys.readouterr()
-    assert run_cli(cli_db, "--json", "instructor", "pay", "--session", "1", "--actor", "desk") == 0
-    payment = _json(capsys)
-    assert isinstance(payment, dict) and payment["amount_cents"] == 9000
+    assert run_cli(cli_db, "--json", "instructor", "pay", "--session", "1", "--actor", "desk") == 1
+    capsys.readouterr()
     assert run_cli(cli_db, "--json", "instructor", "statement", "1") == 0
     statement = _json(capsys)
-    assert isinstance(statement, dict) and statement["paid_cents"] == 9000
+    assert isinstance(statement, dict) and statement["paid_cents"] == 0
     # Conflicts exit 1, bad input exits 2.
     assert (
         run_cli(cli_db, "class", "enrol", "--offering", "1", "--member", "1", "--actor", "desk")
@@ -220,7 +220,22 @@ def test_class_cli_listing_and_session_ops(cli_db: str, capsys: pytest.CaptureFi
         == 0
     )
     capsys.readouterr()
-    # Cancelling the last session completed the offering and enrolment,
+    assert (
+        run_cli(
+            cli_db,
+            "class",
+            "session-cancel",
+            "1",
+            "--reason",
+            "snow",
+            "--refund",
+            "--actor",
+            "desk",
+        )
+        == 0
+    )
+    capsys.readouterr()
+    # Cancelling every session completed the offering and enrolment,
     # so withdrawing afterwards is a conflict, not a silent success.
     assert run_cli(cli_db, "class", "withdraw", "1", "--actor", "desk") == 1
     capsys.readouterr()

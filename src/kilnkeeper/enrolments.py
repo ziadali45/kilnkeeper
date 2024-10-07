@@ -239,6 +239,22 @@ def record_refund(
         raise ValidationError("a refund needs a reason")
     with store.transaction():
         enrolment = get_enrolment(store, enrolment_id)
+        if session_id is not None:
+            existing = store.one(
+                "SELECT id, amount_cents FROM enrolment_refunds"
+                " WHERE enrolment_id = ? AND session_id = ?",
+                (enrolment_id, session_id),
+            )
+            if existing is not None:
+                if int(existing["amount_cents"]) != amount_cents:
+                    raise ConflictError(
+                        "session refund already recorded with a different amount",
+                        details={
+                            "refund_id": int(existing["id"]),
+                            "amount_cents": int(existing["amount_cents"]),
+                        },
+                    )
+                return int(existing["id"])
         if enrolment.refund_cents + amount_cents > enrolment.fee_charged_cents:
             raise ConflictError(
                 "refunds would exceed the fee charged",
@@ -247,13 +263,6 @@ def record_refund(
                     "already_refunded_cents": enrolment.refund_cents,
                 },
             )
-        if session_id is not None:
-            existing = store.one(
-                "SELECT id FROM enrolment_refunds WHERE enrolment_id = ? AND session_id = ?",
-                (enrolment_id, session_id),
-            )
-            if existing is not None:
-                return int(existing["id"])
         cursor = store.execute(
             "INSERT INTO enrolment_refunds (enrolment_id, session_id, amount_cents,"
             " reason, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?)",
