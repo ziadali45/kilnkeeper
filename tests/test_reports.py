@@ -238,3 +238,22 @@ def test_members_activity_and_inactive(memory_store: Store) -> None:
     assert payload["members"][0]["balance_cents"] == 900  # type: ignore[index]
     assert payload["inactive_total"] == 1
     assert payload["inactive"][0]["email"] == "grace@example.org"  # type: ignore[index]
+
+
+def test_revenue_outstanding_separates_credit(memory_store: Store) -> None:
+    ada = create_member(memory_store, name="Ada", email="ada@example.org", actor=ACTOR)
+    bob = create_member(memory_store, name="Bob", email="bob@example.org", actor=ACTOR)
+    create_charge(
+        memory_store,
+        member_id=ada.id,
+        kind="manual",
+        amount_cents=3000,
+        description="clay",
+        actor=ACTOR,
+    )
+    record_payment(memory_store, member_id=bob.id, amount_cents=5000, actor=ACTOR, method="cash")
+    payload = revenue_report(memory_store, resolve_period("2020-01-01", "2100-01-01"))
+    outstanding = payload["outstanding"]
+    assert outstanding["owing_cents"] == 3000  # type: ignore[index]
+    assert outstanding["credit_cents"] == 5000  # type: ignore[index]
+    assert outstanding["members_owing"] == 1  # type: ignore[index]

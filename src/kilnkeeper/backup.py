@@ -18,6 +18,7 @@ import sqlite3
 import tempfile
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import quote
 
 from kilnkeeper import __version__
 from kilnkeeper.errors import ConflictError, EnvironmentError_, ValidationError, require_actor
@@ -41,7 +42,8 @@ def sha256_file(path: Path) -> str:
 
 
 def _connect_readonly(path: Path) -> sqlite3.Connection:
-    connection = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    # Quote the filename so '?' or '#' in a path cannot break the URI.
+    connection = sqlite3.connect(f"file:{quote(str(path))}?mode=ro", uri=True)
     connection.row_factory = sqlite3.Row
     return connection
 

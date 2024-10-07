@@ -22,9 +22,12 @@ def revenue_report(
     """Charged (by kind/month) beside collected (by method).
 
     Voided charges/payments are excluded from both views and reported
-    separately. Outstanding is a point-in-time derived balance, not a
-    period figure, and is labelled as such. Months are UTC months of
-    ``created_at``; the studio has no configured timezone yet.
+    separately, bucketed by ``voided_at`` (when the void happened,
+    not when the row was created). Outstanding is a point-in-time
+    derived balance, not a period figure, and is labelled as such;
+    amounts owed and member credit are reported separately, never
+    netted. Months are UTC months of ``created_at``; the studio has
+    no configured timezone yet.
     """
     if group_by not in GROUPINGS:
         raise ValidationError(f"group_by must be one of {GROUPINGS}, got {group_by!r}")
@@ -55,19 +58,21 @@ def revenue_report(
     collected = [dict(row) for row in collected_rows]
     voided_charges = store.one(
         "SELECT COUNT(*) AS n, COALESCE(SUM(amount_cents), 0) AS total FROM charges"
-        " WHERE voided_at IS NOT NULL AND created_at >= :period_start"
-        " AND created_at < :period_end",
+        " WHERE voided_at IS NOT NULL AND voided_at >= :period_start"
+        " AND voided_at < :period_end",
         bounds,
     )
     voided_payments = store.one(
         "SELECT COUNT(*) AS n, COALESCE(SUM(amount_cents), 0) AS total FROM payments"
-        " WHERE voided_at IS NOT NULL AND created_at >= :period_start"
-        " AND created_at < :period_end",
+        " WHERE voided_at IS NOT NULL AND voided_at >= :period_start"
+        " AND voided_at < :period_end",
         bounds,
     )
     outstanding = store.one(
         """
         SELECT COALESCE(SUM(balance), 0) AS total,
+               COALESCE(SUM(CASE WHEN balance > 0 THEN balance ELSE 0 END), 0) AS owing_cents,
+               COALESCE(SUM(CASE WHEN balance < 0 THEN -balance ELSE 0 END), 0) AS credit_cents,
                COALESCE(SUM(balance > 0), 0) AS owing
         FROM (
           SELECT m.id,
@@ -108,6 +113,8 @@ def revenue_report(
             "outstanding": {
                 "label": "outstanding at report time (period-independent)",
                 "total_cents": int(outstanding["total"]),
+                "owing_cents": int(outstanding["owing_cents"]),
+                "credit_cents": int(outstanding["credit_cents"]),
                 "members_owing": int(outstanding["owing"]),
             },
         }
