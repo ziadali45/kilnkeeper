@@ -6,6 +6,27 @@ source of truth and packaging reads it from there.
 
 ## Unreleased
 
+## 0.16.2 — 2026-12-27
+
+- Audit fixes: withdrawal refunds net of session-cancel refunds (no
+  double refund, no under-refund after a cancelled session);
+  waitlist promotion skips a clashing head instead of blocking
+  withdrawal; a returned consignment piece whose maker payout was
+  already paid is no longer auto-relisted; series interval
+  validation, zero-booking partial series refused, same-duration
+  moves; offered kiln holds block load planning and cancelling a
+  load promotes the waitlist; lossless CSV formula-escape
+  round-trip, backup paths with `?`/`#`, revenue voided bucketed by
+  void date with owing/credit split; session-refund idempotency at
+  the cap, future sessions cannot be completed, and maintenance
+  baseline updates apply.
+
+## 0.16.1 — 2026-12-27
+
+- Module splits at real seams: allocation checks, attendance/clay
+  issues, load piece add/remove, and stock corrections each moved
+  to their own module with the old code deleted in the same commit.
+
 ## 0.16.0 — 2026-12-27
 
 - Kiln maintenance: per-kiln element service profiles with derived
