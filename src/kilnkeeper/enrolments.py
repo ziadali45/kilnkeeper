@@ -239,6 +239,22 @@ def record_refund(
         raise ValidationError("a refund needs a reason")
     with store.transaction():
         enrolment = get_enrolment(store, enrolment_id)
+        if session_id is not None:
+            existing = store.one(
+                "SELECT id, amount_cents FROM enrolment_refunds"
+                " WHERE enrolment_id = ? AND session_id = ?",
+                (enrolment_id, session_id),
+            )
+            if existing is not None:
+                if int(existing["amount_cents"]) != amount_cents:
+                    raise ConflictError(
+                        "session refund already recorded with a different amount",
+                        details={
+                            "refund_id": int(existing["id"]),
+                            "amount_cents": int(existing["amount_cents"]),
+                        },
+                    )
+                return int(existing["id"])
         if enrolment.refund_cents + amount_cents > enrolment.fee_charged_cents:
             raise ConflictError(
                 "refunds would exceed the fee charged",
@@ -247,13 +263,6 @@ def record_refund(
                     "already_refunded_cents": enrolment.refund_cents,
                 },
             )
-        if session_id is not None:
-            existing = store.one(
-                "SELECT id FROM enrolment_refunds WHERE enrolment_id = ? AND session_id = ?",
-                (enrolment_id, session_id),
-            )
-            if existing is not None:
-                return int(existing["id"])
         cursor = store.execute(
             "INSERT INTO enrolment_refunds (enrolment_id, session_id, amount_cents,"
             " reason, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?)",
@@ -288,17 +297,38 @@ def record_refund(
 
 
 def _promote_next(store: Store, offering_id: int, *, actor: str) -> Enrolment | None:
-    """FIFO promotion of exactly one waitlisted enrolment per freed seat."""
-    row = store.one(
+    """FIFO promotion of one waitlisted enrolment per freed seat.
+
+    A waitlisted member whose diary now clashes with the sessions is
+    skipped — they keep their queue place — instead of vetoing the
+    withdrawal that freed the seat; the next member who can actually
+    attend is promoted.
+    """
+    rows = store.all(
         "SELECT id FROM enrolments WHERE offering_id = ? AND status = 'waitlisted'"
-        " ORDER BY enrolled_at, id LIMIT 1",
+        " ORDER BY enrolled_at, id",
         (offering_id,),
     )
-    if row is None:
+    enrolment_id = 0
+    candidate = None
+    for row in rows:
+        candidate = get_enrolment(store, int(row["id"]))
+        try:
+            _check_member_free(store, candidate.member_id, offering_id)
+        except ConflictError:
+            store.audit(
+                actor=actor,
+                action="class.promotion_skipped",
+                entity="enrolment",
+                entity_id=candidate.id,
+                detail={"offering_id": offering_id, "member_id": candidate.member_id},
+            )
+            candidate = None
+            continue
+        enrolment_id = candidate.id
+        break
+    if candidate is None:
         return None
-    enrolment_id = int(row["id"])
-    candidate = get_enrolment(store, enrolment_id)
-    _check_member_free(store, candidate.member_id, offering_id)
     store.execute(
         "UPDATE enrolments SET status = 'enrolled', updated_at = ? WHERE id = ?",
         (format_instant(now_utc()), enrolment_id),
@@ -319,9 +349,11 @@ def withdraw(
 ) -> Enrolment:
     """Withdraw, refund by sessions remaining, promote the waitlist head.
 
-    Before the first session the fee charge is voided in full. After
-    the course starts, whole sessions not yet started are refunded via
-    the refund ledger, split cent-exact so kept + refunded = fee.
+    The studio keeps the shares of sessions that were actually held
+    (started and not cancelled); every other share is refundable, net
+    of refunds already recorded (a session-cancel refund is part of
+    the same total, never paid twice). With nothing held and nothing
+    refunded yet the fee charge is simply voided in full.
     """
     actor = require_actor(actor)
     moment = now or now_utc()
@@ -348,27 +380,28 @@ def withdraw(
             entity_id=enrolment_id,
             detail={"offering_id": enrolment.offering_id, "member_id": enrolment.member_id},
         )
-        if was_enrolled and enrolment.fee_charged_cents > 0:
-            started = [s for s in sessions if s.window.start <= moment]
-            if not started:
+        if was_enrolled and enrolment.fee_charged_cents > 0 and sessions:
+            shares = split_cents(enrolment.fee_charged_cents, [1] * len(sessions))
+            kept = sum(
+                share
+                for share, session in zip(shares, sessions, strict=True)
+                if session.window.start <= moment and session.status != "cancelled"
+            )
+            refund = enrolment.fee_charged_cents - kept - enrolment.refund_cents
+            if refund > 0 and kept == 0 and enrolment.refund_cents == 0:
                 charge = find_source_charge(
                     store, source_type="enrolment", source_id=enrolment_id, kind="class"
                 )
                 if charge is not None and not charge.is_voided:
                     void_charge(store, charge.id, actor=actor, reason="enrolment withdrawn")
-            else:
-                remaining = len(sessions) - len(started)
-                if remaining > 0 and sessions:
-                    shares = split_cents(enrolment.fee_charged_cents, [1] * len(sessions))
-                    refund = sum(shares[len(started) :]) - enrolment.refund_cents
-                    if refund > 0:
-                        record_refund(
-                            store,
-                            enrolment_id,
-                            amount_cents=refund,
-                            reason="enrolment withdrawn",
-                            actor=actor,
-                        )
+            elif refund > 0:
+                record_refund(
+                    store,
+                    enrolment_id,
+                    amount_cents=refund,
+                    reason="enrolment withdrawn",
+                    actor=actor,
+                )
         if was_enrolled:
             _promote_next(store, enrolment.offering_id, actor=actor)
         return get_enrolment(store, enrolment_id)

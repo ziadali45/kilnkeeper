@@ -162,3 +162,10 @@ def test_restore_over_empty_target(store: Store, tmp_path: Path) -> None:
     payload = restore_backup(backup, target, actor=ACTOR, force=True)
     assert Path(str(payload["safety_backup"])).read_bytes() == b""
     assert verify_backup(target, no_manifest=True)["ok"] is True
+
+
+def test_backup_path_with_question_mark(store: Store, tmp_path: Path) -> None:
+    destination = tmp_path / "bk?mode=rwc#x.sqlite"
+    payload = create_backup(store, destination, actor=ACTOR)
+    assert payload["integrity_check"] == "ok"
+    assert verify_backup(destination)["ok"] is True

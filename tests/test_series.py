@@ -273,3 +273,37 @@ def test_cancel_series_future_only_and_derived_completion(store: Store) -> None:
     _, _, other = _series(store, count=1)
     after = FIRST.end + timedelta(days=1)
     assert show_series(store, other.series.id, now=after)["status"] == "completed"
+
+
+def test_partial_series_with_zero_bookings_refused(store: Store) -> None:
+    from kilnkeeper.members import set_member_status
+
+    member = make_member(store)
+    wheel = make_resource(store, capacity=1)
+    set_member_status(store, member.id, "paused", actor="sam")
+    with pytest.raises(ConflictError):
+        create_series(
+            store,
+            member_id=member.id,
+            resource_id=wheel.id,
+            first_window=FIRST,
+            timezone_name="Europe/Berlin",
+            count=3,
+            actor="sam",
+            now=NOW,
+            allow_partial=True,
+            request_id="req-zero",
+        )
+    assert store.one("SELECT COUNT(*) AS n FROM booking_series")["n"] == 0
+
+
+def test_move_with_different_duration_refused(store: Store) -> None:
+    _member, _wheel, result = _series(store)
+    longer = Window(
+        datetime(2027, 3, 30, 8, 0, tzinfo=UTC), datetime(2027, 3, 30, 12, 0, tzinfo=UTC)
+    )
+    with pytest.raises(ValidationError):
+        move_occurrence(
+            store, result.series.id, "2027-03-29", new_window=longer, actor="sam", now=NOW
+        )
+    assert get_booking(store, result.bookings[1].id).status == "confirmed"

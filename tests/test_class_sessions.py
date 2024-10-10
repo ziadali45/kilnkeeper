@@ -47,8 +47,10 @@ def test_session_lifecycle_completion_and_capacity_release(memory_store: Store) 
         now=NOW,
     )
     with pytest.raises(StateTransitionError):
-        complete_session(memory_store, sessions[0].id, actor=ACTOR)
-    complete_session(memory_store, sessions[1].id, actor=ACTOR)
+        complete_session(memory_store, sessions[0].id, actor=ACTOR, now=windows()[0].end)
+    with pytest.raises(ConflictError):
+        complete_session(memory_store, sessions[1].id, actor=ACTOR, now=NOW)
+    complete_session(memory_store, sessions[1].id, actor=ACTOR, now=windows()[1].end)
     assert get_offering(memory_store, oid).status == "completed"
     assert get_enrolment(memory_store, enrolled.id).status == "completed"
 
@@ -163,7 +165,7 @@ def test_instructor_pay_once_and_statement(memory_store: Store) -> None:
     sessions = list_sessions(memory_store, oid)
     with pytest.raises(ConflictError):
         pay_instructor(memory_store, session_id=sessions[0].id, actor=ACTOR)
-    complete_session(memory_store, sessions[0].id, actor=ACTOR)
+    complete_session(memory_store, sessions[0].id, actor=ACTOR, now=windows()[0].end)
     payment = pay_instructor(memory_store, session_id=sessions[0].id, actor=ACTOR)
     assert payment.amount_cents == 9000
     retry = pay_instructor(memory_store, session_id=sessions[0].id, actor=ACTOR)

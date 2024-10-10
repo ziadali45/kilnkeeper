@@ -107,3 +107,16 @@ def test_ambiguous_fall_back_time_refused() -> None:
     typed = datetime(2026, 11, 1, 1, 30, tzinfo=timezone(timedelta(hours=-5)))
     with pytest.raises(ValidationError, match="ambiguous"):
         validate_typed_anchor(typed, "America/New_York")
+
+
+def test_count_until_interval_zero_is_typed_error() -> None:
+    first = datetime(2027, 3, 22, 9, 0, tzinfo=UTC)
+    for bad in (0, -1, 5):
+        with pytest.raises(ValidationError):
+            count_until(
+                first,
+                timezone_name=BERLIN,
+                interval_weeks=bad,
+                until_date="2027-04-19",
+                duration_minutes=90,
+            )

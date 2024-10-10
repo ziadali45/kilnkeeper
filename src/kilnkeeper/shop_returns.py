@@ -8,9 +8,11 @@ land as negative adjustment charges sourced on the return row;
 paid-now refunds record the method money went back by.
 
 Maker payouts are owed at sale time and paid once. A void or return
-reverses an unpaid payout; a payout already paid stays paid and the
-studio settles with the maker separately — the ledger never rewrites
-money that already moved.
+reverses an unpaid payout and relists the piece. A payout already
+paid stays paid, and the piece is *not* auto-relisted: reselling it
+would owe the maker a second payout for one net sale. The listing is
+withdrawn instead; relisting is a fresh, explicit decision after the
+studio settles with the maker.
 """
 
 from __future__ import annotations
@@ -104,10 +106,34 @@ def _reverse_item(
         return
     assert item.listing_id is not None
     listing = get_listing(store, item.listing_id)
-    store.execute(
-        "UPDATE shop_listings SET status = 'listed', closed_at = NULL WHERE id = ?",
-        (listing.id,),
+    paid = store.one(
+        "SELECT id FROM maker_payouts WHERE sale_item_id = ? AND status = 'paid'",
+        (item.id,),
     )
+    if paid is not None:
+        # Maker already paid for this sale: never auto-relist, or a
+        # resale would pay them twice. Withdraw; relist explicitly.
+        store.execute(
+            "UPDATE shop_listings SET status = 'withdrawn', closed_at = ? WHERE id = ?",
+            (format_instant(now_utc()), listing.id),
+        )
+        store.audit(
+            actor=actor,
+            action="shop.listing_not_relisted",
+            entity="shop_listing",
+            entity_id=listing.id,
+            detail={"payout_id": int(paid["id"]), "reason": "maker payout already paid"},
+        )
+    else:
+        store.execute(
+            "UPDATE shop_listings SET status = 'listed', closed_at = NULL WHERE id = ?",
+            (listing.id,),
+        )
+        store.execute(
+            "UPDATE maker_payouts SET status = 'reversed'"
+            " WHERE sale_item_id = ? AND status = 'owed'",
+            (item.id,),
+        )
     transition_piece(
         store,
         listing.piece_id,
@@ -115,10 +141,6 @@ def _reverse_item(
         actor=actor,
         note="shop reversal",
         via_shop=True,
-    )
-    store.execute(
-        "UPDATE maker_payouts SET status = 'reversed' WHERE sale_item_id = ? AND status = 'owed'",
-        (item.id,),
     )
 
 

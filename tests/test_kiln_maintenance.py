@@ -106,3 +106,15 @@ def test_overdue_blocks_plan_until_override_or_service(memory_store: Store) -> N
     assert health.status == "ok"
     assert health.firings_since_service == 0
     assert list_service_records(memory_store, kiln_id)[0].kind == "element_change"
+
+
+def test_baseline_firings_update_applies(memory_store: Store) -> None:
+    kiln_id, _program = seed_kiln(memory_store)
+    set_profile(memory_store, kiln_id, element_interval_firings=10, actor=ACTOR)
+    assert kiln_health(memory_store, kiln_id).firings_since_service == 0
+    set_profile(memory_store, kiln_id, element_interval_firings=10, actor=ACTOR, baseline_firings=9)
+    health = kiln_health(memory_store, kiln_id)
+    assert health.firings_since_service == 9
+    # Omitting it on a later update keeps the baseline.
+    set_profile(memory_store, kiln_id, element_interval_firings=20, actor=ACTOR)
+    assert kiln_health(memory_store, kiln_id).firings_since_service == 9

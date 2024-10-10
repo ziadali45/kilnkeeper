@@ -113,3 +113,11 @@ def test_export_onto_database_path_refused(store: Store, tmp_path: Path) -> None
             force=True,
         )
     assert (tmp_path / "studio.db").read_bytes() == before
+
+
+def test_csv_escape_round_trip_quote_leader_names(memory_store: Store) -> None:
+    create_member(memory_store, name="'=Eve", email="eve@example.org", actor=ACTOR, notes="''+odd")
+    csv_text = render_export("members", export_rows(memory_store, "members"), "csv")
+    parsed = parse_transfer(csv_text, "members", "csv")
+    assert parsed[0].fields["name"] == "'=Eve"
+    assert parsed[0].fields["notes"] == "''+odd"

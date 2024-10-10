@@ -190,3 +190,106 @@ def test_refund_cap_and_session_idempotency(memory_store: Store) -> None:
     assert member_balance_cents(memory_store, ada) == 6000
     with pytest.raises(ConflictError):
         record_refund(memory_store, enrolled.id, amount_cents=6001, reason="too much", actor=ACTOR)
+
+
+def test_withdraw_after_session_cancel_refund_never_double_refunds(
+    memory_store: Store,
+) -> None:
+    from kilnkeeper.class_sessions import cancel_session
+    from kilnkeeper.enrolments import withdraw
+    from kilnkeeper.offerings import list_sessions
+
+    oid = offering_id(memory_store)
+    ada = member(memory_store, "Ada")
+    enrolled = enrol(memory_store, offering_id=oid, member_id=ada, actor=ACTOR, now=NOW)
+    first_session = list_sessions(memory_store, oid)[0]
+    cancel_session(memory_store, first_session.id, actor=ACTOR, reason="kiln down", refund=True)
+    assert member_balance_cents(memory_store, ada) == 6000
+    # Withdraw before any session was held: only the unrefunded half
+    # comes back, the balance lands on zero, never negative.
+    withdrawn = withdraw(memory_store, enrolled.id, actor=ACTOR, now=NOW)
+    assert withdrawn.refund_cents == 12000
+    assert member_balance_cents(memory_store, ada) == 0
+
+
+def test_withdraw_after_cancelled_session_date_refunds_rest(memory_store: Store) -> None:
+    from kilnkeeper.class_sessions import cancel_session
+    from kilnkeeper.enrolments import withdraw
+    from kilnkeeper.offerings import list_sessions
+
+    oid = offering_id(memory_store)
+    ada = member(memory_store, "Ada")
+    enrolled = enrol(memory_store, offering_id=oid, member_id=ada, actor=ACTOR, now=NOW)
+    first_session = list_sessions(memory_store, oid)[0]
+    cancel_session(memory_store, first_session.id, actor=ACTOR, reason="kiln down", refund=True)
+    after_first = windows()[0].end + timedelta(hours=1)
+    withdrawn = withdraw(memory_store, enrolled.id, actor=ACTOR, now=after_first)
+    # No session was ever held, so nothing is kept.
+    assert withdrawn.refund_cents == 12000
+    assert member_balance_cents(memory_store, ada) == 0
+
+
+def test_withdraw_skips_clashing_waitlist_head(memory_store: Store) -> None:
+    from kilnkeeper.enrolments import get_enrolment, withdraw
+
+    oid = offering_id(memory_store, capacity=1)
+    ada, bob, cid = (member(memory_store, name) for name in ("Ada", "Bob", "Cid"))
+    first = enrol(memory_store, offering_id=oid, member_id=ada, actor=ACTOR, now=NOW)
+    head = enrol(memory_store, offering_id=oid, member_id=bob, actor=ACTOR, waitlist=True, now=NOW)
+    second = enrol(
+        memory_store, offering_id=oid, member_id=cid, actor=ACTOR, waitlist=True, now=NOW
+    )
+    # Bob books a wheel over the first session while only waitlisted.
+    wheel = create_resource(memory_store, kind="wheel", name="Wheel 9", actor=ACTOR)
+    create_booking(
+        memory_store,
+        member_id=bob,
+        resource_id=wheel.id,
+        window=windows()[0],
+        actor=ACTOR,
+        now=NOW,
+    )
+    withdrawn = withdraw(memory_store, first.id, actor=ACTOR, now=NOW)
+    assert withdrawn.status == "withdrawn"
+    assert member_balance_cents(memory_store, ada) == 0
+    # Bob keeps his queue place; Cid takes the seat.
+    assert get_enrolment(memory_store, head.id).status == "waitlisted"
+    assert get_enrolment(memory_store, second.id).status == "enrolled"
+    assert member_balance_cents(memory_store, cid) == 12000
+
+
+def test_session_refund_retry_at_cap_is_idempotent(memory_store: Store) -> None:
+    from kilnkeeper.enrolments import record_refund
+    from kilnkeeper.offerings import list_sessions
+
+    oid = offering_id(memory_store)
+    ada = member(memory_store, "Ada")
+    enrolled = enrol(memory_store, offering_id=oid, member_id=ada, actor=ACTOR, now=NOW)
+    session_id = list_sessions(memory_store, oid)[0].id
+    first = record_refund(
+        memory_store,
+        enrolled.id,
+        amount_cents=12000,
+        reason="all cancelled",
+        actor=ACTOR,
+        session_id=session_id,
+    )
+    again = record_refund(
+        memory_store,
+        enrolled.id,
+        amount_cents=12000,
+        reason="all cancelled",
+        actor=ACTOR,
+        session_id=session_id,
+    )
+    assert again == first
+    assert member_balance_cents(memory_store, ada) == 0
+    with pytest.raises(ConflictError):
+        record_refund(
+            memory_store,
+            enrolled.id,
+            amount_cents=6000,
+            reason="different",
+            actor=ACTOR,
+            session_id=session_id,
+        )

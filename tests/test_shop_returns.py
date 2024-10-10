@@ -112,7 +112,13 @@ def test_payout_paid_once_and_survives_return(memory_store: Store) -> None:
     assert paid.status == "paid"
     with pytest.raises(ConflictError):
         pay_payout(memory_store, payout.id, actor=ACTOR, method="transfer")
-    # Returning after payout: money already moved stays moved.
+    # Returning after payout: money already moved stays moved, and
+    # the piece is not auto-relisted — a resale would pay the maker
+    # a second time for one net sale.
     return_item(memory_store, sale.id, sale.items[0].id, 1, actor=ACTOR, refund_method="cash")
     assert list_payouts(memory_store, status="paid")
-    assert get_listing(memory_store, listing_id).status == "listed"
+    assert get_listing(memory_store, listing_id).status == "withdrawn"
+    assert get_piece(memory_store, get_listing(memory_store, listing_id).piece_id).state == "ready"
+    with pytest.raises(ConflictError):
+        create_sale(memory_store, actor=ACTOR, listing_ids=[listing_id], payment_method="cash")
+    assert not list_payouts(memory_store, status="owed")

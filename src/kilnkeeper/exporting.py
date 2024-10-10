@@ -53,9 +53,16 @@ _FORMULA_LEADERS = ("=", "+", "-", "@", "\t", "\r")
 
 
 def escape_csv_cell(value: object) -> object:
-    """Prefix spreadsheet-formula leaders so a name cannot execute."""
-    if isinstance(value, str) and value[:1] in _FORMULA_LEADERS:
-        return "'" + value
+    """Prefix spreadsheet-formula leaders so a name cannot execute.
+
+    Values already starting with quote(s) plus a leader are escaped
+    too, so the import unescape (strip one quote) is lossless for a
+    member actually named ``'=Eve``.
+    """
+    if isinstance(value, str):
+        stripped = value.lstrip("'")
+        if stripped[:1] in _FORMULA_LEADERS:
+            return "'" + value
     return value
 
 
