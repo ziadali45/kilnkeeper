@@ -1057,4 +1057,44 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
         )
         """,
     ),
+    # 28: material suppliers and their append-only price quotes.
+    # Quotes are history, never edited: a new price is a new row.
+    (
+        """
+        CREATE TABLE suppliers (
+            id INTEGER PRIMARY KEY,
+            name TEXT NOT NULL CHECK (length(trim(name)) > 0),
+            contact_name TEXT NOT NULL DEFAULT '',
+            email TEXT CHECK (email IS NULL OR email LIKE '%@%.%'),
+            phone TEXT NOT NULL DEFAULT '',
+            lead_time_days INTEGER NOT NULL DEFAULT 0 CHECK (lead_time_days >= 0),
+            payment_terms_days INTEGER NOT NULL DEFAULT 0
+                CHECK (payment_terms_days >= 0),
+            notes TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'active'
+                CHECK (status IN ('active', 'inactive')),
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """,
+        "CREATE UNIQUE INDEX suppliers_name_idx ON suppliers (name COLLATE NOCASE)",
+        "CREATE INDEX suppliers_status_idx ON suppliers (status, name)",
+        """
+        CREATE TABLE supplier_price_quotes (
+            id INTEGER PRIMARY KEY,
+            supplier_id INTEGER NOT NULL REFERENCES suppliers(id),
+            material_id INTEGER NOT NULL REFERENCES materials(id),
+            unit_cost_cents_per_kg INTEGER NOT NULL
+                CHECK (unit_cost_cents_per_kg >= 0),
+            min_quantity_mg INTEGER NOT NULL DEFAULT 0 CHECK (min_quantity_mg >= 0),
+            quoted_on TEXT NOT NULL,
+            expires_on TEXT CHECK (expires_on IS NULL OR expires_on >= quoted_on),
+            note TEXT NOT NULL DEFAULT '',
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        )
+        """,
+        "CREATE INDEX supplier_quotes_lookup_idx"
+        " ON supplier_price_quotes (supplier_id, material_id, quoted_on, id)",
+    ),
 )
