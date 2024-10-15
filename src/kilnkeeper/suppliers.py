@@ -13,7 +13,7 @@ from dataclasses import dataclass
 
 from kilnkeeper.errors import ConflictError, ValidationError, require_actor
 from kilnkeeper.members import clean_email
-from kilnkeeper.query import get_or_404
+from kilnkeeper.query import ClauseBuilder, get_or_404, page_clause
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import format_instant, now_utc
 
@@ -121,5 +121,78 @@ def create_supplier(
             entity="supplier",
             entity_id=supplier_id,
             detail={"name": cleaned},
+        )
+        return get_supplier(store, supplier_id)
+
+
+def list_suppliers(
+    store: Store,
+    *,
+    status: str | None = None,
+    limit: int | None = None,
+    offset: int = 0,
+) -> list[Supplier]:
+    builder = ClauseBuilder().choice("status", status, STATUSES)
+    page, page_params = page_clause(limit, offset)
+    rows = store.all(
+        f"SELECT * FROM suppliers{builder.where()} ORDER BY name COLLATE NOCASE, id{page}",
+        [*builder.params, *page_params],
+    )
+    return [_from_row(row) for row in rows]
+
+
+def update_supplier(
+    store: Store,
+    supplier_id: int,
+    *,
+    actor: str,
+    name: str | None = None,
+    contact_name: str | None = None,
+    email: str | None = None,
+    phone: str | None = None,
+    lead_time_days: int | None = None,
+    payment_terms_days: int | None = None,
+    notes: str | None = None,
+) -> Supplier:
+    actor = require_actor(actor)
+    with store.transaction():
+        current = get_supplier(store, supplier_id)
+        cleaned_name = _clean_name(name) if name is not None else current.name
+        if cleaned_name.lower() != current.name.lower():
+            clash = store.one(
+                "SELECT id FROM suppliers WHERE name = ? COLLATE NOCASE AND id != ?",
+                (cleaned_name, supplier_id),
+            )
+            if clash is not None:
+                raise ConflictError(
+                    f"a supplier named {cleaned_name!r} already exists",
+                    details={"supplier_id": int(clash["id"])},
+                )
+        lead = current.lead_time_days if lead_time_days is None else lead_time_days
+        terms = current.payment_terms_days if payment_terms_days is None else payment_terms_days
+        if lead < 0 or terms < 0:
+            raise ValidationError("lead time and payment terms must not be negative")
+        store.execute(
+            "UPDATE suppliers SET name = ?, contact_name = ?, email = ?, phone = ?,"
+            " lead_time_days = ?, payment_terms_days = ?, notes = ?, updated_at = ?"
+            " WHERE id = ?",
+            (
+                cleaned_name,
+                current.contact_name if contact_name is None else contact_name.strip(),
+                current.email if email is None else (clean_email(email) if email else None),
+                current.phone if phone is None else phone.strip(),
+                lead,
+                terms,
+                current.notes if notes is None else notes,
+                format_instant(now_utc()),
+                supplier_id,
+            ),
+        )
+        store.audit(
+            actor=actor,
+            action="supplier.updated",
+            entity="supplier",
+            entity_id=supplier_id,
+            detail={"name": cleaned_name},
         )
         return get_supplier(store, supplier_id)
