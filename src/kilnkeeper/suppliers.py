@@ -196,3 +196,69 @@ def update_supplier(
             detail={"name": cleaned_name},
         )
         return get_supplier(store, supplier_id)
+
+
+def _set_status(store: Store, supplier_id: int, status: str, *, actor: str) -> Supplier:
+    actor = require_actor(actor)
+    with store.transaction():
+        current = get_supplier(store, supplier_id)
+        if current.status == status:
+            return current
+        store.execute(
+            "UPDATE suppliers SET status = ?, updated_at = ? WHERE id = ?",
+            (status, format_instant(now_utc()), supplier_id),
+        )
+        store.audit(
+            actor=actor,
+            action=f"supplier.{'deactivated' if status == 'inactive' else 'reactivated'}",
+            entity="supplier",
+            entity_id=supplier_id,
+            detail={},
+        )
+        return get_supplier(store, supplier_id)
+
+
+def deactivate_supplier(store: Store, supplier_id: int, *, actor: str) -> Supplier:
+    """Idempotent: deactivating an inactive supplier changes nothing."""
+    return _set_status(store, supplier_id, "inactive", actor=actor)
+
+
+def reactivate_supplier(store: Store, supplier_id: int, *, actor: str) -> Supplier:
+    return _set_status(store, supplier_id, "active", actor=actor)
+
+
+@dataclass(frozen=True)
+class PriceQuote:
+    id: int
+    supplier_id: int
+    material_id: int
+    unit_cost_cents_per_kg: int
+    min_quantity_mg: int
+    quoted_on: str
+    expires_on: str | None
+    note: str
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "id": self.id,
+            "supplier_id": self.supplier_id,
+            "material_id": self.material_id,
+            "unit_cost_cents_per_kg": self.unit_cost_cents_per_kg,
+            "min_quantity_mg": self.min_quantity_mg,
+            "quoted_on": self.quoted_on,
+            "expires_on": self.expires_on,
+            "note": self.note,
+        }
+
+
+def _quote_from_row(row: sqlite3.Row) -> PriceQuote:
+    return PriceQuote(
+        id=int(row["id"]),
+        supplier_id=int(row["supplier_id"]),
+        material_id=int(row["material_id"]),
+        unit_cost_cents_per_kg=int(row["unit_cost_cents_per_kg"]),
+        min_quantity_mg=int(row["min_quantity_mg"]),
+        quoted_on=str(row["quoted_on"]),
+        expires_on=row["expires_on"],
+        note=str(row["note"]),
+    )
