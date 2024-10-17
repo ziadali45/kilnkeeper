@@ -12,6 +12,7 @@ import sqlite3
 from dataclasses import dataclass
 
 from kilnkeeper.errors import ConflictError, ValidationError, require_actor
+from kilnkeeper.materials import get_material
 from kilnkeeper.members import clean_email
 from kilnkeeper.query import ClauseBuilder, get_or_404, page_clause
 from kilnkeeper.store import Store
@@ -262,3 +263,89 @@ def _quote_from_row(row: sqlite3.Row) -> PriceQuote:
         expires_on=row["expires_on"],
         note=str(row["note"]),
     )
+
+
+def record_quote(
+    store: Store,
+    supplier_id: int,
+    material_id: int,
+    *,
+    unit_cost_cents_per_kg: int,
+    actor: str,
+    min_quantity_mg: int = 0,
+    quoted_on: str | None = None,
+    expires_on: str | None = None,
+    note: str = "",
+) -> PriceQuote:
+    """Append a quote. Inactive suppliers and retired materials may still
+    be quoted for history; only new commitments are blocked."""
+    actor = require_actor(actor)
+    if unit_cost_cents_per_kg < 0:
+        raise ValidationError("unit cost must not be negative")
+    if min_quantity_mg < 0:
+        raise ValidationError("minimum quantity must not be negative")
+    quoted = quoted_on or now_utc().date().isoformat()
+    if expires_on is not None and expires_on < quoted:
+        raise ValidationError("quote expiry must not precede the quoted date")
+    with store.transaction():
+        get_supplier(store, supplier_id)
+        get_material(store, material_id)
+        cursor = store.execute(
+            "INSERT INTO supplier_price_quotes (supplier_id, material_id,"
+            " unit_cost_cents_per_kg, min_quantity_mg, quoted_on, expires_on, note,"
+            " created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                supplier_id,
+                material_id,
+                unit_cost_cents_per_kg,
+                min_quantity_mg,
+                quoted,
+                expires_on,
+                note,
+                actor,
+                format_instant(now_utc()),
+            ),
+        )
+        quote_id = int(cursor.lastrowid or 0)
+        store.audit(
+            actor=actor,
+            action="supplier.quote_recorded",
+            entity="supplier",
+            entity_id=supplier_id,
+            detail={"quote_id": quote_id, "material_id": material_id},
+        )
+        row = store.one("SELECT * FROM supplier_price_quotes WHERE id = ?", (quote_id,))
+        assert row is not None
+        return _quote_from_row(row)
+
+
+def list_quotes(
+    store: Store,
+    *,
+    supplier_id: int | None = None,
+    material_id: int | None = None,
+    limit: int | None = None,
+    offset: int = 0,
+) -> list[PriceQuote]:
+    page, page_params = page_clause(limit, offset)
+    rows = store.all(
+        "SELECT * FROM supplier_price_quotes"
+        " WHERE (? IS NULL OR supplier_id = ?) AND (? IS NULL OR material_id = ?)"
+        f" ORDER BY quoted_on DESC, id DESC{page}",
+        [supplier_id, supplier_id, material_id, material_id, *page_params],
+    )
+    return [_quote_from_row(row) for row in rows]
+
+
+def latest_quote(
+    store: Store, supplier_id: int, material_id: int, *, on: str | None = None
+) -> PriceQuote | None:
+    """Newest quote on or before ``on`` that has not expired by then."""
+    day = on or now_utc().date().isoformat()
+    row = store.one(
+        "SELECT * FROM supplier_price_quotes WHERE supplier_id = ? AND material_id = ?"
+        " AND quoted_on <= ? AND (expires_on IS NULL OR expires_on >= ?)"
+        " ORDER BY quoted_on DESC, id DESC LIMIT 1",
+        (supplier_id, material_id, day, day),
+    )
+    return None if row is None else _quote_from_row(row)
