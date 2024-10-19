@@ -1097,4 +1097,31 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
         "CREATE INDEX supplier_quotes_lookup_idx"
         " ON supplier_price_quotes (supplier_id, material_id, quoted_on, id)",
     ),
+    # 29: purchase order headers. Status is stored but always recomputed
+    # from lines and receipts by the domain; stamps record transitions.
+    (
+        """
+        CREATE TABLE purchase_orders (
+            id INTEGER PRIMARY KEY,
+            supplier_id INTEGER NOT NULL REFERENCES suppliers(id),
+            status TEXT NOT NULL DEFAULT 'draft'
+                CHECK (status IN ('draft', 'placed', 'partially_received',
+                                  'received', 'cancelled')),
+            expected_on TEXT,
+            notes TEXT NOT NULL DEFAULT '',
+            placed_at TEXT,
+            cancelled_at TEXT,
+            cancel_reason TEXT,
+            closed_short_at TEXT,
+            close_short_reason TEXT,
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            CHECK (status != 'cancelled' OR cancelled_at IS NOT NULL),
+            CHECK (closed_short_at IS NULL OR close_short_reason IS NOT NULL)
+        )
+        """,
+        "CREATE INDEX purchase_orders_status_idx ON purchase_orders (status, expected_on, id)",
+        "CREATE INDEX purchase_orders_supplier_idx ON purchase_orders (supplier_id, status, id)",
+    ),
 )
