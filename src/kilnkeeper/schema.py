@@ -1124,4 +1124,27 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
         "CREATE INDEX purchase_orders_status_idx ON purchase_orders (status, expected_on, id)",
         "CREATE INDEX purchase_orders_supplier_idx ON purchase_orders (supplier_id, status, id)",
     ),
+    # 30: purchase order lines. Received quantity is derived from goods
+    # receipts, never stored, so it cannot drift from the stock ledger.
+    (
+        """
+        CREATE TABLE purchase_order_lines (
+            id INTEGER PRIMARY KEY,
+            purchase_order_id INTEGER NOT NULL REFERENCES purchase_orders(id),
+            material_id INTEGER NOT NULL REFERENCES materials(id),
+            ordered_mg INTEGER NOT NULL CHECK (ordered_mg > 0),
+            expected_unit_cost_cents_per_kg INTEGER
+                CHECK (expected_unit_cost_cents_per_kg IS NULL
+                       OR expected_unit_cost_cents_per_kg >= 0),
+            note TEXT NOT NULL DEFAULT '',
+            cancelled_at TEXT,
+            cancel_reason TEXT,
+            created_at TEXT NOT NULL,
+            CHECK (cancelled_at IS NULL OR cancel_reason IS NOT NULL)
+        )
+        """,
+        "CREATE INDEX po_lines_order_idx ON purchase_order_lines (purchase_order_id, id)",
+        "CREATE INDEX po_lines_material_idx"
+        " ON purchase_order_lines (material_id, purchase_order_id)",
+    ),
 )
