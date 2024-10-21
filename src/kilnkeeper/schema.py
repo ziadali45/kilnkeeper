@@ -1147,4 +1147,37 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
         "CREATE INDEX po_lines_material_idx"
         " ON purchase_order_lines (material_id, purchase_order_id)",
     ),
+    # 31: goods receipts. Each receipt line posts one sourced stock
+    # movement at actual cost; the movement id is filled in the same
+    # transaction (nullable only to break the insert cycle).
+    (
+        """
+        CREATE TABLE goods_receipts (
+            id INTEGER PRIMARY KEY,
+            purchase_order_id INTEGER NOT NULL REFERENCES purchase_orders(id),
+            request_id TEXT,
+            note TEXT NOT NULL DEFAULT '',
+            received_by TEXT NOT NULL,
+            received_at TEXT NOT NULL
+        )
+        """,
+        "CREATE UNIQUE INDEX goods_receipts_request_idx"
+        " ON goods_receipts (request_id) WHERE request_id IS NOT NULL",
+        "CREATE INDEX goods_receipts_order_idx ON goods_receipts (purchase_order_id, id)",
+        """
+        CREATE TABLE goods_receipt_lines (
+            id INTEGER PRIMARY KEY,
+            receipt_id INTEGER NOT NULL REFERENCES goods_receipts(id),
+            purchase_order_line_id INTEGER NOT NULL
+                REFERENCES purchase_order_lines(id),
+            received_mg INTEGER NOT NULL CHECK (received_mg > 0),
+            actual_cost_cents INTEGER NOT NULL CHECK (actual_cost_cents >= 0),
+            over_receipt INTEGER NOT NULL DEFAULT 0 CHECK (over_receipt IN (0, 1)),
+            stock_movement_id INTEGER REFERENCES stock_movements(id),
+            UNIQUE (receipt_id, purchase_order_line_id)
+        )
+        """,
+        "CREATE INDEX receipt_lines_po_line_idx"
+        " ON goods_receipt_lines (purchase_order_line_id, id)",
+    ),
 )
