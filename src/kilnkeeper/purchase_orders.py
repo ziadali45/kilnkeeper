@@ -1,0 +1,104 @@
+"""Purchase orders: ordering materials from suppliers.
+
+Lifecycle: draft -> placed -> partially_received -> received, or
+cancelled. Drafts are freely editable; once placed, the order is a
+commitment — lines can only be cancelled (with a reason) or received
+against. Received quantities are derived from goods receipts, and each
+receipt line posts a sourced stock movement at actual cost, so stock
+and order state can never disagree. Expected unit costs snapshot the
+supplier's latest quote at line creation; actuals land on receipts.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from dataclasses import dataclass
+
+from kilnkeeper.errors import ConflictError, require_actor
+from kilnkeeper.query import get_or_404
+from kilnkeeper.store import Store
+from kilnkeeper.suppliers import get_supplier
+from kilnkeeper.timewin import format_instant, now_utc
+
+STATUSES = ("draft", "placed", "partially_received", "received", "cancelled")
+OPEN_STATUSES = ("placed", "partially_received")
+
+
+@dataclass(frozen=True)
+class PurchaseOrder:
+    id: int
+    supplier_id: int
+    status: str
+    expected_on: str | None
+    notes: str
+    placed_at: str | None
+    cancelled_at: str | None
+    cancel_reason: str | None
+    closed_short_at: str | None
+    close_short_reason: str | None
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "id": self.id,
+            "supplier_id": self.supplier_id,
+            "status": self.status,
+            "expected_on": self.expected_on,
+            "notes": self.notes,
+            "placed_at": self.placed_at,
+            "cancelled_at": self.cancelled_at,
+            "cancel_reason": self.cancel_reason,
+            "closed_short_at": self.closed_short_at,
+            "close_short_reason": self.close_short_reason,
+        }
+
+
+def _from_row(row: sqlite3.Row) -> PurchaseOrder:
+    return PurchaseOrder(
+        id=int(row["id"]),
+        supplier_id=int(row["supplier_id"]),
+        status=str(row["status"]),
+        expected_on=row["expected_on"],
+        notes=str(row["notes"]),
+        placed_at=row["placed_at"],
+        cancelled_at=row["cancelled_at"],
+        cancel_reason=row["cancel_reason"],
+        closed_short_at=row["closed_short_at"],
+        close_short_reason=row["close_short_reason"],
+    )
+
+
+def get_purchase_order(store: Store, order_id: int) -> PurchaseOrder:
+    return _from_row(get_or_404(store, "purchase order", order_id))
+
+
+def create_purchase_order(
+    store: Store,
+    supplier_id: int,
+    *,
+    actor: str,
+    expected_on: str | None = None,
+    notes: str = "",
+) -> PurchaseOrder:
+    actor = require_actor(actor)
+    stamp = format_instant(now_utc())
+    with store.transaction():
+        supplier = get_supplier(store, supplier_id)
+        if supplier.status != "active":
+            raise ConflictError(
+                f"supplier {supplier_id} is inactive and cannot take new orders",
+                details={"supplier_id": supplier_id, "status": supplier.status},
+            )
+        cursor = store.execute(
+            "INSERT INTO purchase_orders (supplier_id, status, expected_on, notes,"
+            " created_by, created_at, updated_at) VALUES (?, 'draft', ?, ?, ?, ?, ?)",
+            (supplier_id, expected_on, notes, actor, stamp, stamp),
+        )
+        order_id = int(cursor.lastrowid or 0)
+        store.audit(
+            actor=actor,
+            action="po.created",
+            entity="purchase_order",
+            entity_id=order_id,
+            detail={"supplier_id": supplier_id},
+        )
+        return get_purchase_order(store, order_id)
