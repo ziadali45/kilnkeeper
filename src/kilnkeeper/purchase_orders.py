@@ -15,7 +15,7 @@ import sqlite3
 from dataclasses import dataclass
 
 from kilnkeeper.errors import ConflictError, require_actor
-from kilnkeeper.query import get_or_404
+from kilnkeeper.query import ClauseBuilder, get_or_404, page_clause
 from kilnkeeper.store import Store
 from kilnkeeper.suppliers import get_supplier
 from kilnkeeper.timewin import format_instant, now_utc
@@ -100,5 +100,66 @@ def create_purchase_order(
             entity="purchase_order",
             entity_id=order_id,
             detail={"supplier_id": supplier_id},
+        )
+        return get_purchase_order(store, order_id)
+
+
+def list_purchase_orders(
+    store: Store,
+    *,
+    status: str | None = None,
+    supplier_id: int | None = None,
+    limit: int | None = None,
+    offset: int = 0,
+) -> list[PurchaseOrder]:
+    builder = ClauseBuilder().choice("status", status, STATUSES)
+    if supplier_id is not None:
+        builder = builder.eq("supplier_id", supplier_id)
+    page, page_params = page_clause(limit, offset)
+    rows = store.all(
+        f"SELECT * FROM purchase_orders{builder.where()} ORDER BY id DESC{page}",
+        [*builder.params, *page_params],
+    )
+    return [_from_row(row) for row in rows]
+
+
+def update_draft_order(
+    store: Store,
+    order_id: int,
+    *,
+    actor: str,
+    expected_on: str | None = None,
+    clear_expected_on: bool = False,
+    notes: str | None = None,
+) -> PurchaseOrder:
+    """Header edits are draft-only; a placed order is a commitment."""
+    actor = require_actor(actor)
+    with store.transaction():
+        order = get_purchase_order(store, order_id)
+        if order.status != "draft":
+            raise ConflictError(
+                f"purchase order {order_id} is {order.status}; only drafts can be edited",
+                details={"purchase_order_id": order_id, "status": order.status},
+            )
+        new_expected = (
+            None
+            if clear_expected_on
+            else (order.expected_on if expected_on is None else expected_on)
+        )
+        store.execute(
+            "UPDATE purchase_orders SET expected_on = ?, notes = ?, updated_at = ? WHERE id = ?",
+            (
+                new_expected,
+                order.notes if notes is None else notes,
+                format_instant(now_utc()),
+                order_id,
+            ),
+        )
+        store.audit(
+            actor=actor,
+            action="po.updated",
+            entity="purchase_order",
+            entity_id=order_id,
+            detail={},
         )
         return get_purchase_order(store, order_id)

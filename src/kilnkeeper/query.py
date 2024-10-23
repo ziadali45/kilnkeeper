@@ -69,6 +69,11 @@ _COLUMNS = frozenset(
         "resource_id",
         "state",
         "status",
+        "supplier_id",
+        "material_id",
+        "purchase_order_id",
+        "client_member_id",
+        "maker_member_id",
     }
 )
 
