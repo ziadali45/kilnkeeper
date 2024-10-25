@@ -327,3 +327,70 @@ def remove_line(store: Store, order_id: int, line_id: int, *, actor: str) -> Non
             entity_id=order_id,
             detail={"line_id": line_id, "material_id": line.material_id},
         )
+
+
+def _recompute_status(store: Store, order_id: int) -> str:
+    """Derive status from lines/receipts; cancelled and draft are sticky."""
+    order = get_purchase_order(store, order_id)
+    if order.status in ("draft", "cancelled"):
+        return order.status
+    lines = list_lines(store, order_id)
+    live = [line for line in lines if line.cancelled_at is None]
+    if not live:
+        status = "cancelled"
+    elif all(line.received_mg >= line.ordered_mg for line in live):
+        status = "received"
+    elif any(line.received_mg > 0 for line in lines):
+        status = "partially_received"
+    else:
+        status = "placed"
+    if status != order.status:
+        store.execute(
+            "UPDATE purchase_orders SET status = ?, updated_at = ? WHERE id = ?",
+            (status, format_instant(now_utc()), order_id),
+        )
+    return status
+
+
+def place_order(store: Store, order_id: int, *, actor: str) -> PurchaseOrder:
+    actor = require_actor(actor)
+    with store.transaction():
+        order = get_purchase_order(store, order_id)
+        if order.status != "draft":
+            raise ConflictError(
+                f"purchase order {order_id} is {order.status}; only drafts can be placed",
+                details={"purchase_order_id": order_id, "status": order.status},
+            )
+        lines = list_lines(store, order_id)
+        if not lines:
+            raise ConflictError(
+                f"purchase order {order_id} has no lines to place",
+                details={"purchase_order_id": order_id},
+            )
+        supplier = get_supplier(store, order.supplier_id)
+        if supplier.status != "active":
+            raise ConflictError(
+                f"supplier {supplier.id} is inactive; the order cannot be placed",
+                details={"supplier_id": supplier.id, "status": supplier.status},
+            )
+        for line in lines:
+            material = get_material(store, line.material_id)
+            if material.status != "active":
+                raise ConflictError(
+                    f"material {material.id} is {material.status}; remove its line before placing",
+                    details={"material_id": material.id, "status": material.status},
+                )
+        stamp = format_instant(now_utc())
+        store.execute(
+            "UPDATE purchase_orders SET status = 'placed', placed_at = ?, updated_at = ?"
+            " WHERE id = ?",
+            (stamp, stamp, order_id),
+        )
+        store.audit(
+            actor=actor,
+            action="po.placed",
+            entity="purchase_order",
+            entity_id=order_id,
+            detail={"lines": len(lines)},
+        )
+        return get_purchase_order(store, order_id)
