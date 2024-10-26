@@ -425,3 +425,41 @@ def cancel_order(store: Store, order_id: int, *, actor: str, reason: str) -> Pur
             detail={"reason": reason.strip()},
         )
         return get_purchase_order(store, order_id)
+
+
+def cancel_line(
+    store: Store, order_id: int, line_id: int, *, actor: str, reason: str
+) -> PurchaseOrderLine:
+    """Cancel one placed line's remainder; received stock stays."""
+    actor = require_actor(actor)
+    if not reason.strip():
+        raise ValidationError("cancelling a line requires a reason")
+    with store.transaction():
+        order = get_purchase_order(store, order_id)
+        line = get_line(store, line_id)
+        if line.purchase_order_id != order_id:
+            raise NotFoundError(
+                f"line {line_id} does not belong to purchase order {order_id}",
+                details={"line_id": line_id, "purchase_order_id": order_id},
+            )
+        if line.cancelled_at is not None:
+            return line
+        if order.status in ("draft", "cancelled", "received"):
+            raise ConflictError(
+                f"purchase order {order_id} is {order.status}; its lines cannot be cancelled",
+                details={"purchase_order_id": order_id, "status": order.status},
+            )
+        stamp = format_instant(now_utc())
+        store.execute(
+            "UPDATE purchase_order_lines SET cancelled_at = ?, cancel_reason = ? WHERE id = ?",
+            (stamp, reason.strip(), line_id),
+        )
+        store.audit(
+            actor=actor,
+            action="po.line_cancelled",
+            entity="purchase_order",
+            entity_id=order_id,
+            detail={"line_id": line_id, "reason": reason.strip()},
+        )
+        _recompute_status(store, order_id)
+        return get_line(store, line_id)
