@@ -394,3 +394,34 @@ def place_order(store: Store, order_id: int, *, actor: str) -> PurchaseOrder:
             detail={"lines": len(lines)},
         )
         return get_purchase_order(store, order_id)
+
+
+def cancel_order(store: Store, order_id: int, *, actor: str, reason: str) -> PurchaseOrder:
+    """Cancel the unreceived remainder. Already-received stock stays;
+    cancelling a fully received order is a conflict."""
+    actor = require_actor(actor)
+    if not reason.strip():
+        raise ValidationError("cancelling an order requires a reason")
+    with store.transaction():
+        order = get_purchase_order(store, order_id)
+        if order.status == "cancelled":
+            return order
+        if order.status == "received":
+            raise ConflictError(
+                f"purchase order {order_id} is fully received and cannot be cancelled",
+                details={"purchase_order_id": order_id, "status": order.status},
+            )
+        stamp = format_instant(now_utc())
+        store.execute(
+            "UPDATE purchase_orders SET status = 'cancelled', cancelled_at = ?,"
+            " cancel_reason = ?, updated_at = ? WHERE id = ?",
+            (stamp, reason.strip(), stamp, order_id),
+        )
+        store.audit(
+            actor=actor,
+            action="po.cancelled",
+            entity="purchase_order",
+            entity_id=order_id,
+            detail={"reason": reason.strip()},
+        )
+        return get_purchase_order(store, order_id)
