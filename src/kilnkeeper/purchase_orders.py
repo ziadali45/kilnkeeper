@@ -336,7 +336,9 @@ def _recompute_status(store: Store, order_id: int) -> str:
         return order.status
     lines = list_lines(store, order_id)
     live = [line for line in lines if line.cancelled_at is None]
-    if not live:
+    if not live and order.closed_short_at is not None:
+        status = "received"
+    elif not live:
         status = "cancelled"
     elif all(line.received_mg >= line.ordered_mg for line in live):
         status = "received"
@@ -463,3 +465,40 @@ def cancel_line(
         )
         _recompute_status(store, order_id)
         return get_line(store, line_id)
+
+
+def close_short(store: Store, order_id: int, *, actor: str, reason: str) -> PurchaseOrder:
+    """Accept a short delivery as final: remaining lines are cancelled
+    with the reason and the order closes as received (closed_short)."""
+    actor = require_actor(actor)
+    if not reason.strip():
+        raise ValidationError("closing short requires a reason")
+    with store.transaction():
+        order = get_purchase_order(store, order_id)
+        if order.status not in OPEN_STATUSES:
+            raise ConflictError(
+                f"purchase order {order_id} is {order.status}; only open orders can close short",
+                details={"purchase_order_id": order_id, "status": order.status},
+            )
+        stamp = format_instant(now_utc())
+        for line in list_lines(store, order_id):
+            if line.cancelled_at is None and line.received_mg < line.ordered_mg:
+                store.execute(
+                    "UPDATE purchase_order_lines SET cancelled_at = ?,"
+                    " cancel_reason = ? WHERE id = ?",
+                    (stamp, reason.strip(), line.id),
+                )
+        store.execute(
+            "UPDATE purchase_orders SET closed_short_at = ?, close_short_reason = ?,"
+            " updated_at = ? WHERE id = ?",
+            (stamp, reason.strip(), stamp, order_id),
+        )
+        store.audit(
+            actor=actor,
+            action="po.closed_short",
+            entity="purchase_order",
+            entity_id=order_id,
+            detail={"reason": reason.strip()},
+        )
+        _recompute_status(store, order_id)
+        return get_purchase_order(store, order_id)
