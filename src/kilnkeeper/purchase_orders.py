@@ -347,10 +347,19 @@ def _recompute_status(store: Store, order_id: int) -> str:
     else:
         status = "placed"
     if status != order.status:
-        store.execute(
-            "UPDATE purchase_orders SET status = ?, updated_at = ? WHERE id = ?",
-            (status, format_instant(now_utc()), order_id),
-        )
+        stamp = format_instant(now_utc())
+        if status == "cancelled":
+            store.execute(
+                "UPDATE purchase_orders SET status = ?, cancelled_at = ?,"
+                " cancel_reason = COALESCE(cancel_reason, 'all lines cancelled'),"
+                " updated_at = ? WHERE id = ?",
+                (status, stamp, stamp, order_id),
+            )
+        else:
+            store.execute(
+                "UPDATE purchase_orders SET status = ?, updated_at = ? WHERE id = ?",
+                (status, stamp, order_id),
+            )
     return status
 
 
