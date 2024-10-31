@@ -12,9 +12,16 @@ from __future__ import annotations
 import sqlite3
 from dataclasses import dataclass
 
-from kilnkeeper.errors import ConflictError
-from kilnkeeper.purchase_orders import get_purchase_order
+from kilnkeeper.errors import ConflictError, ValidationError, require_actor
+from kilnkeeper.materials import receive_purchase
+from kilnkeeper.purchase_orders import (
+    OPEN_STATUSES,
+    _recompute_status,
+    get_line,
+    get_purchase_order,
+)
 from kilnkeeper.store import Store
+from kilnkeeper.timewin import format_instant, now_utc
 
 
 @dataclass(frozen=True)
@@ -101,3 +108,128 @@ def list_receipts(store: Store, order_id: int) -> list[GoodsReceipt]:
         (order_id,),
     )
     return [get_receipt(store, int(row["id"])) for row in rows]
+
+
+# (line_id, received_mg, actual_cost_cents)
+ReceiptInput = tuple[int, int, int]
+
+
+def _replay(
+    store: Store, order_id: int, request_id: str, inputs: list[ReceiptInput]
+) -> GoodsReceipt | None:
+    row = store.one(
+        "SELECT id, purchase_order_id FROM goods_receipts WHERE request_id = ?",
+        (request_id,),
+    )
+    if row is None:
+        return None
+    existing = get_receipt(store, int(row["id"]))
+    recorded = sorted(
+        (line.purchase_order_line_id, line.received_mg, line.actual_cost_cents)
+        for line in existing.lines
+    )
+    if existing.purchase_order_id != order_id or recorded != sorted(inputs):
+        raise ConflictError(
+            f"request_id {request_id!r} was already used with a different receipt",
+            details={"request_id": request_id, "receipt_id": existing.id},
+        )
+    return existing
+
+
+def receive_goods(
+    store: Store,
+    order_id: int,
+    inputs: list[ReceiptInput],
+    *,
+    actor: str,
+    request_id: str | None = None,
+    allow_over_receipt: bool = False,
+    note: str = "",
+) -> GoodsReceipt:
+    actor = require_actor(actor)
+    if not inputs:
+        raise ValidationError("a receipt needs at least one line")
+    if len({line_id for line_id, _mg, _cost in inputs}) != len(inputs):
+        raise ValidationError("a receipt cannot list the same line twice")
+    for _line_id, received_mg, cost in inputs:
+        if received_mg <= 0:
+            raise ValidationError("received quantity must be positive")
+        if cost < 0:
+            raise ValidationError("actual cost must not be negative")
+    if allow_over_receipt and not note.strip():
+        raise ValidationError("over-receipt requires a note explaining it")
+    if request_id is not None and not request_id.strip():
+        raise ValidationError("request_id must not be blank")
+    with store.transaction():
+        if request_id is not None:
+            replayed = _replay(store, order_id, request_id, inputs)
+            if replayed is not None:
+                return replayed
+        order = get_purchase_order(store, order_id)
+        if order.status not in OPEN_STATUSES:
+            raise ConflictError(
+                f"purchase order {order_id} is {order.status}; only open orders can receive goods",
+                details={"purchase_order_id": order_id, "status": order.status},
+            )
+        planned = []
+        for line_id, received_mg, cost in inputs:
+            line = get_line(store, line_id)
+            if line.purchase_order_id != order_id:
+                raise ValidationError(
+                    f"line {line_id} does not belong to purchase order {order_id}"
+                )
+            if line.cancelled_at is not None:
+                raise ConflictError(
+                    f"line {line_id} is cancelled and cannot receive goods",
+                    details={"line_id": line_id},
+                )
+            over = line.received_mg + received_mg > line.ordered_mg
+            if over and not allow_over_receipt:
+                raise ConflictError(
+                    f"line {line_id}: receiving {received_mg} mg exceeds the"
+                    f" {line.remaining_mg} mg remaining",
+                    details={
+                        "line_id": line_id,
+                        "remaining_mg": line.remaining_mg,
+                        "received_mg": received_mg,
+                    },
+                )
+            planned.append((line, received_mg, cost, over))
+        stamp = format_instant(now_utc())
+        cursor = store.execute(
+            "INSERT INTO goods_receipts (purchase_order_id, request_id, note,"
+            " received_by, received_at) VALUES (?, ?, ?, ?, ?)",
+            (order_id, request_id, note, actor, stamp),
+        )
+        receipt_id = int(cursor.lastrowid or 0)
+        for line, received_mg, cost, over in planned:
+            line_cursor = store.execute(
+                "INSERT INTO goods_receipt_lines (receipt_id, purchase_order_line_id,"
+                " received_mg, actual_cost_cents, over_receipt)"
+                " VALUES (?, ?, ?, ?, ?)",
+                (receipt_id, line.id, received_mg, cost, int(over)),
+            )
+            receipt_line_id = int(line_cursor.lastrowid or 0)
+            movement = receive_purchase(
+                store,
+                line.material_id,
+                amount_mg=received_mg,
+                total_cost_cents=cost,
+                actor=actor,
+                source_type="goods_receipt_line",
+                source_id=receipt_line_id,
+                note=f"purchase order {order_id}",
+            )
+            store.execute(
+                "UPDATE goods_receipt_lines SET stock_movement_id = ? WHERE id = ?",
+                (movement.id, receipt_line_id),
+            )
+        store.audit(
+            actor=actor,
+            action="po.goods_received",
+            entity="purchase_order",
+            entity_id=order_id,
+            detail={"receipt_id": receipt_id, "lines": len(planned)},
+        )
+        _recompute_status(store, order_id)
+        return get_receipt(store, receipt_id)
