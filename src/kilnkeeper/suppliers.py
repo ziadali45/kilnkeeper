@@ -349,3 +349,78 @@ def latest_quote(
         (supplier_id, material_id, day, day),
     )
     return None if row is None else _quote_from_row(row)
+
+
+@dataclass(frozen=True)
+class PricePoint:
+    kind: str  # quote | expected | actual
+    on: str
+    supplier_id: int
+    unit_cost_cents_per_kg: int
+    change_bps: int | None
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "kind": self.kind,
+            "on": self.on,
+            "supplier_id": self.supplier_id,
+            "unit_cost_cents_per_kg": self.unit_cost_cents_per_kg,
+            "change_bps": self.change_bps,
+        }
+
+
+def price_history(
+    store: Store, material_id: int, *, supplier_id: int | None = None
+) -> list[PricePoint]:
+    """Quotes, order expectations and actual receipt costs for one
+    material, oldest first, each with its change vs the previous point
+    of the same kind in basis points."""
+    get_material(store, material_id)
+    points: list[tuple[str, str, int, int]] = []
+    for row in store.all(
+        "SELECT quoted_on AS on_day, supplier_id, unit_cost_cents_per_kg AS unit"
+        " FROM supplier_price_quotes WHERE material_id = ?"
+        " AND (? IS NULL OR supplier_id = ?)",
+        (material_id, supplier_id, supplier_id),
+    ):
+        points.append(("quote", str(row["on_day"]), int(row["supplier_id"]), int(row["unit"])))
+    for row in store.all(
+        "SELECT substr(o.created_at, 1, 10) AS on_day, o.supplier_id,"
+        " l.expected_unit_cost_cents_per_kg AS unit"
+        " FROM purchase_order_lines l JOIN purchase_orders o"
+        "   ON o.id = l.purchase_order_id"
+        " WHERE l.material_id = ? AND l.expected_unit_cost_cents_per_kg IS NOT NULL"
+        " AND (? IS NULL OR o.supplier_id = ?)",
+        (material_id, supplier_id, supplier_id),
+    ):
+        points.append(("expected", str(row["on_day"]), int(row["supplier_id"]), int(row["unit"])))
+    for row in store.all(
+        "SELECT substr(g.received_at, 1, 10) AS on_day, o.supplier_id,"
+        " (r.actual_cost_cents * 1000000 + r.received_mg / 2) / r.received_mg AS unit"
+        " FROM goods_receipt_lines r"
+        " JOIN purchase_order_lines l ON l.id = r.purchase_order_line_id"
+        " JOIN purchase_orders o ON o.id = l.purchase_order_id"
+        " JOIN goods_receipts g ON g.id = r.receipt_id"
+        " WHERE l.material_id = ? AND (? IS NULL OR o.supplier_id = ?)",
+        (material_id, supplier_id, supplier_id),
+    ):
+        points.append(("actual", str(row["on_day"]), int(row["supplier_id"]), int(row["unit"])))
+    points.sort(key=lambda point: (point[1], point[0]))
+    previous: dict[str, int] = {}
+    history: list[PricePoint] = []
+    for kind, on_day, point_supplier, unit in points:
+        before = previous.get(kind)
+        change = None
+        if before:
+            change = round((unit - before) * 10_000 / before)
+        previous[kind] = unit
+        history.append(
+            PricePoint(
+                kind=kind,
+                on=on_day,
+                supplier_id=point_supplier,
+                unit_cost_cents_per_kg=unit,
+                change_bps=change,
+            )
+        )
+    return history
