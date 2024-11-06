@@ -594,3 +594,25 @@ Percentages are one-decimal; a zero denominator renders `null`
 - `kiln service KILN_ID --kind KIND [--notes TEXT] --actor ACTOR` —
   record service; an element change resets derived wear.
 - `kiln service-list KILN_ID` — service history, newest first.
+
+## `supplier`
+
+- `supplier add --name NAME [--contact TEXT] [--email EMAIL]
+  [--phone TEXT] [--lead-time-days N] [--payment-terms-days N]
+  [--notes TEXT] --actor ACTOR` — create a supplier. Names are
+  unique case-insensitively; suppliers are never deleted.
+- `supplier list [--status S]` — suppliers by name.
+- `supplier show ID` — one supplier.
+- `supplier update ID [--name NAME] [--contact TEXT] [--email EMAIL]
+  [--phone TEXT] [--lead-time-days N] [--payment-terms-days N]
+  [--notes TEXT] --actor ACTOR` — update details.
+- `supplier deactivate ID --actor ACTOR` — inactive suppliers take
+  no new orders; existing orders can still receive goods.
+- `supplier reactivate ID --actor ACTOR` — back to active.
+- `supplier quote ID --material ID --price AMOUNT [--min-grams G]
+  [--quoted-on DATE] [--expires-on DATE] [--note TEXT]
+  --actor ACTOR` — append a price quote; `--price` is per kilogram.
+  Quotes are history, never edited.
+- `supplier quotes [--supplier ID] [--material ID]` — quote history.
+- `supplier prices --material ID [--supplier ID]` — quote, expected
+  and actual price points with change in basis points.

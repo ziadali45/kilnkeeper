@@ -29,6 +29,7 @@ from kilnkeeper.cli import (
     member_cmds,
     membership_cmds,
     piece_cmds,
+    purchase_cmds,
     report_cmds,
     resource_cmds,
     series_cmds,
@@ -62,6 +63,7 @@ _COMMAND_MODULES = (
     report_cmds,
     class_cmds,
     shop_cmds,
+    purchase_cmds,
 )
 _SUBCOMMAND_ATTRS = (
     "member_command",
@@ -88,6 +90,9 @@ _SUBCOMMAND_ATTRS = (
     "listing_command",
     "shop_command",
     "kiln_command",
+    "supplier_command",
+    "po_command",
+    "commission_command",
 )
 
 
