@@ -616,3 +616,30 @@ Percentages are one-decimal; a zero denominator renders `null`
 - `supplier quotes [--supplier ID] [--material ID]` — quote history.
 - `supplier prices --material ID [--supplier ID]` — quote, expected
   and actual price points with change in basis points.
+
+## `po`
+
+- `po create --supplier ID [--expected-on DATE] [--notes TEXT]
+  --actor ACTOR` — create a draft purchase order.
+- `po list [--status S] [--supplier ID]` — purchase orders.
+- `po show ID` — order with lines and expected/received totals.
+- `po update ID [--expected-on DATE] [--clear-expected-on]
+  [--notes TEXT] --actor ACTOR` — draft-only header edits.
+- `po add-line ID --material ID --grams G [--price AMOUNT]
+  [--note TEXT] --actor ACTOR` — add a draft line; expected price
+  per kilogram defaults to the supplier's latest quote.
+- `po remove-line ID LINE_ID --actor ACTOR` — remove a draft line.
+- `po place ID --actor ACTOR` — place the order (needs lines, an
+  active supplier and active materials).
+- `po cancel ID --reason TEXT --actor ACTOR` — cancel the
+  unreceived remainder; received stock stays.
+- `po cancel-line ID LINE_ID --reason TEXT --actor ACTOR` — cancel
+  one line's remainder.
+- `po receive ID --line LINE_ID:GRAMS:COST [--line ...]
+  [--request-id ID] [--allow-over-receipt] [--note TEXT]
+  --actor ACTOR` — atomic goods receipt into stock at actual cost.
+  Over-receipt needs the flag and a note; `--request-id` makes
+  retries replay instead of double-receiving.
+- `po close-short ID --reason TEXT --actor ACTOR` — accept a short
+  delivery as final; the order closes as received.
+- `po receipts ID` — goods receipts with their stock movements.
