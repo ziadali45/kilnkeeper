@@ -106,3 +106,69 @@ def open_orders_report(store: Store, *, now: datetime | None = None) -> dict[str
         "orders": orders,
         "overdue_count": sum(1 for order in orders if order["overdue"]),
     }
+
+
+def reorder_report(store: Store, *, now: datetime | None = None) -> dict[str, object]:
+    """Materials at/below reorder threshold, net of stock on order,
+    with the cheapest current quote as the suggested source."""
+    moment = now or now_utc()
+    rows = store.all(
+        "SELECT m.id, m.name, m.reorder_threshold_mg,"
+        " COALESCE(SUM(sm.amount_mg), 0) AS on_hand_mg"
+        " FROM materials m"
+        " LEFT JOIN stock_movements sm ON sm.material_id = m.id"
+        " WHERE m.status = 'active' AND m.reorder_threshold_mg > 0"
+        " GROUP BY m.id"
+        " HAVING on_hand_mg <= m.reorder_threshold_mg"
+        " ORDER BY m.name COLLATE NOCASE, m.id"
+    )
+    materials = []
+    for row in rows:
+        material_id = int(row["id"])
+        pending = store.one(
+            "SELECT COALESCE(SUM(l.ordered_mg - COALESCE(r.received_mg, 0)), 0)"
+            " AS pending_mg FROM purchase_order_lines l"
+            " JOIN purchase_orders o ON o.id = l.purchase_order_id"
+            " LEFT JOIN (SELECT purchase_order_line_id,"
+            "            SUM(received_mg) AS received_mg"
+            "            FROM goods_receipt_lines GROUP BY purchase_order_line_id) r"
+            "   ON r.purchase_order_line_id = l.id"
+            " WHERE l.material_id = ? AND l.cancelled_at IS NULL"
+            "   AND o.status IN ('placed', 'partially_received')"
+            "   AND l.ordered_mg > COALESCE(r.received_mg, 0)",
+            (material_id,),
+        )
+        on_order = int(pending["pending_mg"]) if pending is not None else 0
+        on_hand = int(row["on_hand_mg"])
+        threshold = int(row["reorder_threshold_mg"])
+        quote = store.one(
+            "SELECT q.supplier_id, s.name AS supplier_name,"
+            " q.unit_cost_cents_per_kg FROM supplier_price_quotes q"
+            " JOIN suppliers s ON s.id = q.supplier_id AND s.status = 'active'"
+            " WHERE q.material_id = ? AND q.quoted_on <= ?"
+            "   AND (q.expires_on IS NULL OR q.expires_on >= ?)"
+            " ORDER BY q.unit_cost_cents_per_kg, q.id DESC LIMIT 1",
+            (material_id, moment.date().isoformat(), moment.date().isoformat()),
+        )
+        materials.append(
+            {
+                "material_id": material_id,
+                "material_name": str(row["name"]),
+                "on_hand_mg": on_hand,
+                "reorder_threshold_mg": threshold,
+                "on_order_mg": on_order,
+                "shortfall_mg": max(0, threshold - on_hand - on_order),
+                "suggested_supplier_id": (int(quote["supplier_id"]) if quote is not None else None),
+                "suggested_supplier_name": (
+                    str(quote["supplier_name"]) if quote is not None else None
+                ),
+                "suggested_unit_cost_cents_per_kg": (
+                    int(quote["unit_cost_cents_per_kg"]) if quote is not None else None
+                ),
+            }
+        )
+    return {
+        "report": "reorder",
+        "as_of": format_instant(moment),
+        "materials": materials,
+    }
