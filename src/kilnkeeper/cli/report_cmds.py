@@ -9,6 +9,11 @@ from kilnkeeper.reports.kilns import kilns_report
 from kilnkeeper.reports.members import members_report
 from kilnkeeper.reports.period import parse_period_bound, resolve_period
 from kilnkeeper.reports.pieces import pieces_report
+from kilnkeeper.reports.procurement import (
+    open_orders_report,
+    procurement_report,
+    reorder_report,
+)
 from kilnkeeper.reports.revenue import GROUPINGS, revenue_report
 from kilnkeeper.reports.utilisation import utilisation_report
 from kilnkeeper.resources import KINDS
@@ -50,12 +55,21 @@ def register(sub: SubParsers) -> HandlerMap:
     members.add_argument("--include-inactive", action="store_true")
     members.add_argument("--limit", type=int, default=50)
 
+    procurement = commands.add_parser("procurement", help="supplier spend and variance")
+    _add_period(procurement)
+
+    commands.add_parser("open-orders", help="open purchase orders and overdue flags")
+    commands.add_parser("reorder", help="materials to reorder, net of stock on order")
+
     return {
         ("report", "utilisation"): _utilisation,
         ("report", "revenue"): _revenue,
         ("report", "pieces"): _pieces,
         ("report", "kilns"): _kilns,
         ("report", "members"): _members,
+        ("report", "procurement"): _procurement,
+        ("report", "open-orders"): _open_orders,
+        ("report", "reorder"): _reorder,
     }
 
 
@@ -99,3 +113,15 @@ def _members(store: Store, args: argparse.Namespace) -> object:
         include_inactive=args.include_inactive,
         limit=args.limit,
     )
+
+
+def _procurement(store: Store, args: argparse.Namespace) -> object:
+    return procurement_report(store, resolve_period(args.from_raw, args.to_raw))
+
+
+def _open_orders(store: Store, args: argparse.Namespace) -> object:
+    return open_orders_report(store)
+
+
+def _reorder(store: Store, args: argparse.Namespace) -> object:
+    return reorder_report(store)

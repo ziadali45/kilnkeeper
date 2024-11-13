@@ -472,6 +472,14 @@ Percentages are one-decimal; a zero denominator renders `null`
   minutes, by kind), pieces created/in progress, period charges and
   payments, current balance and last activity; plus the inactive
   list of active members with no activity in the window.
+- `report procurement [--from X] [--to Y]` — actual receipt spend
+  by supplier with expected cost and variance; ad-hoc purchases
+  (no purchase order) reported separately.
+- `report open-orders` — placed/partially-received orders with
+  ordered vs received quantities and overdue flags.
+- `report reorder` — materials at/below their reorder threshold,
+  shortfall net of stock already on order, with the cheapest
+  current quote as suggested source.
 
 ## `instructor`
 
