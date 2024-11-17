@@ -1057,4 +1057,127 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
         )
         """,
     ),
+    # 28: material suppliers and their append-only price quotes.
+    # Quotes are history, never edited: a new price is a new row.
+    (
+        """
+        CREATE TABLE suppliers (
+            id INTEGER PRIMARY KEY,
+            name TEXT NOT NULL CHECK (length(trim(name)) > 0),
+            contact_name TEXT NOT NULL DEFAULT '',
+            email TEXT CHECK (email IS NULL OR email LIKE '%@%.%'),
+            phone TEXT NOT NULL DEFAULT '',
+            lead_time_days INTEGER NOT NULL DEFAULT 0 CHECK (lead_time_days >= 0),
+            payment_terms_days INTEGER NOT NULL DEFAULT 0
+                CHECK (payment_terms_days >= 0),
+            notes TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'active'
+                CHECK (status IN ('active', 'inactive')),
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """,
+        "CREATE UNIQUE INDEX suppliers_name_idx ON suppliers (name COLLATE NOCASE)",
+        "CREATE INDEX suppliers_status_idx ON suppliers (status, name)",
+        """
+        CREATE TABLE supplier_price_quotes (
+            id INTEGER PRIMARY KEY,
+            supplier_id INTEGER NOT NULL REFERENCES suppliers(id),
+            material_id INTEGER NOT NULL REFERENCES materials(id),
+            unit_cost_cents_per_kg INTEGER NOT NULL
+                CHECK (unit_cost_cents_per_kg >= 0),
+            min_quantity_mg INTEGER NOT NULL DEFAULT 0 CHECK (min_quantity_mg >= 0),
+            quoted_on TEXT NOT NULL,
+            expires_on TEXT CHECK (expires_on IS NULL OR expires_on >= quoted_on),
+            note TEXT NOT NULL DEFAULT '',
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        )
+        """,
+        "CREATE INDEX supplier_quotes_lookup_idx"
+        " ON supplier_price_quotes (supplier_id, material_id, quoted_on, id)",
+    ),
+    # 29: purchase order headers. Status is stored but always recomputed
+    # from lines and receipts by the domain; stamps record transitions.
+    (
+        """
+        CREATE TABLE purchase_orders (
+            id INTEGER PRIMARY KEY,
+            supplier_id INTEGER NOT NULL REFERENCES suppliers(id),
+            status TEXT NOT NULL DEFAULT 'draft'
+                CHECK (status IN ('draft', 'placed', 'partially_received',
+                                  'received', 'cancelled')),
+            expected_on TEXT,
+            notes TEXT NOT NULL DEFAULT '',
+            placed_at TEXT,
+            cancelled_at TEXT,
+            cancel_reason TEXT,
+            closed_short_at TEXT,
+            close_short_reason TEXT,
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            CHECK (status != 'cancelled' OR cancelled_at IS NOT NULL),
+            CHECK (closed_short_at IS NULL OR close_short_reason IS NOT NULL)
+        )
+        """,
+        "CREATE INDEX purchase_orders_status_idx ON purchase_orders (status, expected_on, id)",
+        "CREATE INDEX purchase_orders_supplier_idx ON purchase_orders (supplier_id, status, id)",
+    ),
+    # 30: purchase order lines. Received quantity is derived from goods
+    # receipts, never stored, so it cannot drift from the stock ledger.
+    (
+        """
+        CREATE TABLE purchase_order_lines (
+            id INTEGER PRIMARY KEY,
+            purchase_order_id INTEGER NOT NULL REFERENCES purchase_orders(id),
+            material_id INTEGER NOT NULL REFERENCES materials(id),
+            ordered_mg INTEGER NOT NULL CHECK (ordered_mg > 0),
+            expected_unit_cost_cents_per_kg INTEGER
+                CHECK (expected_unit_cost_cents_per_kg IS NULL
+                       OR expected_unit_cost_cents_per_kg >= 0),
+            note TEXT NOT NULL DEFAULT '',
+            cancelled_at TEXT,
+            cancel_reason TEXT,
+            created_at TEXT NOT NULL,
+            CHECK (cancelled_at IS NULL OR cancel_reason IS NOT NULL)
+        )
+        """,
+        "CREATE INDEX po_lines_order_idx ON purchase_order_lines (purchase_order_id, id)",
+        "CREATE INDEX po_lines_material_idx"
+        " ON purchase_order_lines (material_id, purchase_order_id)",
+    ),
+    # 31: goods receipts. Each receipt line posts one sourced stock
+    # movement at actual cost; the movement id is filled in the same
+    # transaction (nullable only to break the insert cycle).
+    (
+        """
+        CREATE TABLE goods_receipts (
+            id INTEGER PRIMARY KEY,
+            purchase_order_id INTEGER NOT NULL REFERENCES purchase_orders(id),
+            request_id TEXT,
+            note TEXT NOT NULL DEFAULT '',
+            received_by TEXT NOT NULL,
+            received_at TEXT NOT NULL
+        )
+        """,
+        "CREATE UNIQUE INDEX goods_receipts_request_idx"
+        " ON goods_receipts (request_id) WHERE request_id IS NOT NULL",
+        "CREATE INDEX goods_receipts_order_idx ON goods_receipts (purchase_order_id, id)",
+        """
+        CREATE TABLE goods_receipt_lines (
+            id INTEGER PRIMARY KEY,
+            receipt_id INTEGER NOT NULL REFERENCES goods_receipts(id),
+            purchase_order_line_id INTEGER NOT NULL
+                REFERENCES purchase_order_lines(id),
+            received_mg INTEGER NOT NULL CHECK (received_mg > 0),
+            actual_cost_cents INTEGER NOT NULL CHECK (actual_cost_cents >= 0),
+            over_receipt INTEGER NOT NULL DEFAULT 0 CHECK (over_receipt IN (0, 1)),
+            stock_movement_id INTEGER REFERENCES stock_movements(id),
+            UNIQUE (receipt_id, purchase_order_line_id)
+        )
+        """,
+        "CREATE INDEX receipt_lines_po_line_idx"
+        " ON goods_receipt_lines (purchase_order_line_id, id)",
+    ),
 )

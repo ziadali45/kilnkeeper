@@ -257,14 +257,17 @@ def stock_movements(
     return [_movement_from_row(row) for row in rows]
 
 
-def record_purchase(
+def _purchase(
     store: Store,
     material_id: int,
     *,
     amount_mg: int,
     total_cost_cents: int,
     actor: str,
-    note: str = "",
+    note: str,
+    source_type: str | None,
+    source_id: int | None,
+    allow_retired: bool,
 ) -> StockMovement:
     actor = require_actor(actor)
     if amount_mg <= 0:
@@ -273,7 +276,7 @@ def record_purchase(
         raise ValidationError("purchase cost must not be negative")
     with store.transaction():
         material = get_material(store, material_id)
-        if material.status != "active":
+        if material.status != "active" and not allow_retired:
             raise ConflictError(f"material {material_id} is retired and cannot be purchased")
         movement = record_movement(
             store,
@@ -282,6 +285,8 @@ def record_purchase(
             amount_mg=amount_mg,
             value_cents=total_cost_cents,
             actor=actor,
+            source_type=source_type,
+            source_id=source_id,
             note=note,
         )
         store.audit(
@@ -292,6 +297,56 @@ def record_purchase(
             detail={"amount_mg": amount_mg, "total_cost_cents": total_cost_cents},
         )
         return movement
+
+
+def record_purchase(
+    store: Store,
+    material_id: int,
+    *,
+    amount_mg: int,
+    total_cost_cents: int,
+    actor: str,
+    note: str = "",
+) -> StockMovement:
+    """Ad-hoc purchase outside a purchase order."""
+    return _purchase(
+        store,
+        material_id,
+        amount_mg=amount_mg,
+        total_cost_cents=total_cost_cents,
+        actor=actor,
+        note=note,
+        source_type=None,
+        source_id=None,
+        allow_retired=False,
+    )
+
+
+def receive_purchase(
+    store: Store,
+    material_id: int,
+    *,
+    amount_mg: int,
+    total_cost_cents: int,
+    actor: str,
+    source_type: str,
+    source_id: int,
+    note: str = "",
+) -> StockMovement:
+    """Sourced purchase from a goods receipt. Retired materials may
+    still be received: the commitment predates retirement. Idempotent
+    on (source_type, source_id, material)."""
+    return _purchase(
+        store,
+        material_id,
+        amount_mg=amount_mg,
+        total_cost_cents=total_cost_cents,
+        actor=actor,
+        note=note,
+        source_type=source_type,
+        source_id=source_id,
+        allow_retired=True,
+    )
 
 
 def consume_material(

@@ -472,6 +472,14 @@ Percentages are one-decimal; a zero denominator renders `null`
   minutes, by kind), pieces created/in progress, period charges and
   payments, current balance and last activity; plus the inactive
   list of active members with no activity in the window.
+- `report procurement [--from X] [--to Y]` — actual receipt spend
+  by supplier with expected cost and variance; ad-hoc purchases
+  (no purchase order) reported separately.
+- `report open-orders` — placed/partially-received orders with
+  ordered vs received quantities and overdue flags.
+- `report reorder` — materials at/below their reorder threshold,
+  shortfall net of stock already on order, with the cheapest
+  current quote as suggested source.
 
 ## `instructor`
 
@@ -594,3 +602,52 @@ Percentages are one-decimal; a zero denominator renders `null`
 - `kiln service KILN_ID --kind KIND [--notes TEXT] --actor ACTOR` —
   record service; an element change resets derived wear.
 - `kiln service-list KILN_ID` — service history, newest first.
+
+## `supplier`
+
+- `supplier add --name NAME [--contact TEXT] [--email EMAIL]
+  [--phone TEXT] [--lead-time-days N] [--payment-terms-days N]
+  [--notes TEXT] --actor ACTOR` — create a supplier. Names are
+  unique case-insensitively; suppliers are never deleted.
+- `supplier list [--status S]` — suppliers by name.
+- `supplier show ID` — one supplier.
+- `supplier update ID [--name NAME] [--contact TEXT] [--email EMAIL]
+  [--phone TEXT] [--lead-time-days N] [--payment-terms-days N]
+  [--notes TEXT] --actor ACTOR` — update details.
+- `supplier deactivate ID --actor ACTOR` — inactive suppliers take
+  no new orders; existing orders can still receive goods.
+- `supplier reactivate ID --actor ACTOR` — back to active.
+- `supplier quote ID --material ID --price AMOUNT [--min-grams G]
+  [--quoted-on DATE] [--expires-on DATE] [--note TEXT]
+  --actor ACTOR` — append a price quote; `--price` is per kilogram.
+  Quotes are history, never edited.
+- `supplier quotes [--supplier ID] [--material ID]` — quote history.
+- `supplier prices --material ID [--supplier ID]` — quote, expected
+  and actual price points with change in basis points.
+
+## `po`
+
+- `po create --supplier ID [--expected-on DATE] [--notes TEXT]
+  --actor ACTOR` — create a draft purchase order.
+- `po list [--status S] [--supplier ID]` — purchase orders.
+- `po show ID` — order with lines and expected/received totals.
+- `po update ID [--expected-on DATE] [--clear-expected-on]
+  [--notes TEXT] --actor ACTOR` — draft-only header edits.
+- `po add-line ID --material ID --grams G [--price AMOUNT]
+  [--note TEXT] --actor ACTOR` — add a draft line; expected price
+  per kilogram defaults to the supplier's latest quote.
+- `po remove-line ID LINE_ID --actor ACTOR` — remove a draft line.
+- `po place ID --actor ACTOR` — place the order (needs lines, an
+  active supplier and active materials).
+- `po cancel ID --reason TEXT --actor ACTOR` — cancel the
+  unreceived remainder; received stock stays.
+- `po cancel-line ID LINE_ID --reason TEXT --actor ACTOR` — cancel
+  one line's remainder.
+- `po receive ID --line LINE_ID:GRAMS:COST [--line ...]
+  [--request-id ID] [--allow-over-receipt] [--note TEXT]
+  --actor ACTOR` — atomic goods receipt into stock at actual cost.
+  Over-receipt needs the flag and a note; `--request-id` makes
+  retries replay instead of double-receiving.
+- `po close-short ID --reason TEXT --actor ACTOR` — accept a short
+  delivery as final; the order closes as received.
+- `po receipts ID` — goods receipts with their stock movements.

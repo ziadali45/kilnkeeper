@@ -258,6 +258,49 @@ def _kiln_maintenance(store: Store) -> Check:
     return Check("kiln_maintenance", "ok", "no kiln overdue for element service")
 
 
+def _purchase_orders(store: Store, today: str, stale_before: str) -> list[Check]:
+    overdue = _example_ids(
+        store,
+        "SELECT id FROM purchase_orders WHERE status IN ('placed', 'partially_received')"
+        " AND expected_on IS NOT NULL AND expected_on < ? ORDER BY id",
+        (today,),
+    )
+    stale_drafts = _example_ids(
+        store,
+        "SELECT id FROM purchase_orders WHERE status = 'draft' AND created_at < ? ORDER BY id",
+        (stale_before,),
+    )
+    orphan_lines = _count(
+        store,
+        "SELECT COUNT(*) FROM goods_receipt_lines WHERE stock_movement_id IS NULL",
+    )
+    checks = []
+    checks.append(
+        Check(
+            "overdue_purchase_orders",
+            "warn" if overdue else "ok",
+            f"overdue purchase orders: {overdue}" if overdue else "none overdue",
+        )
+    )
+    checks.append(
+        Check(
+            "stale_draft_orders",
+            "warn" if stale_drafts else "ok",
+            f"stale draft purchase orders: {stale_drafts}" if stale_drafts else "none stale",
+        )
+    )
+    checks.append(
+        Check(
+            "receipt_stock_links",
+            "fail" if orphan_lines else "ok",
+            f"{orphan_lines} receipt line(s) without a stock movement"
+            if orphan_lines
+            else "every receipt line posts stock",
+        )
+    )
+    return checks
+
+
 def run_doctor(
     store: Store, *, stale_days: int = 30, now: datetime | None = None
 ) -> dict[str, object]:
@@ -276,6 +319,11 @@ def run_doctor(
         _balances(store),
         _audit(store),
         _kiln_maintenance(store),
+        *_purchase_orders(
+            store,
+            moment.date().isoformat(),
+            format_instant(moment - timedelta(days=stale_days)),
+        ),
     ]
     failed = sum(1 for check in checks if check.status == "fail")
     warned = sum(1 for check in checks if check.status == "warn")

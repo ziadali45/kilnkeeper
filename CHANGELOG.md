@@ -6,6 +6,18 @@ source of truth and packaging reads it from there.
 
 ## Unreleased
 
+## 0.17.0 — 2026-12-27
+
+- Procurement: suppliers (deactivate, never delete) with append-only
+  price quotes in cents per kilogram; purchase orders
+  draft → placed → partially_received → received/cancelled with
+  quote-snapshot expected costs, line/order cancellation and
+  close-short; atomic multi-line goods receiving into the stock
+  ledger at actual cost with over-receipt guards and request-id
+  replay; price history (quote/expected/actual, change in bps);
+  procurement, open-orders and reorder reports; doctor checks for
+  overdue orders, stale drafts and receipt stock links.
+
 ## 0.16.2 — 2026-12-27
 
 - Audit fixes: withdrawal refunds net of session-cancel refunds (no
