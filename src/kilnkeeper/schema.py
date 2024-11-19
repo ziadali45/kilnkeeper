@@ -1180,4 +1180,38 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
         "CREATE INDEX receipt_lines_po_line_idx"
         " ON goods_receipt_lines (purchase_order_line_id, id)",
     ),
+    # 32: widen charge kinds for commissions (same rebuild as 8/18).
+    (
+        """
+        CREATE TABLE charges_new (
+            id INTEGER PRIMARY KEY,
+            member_id INTEGER NOT NULL REFERENCES members(id),
+            kind TEXT NOT NULL CHECK (kind IN (
+                'booking', 'cancellation', 'firing', 'manual', 'adjustment',
+                'membership', 'glaze', 'class', 'shop', 'commission'
+            )),
+            amount_cents INTEGER NOT NULL CHECK (amount_cents != 0),
+            description TEXT NOT NULL CHECK (length(trim(description)) > 0),
+            source_type TEXT,
+            source_id INTEGER,
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            voided_at TEXT,
+            voided_by TEXT,
+            void_reason TEXT,
+            CHECK ((source_type IS NULL) = (source_id IS NULL))
+        )
+        """,
+        "INSERT INTO charges_new (id, member_id, kind, amount_cents, description,"
+        " source_type, source_id, created_by, created_at, voided_at, voided_by,"
+        " void_reason) SELECT id, member_id, kind, amount_cents, description,"
+        " source_type, source_id, created_by, created_at, voided_at, voided_by,"
+        " void_reason FROM charges",
+        "DROP TABLE charges",
+        "ALTER TABLE charges_new RENAME TO charges",
+        "CREATE UNIQUE INDEX charges_source_idx ON charges (source_type, source_id, kind)"
+        " WHERE source_type IS NOT NULL",
+        "CREATE INDEX charges_member_idx ON charges (member_id, created_at, id)",
+        "CREATE INDEX charges_created_kind_idx ON charges (created_at, kind)",
+    ),
 )

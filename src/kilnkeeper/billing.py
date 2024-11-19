@@ -41,6 +41,7 @@ CHARGE_KINDS = (
     "glaze",
     "class",
     "shop",
+    "commission",
 )
 PAYMENT_METHODS = ("cash", "card", "transfer", "other")
 
