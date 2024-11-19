@@ -1214,4 +1214,51 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
         "CREATE INDEX charges_member_idx ON charges (member_id, created_at, id)",
         "CREATE INDEX charges_created_kind_idx ON charges (created_at, kind)",
     ),
+    # 33: custom commissions. Terms snapshot at creation; money moves
+    # through billing charges/payments with link tables (migration 35).
+    (
+        """
+        CREATE TABLE commissions (
+            id INTEGER PRIMARY KEY,
+            client_member_id INTEGER NOT NULL REFERENCES members(id),
+            maker_member_id INTEGER REFERENCES members(id),
+            title TEXT NOT NULL CHECK (length(trim(title)) > 0),
+            description TEXT NOT NULL DEFAULT '',
+            quantity INTEGER NOT NULL DEFAULT 1 CHECK (quantity >= 1),
+            status TEXT NOT NULL DEFAULT 'quoted'
+                CHECK (status IN ('quoted', 'accepted', 'in_progress', 'ready',
+                                  'delivered', 'cancelled')),
+            total_price_cents INTEGER NOT NULL CHECK (total_price_cents > 0),
+            deposit_percent INTEGER NOT NULL DEFAULT 50
+                CHECK (deposit_percent BETWEEN 0 AND 100),
+            deposit_due_cents INTEGER NOT NULL CHECK (deposit_due_cents >= 0),
+            nonrefundable_deposit_percent INTEGER NOT NULL DEFAULT 0
+                CHECK (nonrefundable_deposit_percent BETWEEN 0 AND 100),
+            cancellation_fee_percent INTEGER NOT NULL DEFAULT 0
+                CHECK (cancellation_fee_percent BETWEEN 0 AND 100),
+            cancellation_terms TEXT NOT NULL DEFAULT '',
+            due_on TEXT,
+            clay_body TEXT NOT NULL DEFAULT '',
+            glaze_notes TEXT NOT NULL DEFAULT '',
+            notes TEXT NOT NULL DEFAULT '',
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            accepted_at TEXT,
+            deposit_waived_at TEXT,
+            deposit_waiver_reason TEXT,
+            ready_at TEXT,
+            delivered_at TEXT,
+            delivery_note TEXT,
+            cancelled_at TEXT,
+            cancel_reason TEXT,
+            piece_disposition TEXT
+                CHECK (piece_disposition IN ('returned_as_is', 'studio_keeps',
+                                             'discard', 'client_abandons')),
+            CHECK (deposit_due_cents <= total_price_cents)
+        )
+        """,
+        "CREATE INDEX commissions_status_idx ON commissions (status, due_on, id)",
+        "CREATE INDEX commissions_client_idx ON commissions (client_member_id, status, id)",
+    ),
 )
