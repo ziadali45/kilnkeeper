@@ -1261,4 +1261,40 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
         "CREATE INDEX commissions_status_idx ON commissions (status, due_on, id)",
         "CREATE INDEX commissions_client_idx ON commissions (client_member_id, status, id)",
     ),
+    # 34: commission milestones and piece links.
+    (
+        """
+        CREATE TABLE commission_milestones (
+            id INTEGER PRIMARY KEY,
+            commission_id INTEGER NOT NULL REFERENCES commissions(id),
+            sequence INTEGER NOT NULL CHECK (sequence >= 1),
+            name TEXT NOT NULL CHECK (length(trim(name)) > 0),
+            amount_cents INTEGER NOT NULL DEFAULT 0 CHECK (amount_cents >= 0),
+            due_on TEXT,
+            status TEXT NOT NULL DEFAULT 'pending'
+                CHECK (status IN ('pending', 'done', 'waived')),
+            completed_at TEXT,
+            note TEXT NOT NULL DEFAULT '',
+            charge_id INTEGER UNIQUE REFERENCES charges(id),
+            UNIQUE (commission_id, sequence)
+        )
+        """,
+        "CREATE INDEX commission_milestones_idx ON commission_milestones (commission_id, sequence)",
+        """
+        CREATE TABLE commission_pieces (
+            id INTEGER PRIMARY KEY,
+            commission_id INTEGER NOT NULL REFERENCES commissions(id),
+            piece_id INTEGER NOT NULL REFERENCES pieces(id),
+            role TEXT NOT NULL DEFAULT 'primary'
+                CHECK (role IN ('primary', 'replacement', 'extra')),
+            linked_by TEXT NOT NULL,
+            linked_at TEXT NOT NULL,
+            unlinked_at TEXT,
+            unlink_reason TEXT
+        )
+        """,
+        "CREATE UNIQUE INDEX commission_pieces_active_idx"
+        " ON commission_pieces (piece_id) WHERE unlinked_at IS NULL",
+        "CREATE INDEX commission_pieces_commission_idx ON commission_pieces (commission_id, id)",
+    ),
 )
