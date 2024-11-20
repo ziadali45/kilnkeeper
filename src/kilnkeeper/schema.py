@@ -1297,4 +1297,35 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
         " ON commission_pieces (piece_id) WHERE unlinked_at IS NULL",
         "CREATE INDEX commission_pieces_commission_idx ON commission_pieces (commission_id, id)",
     ),
+    # 35: commission payment links and cancellation refunds. Payments
+    # carry no source identity in billing, so links are explicit.
+    (
+        """
+        CREATE TABLE commission_payment_links (
+            id INTEGER PRIMARY KEY,
+            commission_id INTEGER NOT NULL REFERENCES commissions(id),
+            payment_id INTEGER NOT NULL UNIQUE REFERENCES payments(id),
+            role TEXT NOT NULL
+                CHECK (role IN ('deposit', 'installment', 'final', 'other')),
+            linked_by TEXT NOT NULL,
+            linked_at TEXT NOT NULL
+        )
+        """,
+        "CREATE INDEX commission_payment_links_idx ON commission_payment_links (commission_id, id)",
+        """
+        CREATE TABLE commission_refunds (
+            id INTEGER PRIMARY KEY,
+            commission_id INTEGER NOT NULL UNIQUE REFERENCES commissions(id),
+            amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
+            adjustment_charge_id INTEGER REFERENCES charges(id),
+            reason TEXT NOT NULL DEFAULT '',
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            paid_out_at TEXT,
+            paid_out_method TEXT
+                CHECK (paid_out_method IN ('cash', 'card', 'transfer', 'other')),
+            paid_out_reference TEXT NOT NULL DEFAULT ''
+        )
+        """,
+    ),
 )
