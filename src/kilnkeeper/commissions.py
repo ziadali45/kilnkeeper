@@ -12,8 +12,12 @@ from __future__ import annotations
 import sqlite3
 from dataclasses import dataclass
 
+from kilnkeeper.errors import ConflictError, ValidationError, require_actor
+from kilnkeeper.members import get_member
+from kilnkeeper.money import apply_percent
 from kilnkeeper.query import get_or_404
 from kilnkeeper.store import Store
+from kilnkeeper.timewin import format_instant, now_utc
 
 STATUSES = ("quoted", "accepted", "in_progress", "ready", "delivered", "cancelled")
 OPEN_STATUSES = ("quoted", "accepted", "in_progress", "ready")
@@ -107,3 +111,87 @@ def _from_row(row: sqlite3.Row) -> Commission:
 
 def get_commission(store: Store, commission_id: int) -> Commission:
     return _from_row(get_or_404(store, "commission", commission_id))
+
+
+def _check_percent(name: str, value: int) -> None:
+    if not 0 <= value <= 100:
+        raise ValidationError(f"{name} must be between 0 and 100, got {value}")
+
+
+def create_commission(
+    store: Store,
+    client_member_id: int,
+    *,
+    title: str,
+    total_price_cents: int,
+    actor: str,
+    maker_member_id: int | None = None,
+    description: str = "",
+    quantity: int = 1,
+    deposit_percent: int = 50,
+    nonrefundable_deposit_percent: int = 0,
+    cancellation_fee_percent: int = 0,
+    cancellation_terms: str = "",
+    due_on: str | None = None,
+    clay_body: str = "",
+    glaze_notes: str = "",
+    notes: str = "",
+) -> Commission:
+    actor = require_actor(actor)
+    cleaned_title = " ".join(title.split())
+    if not cleaned_title:
+        raise ValidationError("commission title must not be blank")
+    if total_price_cents <= 0:
+        raise ValidationError("total price must be positive")
+    if quantity < 1:
+        raise ValidationError("quantity must be at least 1")
+    _check_percent("deposit_percent", deposit_percent)
+    _check_percent("nonrefundable_deposit_percent", nonrefundable_deposit_percent)
+    _check_percent("cancellation_fee_percent", cancellation_fee_percent)
+    stamp = format_instant(now_utc())
+    with store.transaction():
+        client = get_member(store, client_member_id)
+        if client.status == "left":
+            raise ConflictError(
+                f"member {client_member_id} has left and cannot commission work",
+                details={"member_id": client_member_id, "status": client.status},
+            )
+        if maker_member_id is not None:
+            get_member(store, maker_member_id)
+        cursor = store.execute(
+            "INSERT INTO commissions (client_member_id, maker_member_id, title,"
+            " description, quantity, status, total_price_cents, deposit_percent,"
+            " deposit_due_cents, nonrefundable_deposit_percent,"
+            " cancellation_fee_percent, cancellation_terms, due_on, clay_body,"
+            " glaze_notes, notes, created_by, created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, 'quoted', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                client_member_id,
+                maker_member_id,
+                cleaned_title,
+                description,
+                quantity,
+                total_price_cents,
+                deposit_percent,
+                apply_percent(total_price_cents, deposit_percent),
+                nonrefundable_deposit_percent,
+                cancellation_fee_percent,
+                cancellation_terms,
+                due_on,
+                clay_body,
+                glaze_notes,
+                notes,
+                actor,
+                stamp,
+                stamp,
+            ),
+        )
+        commission_id = int(cursor.lastrowid or 0)
+        store.audit(
+            actor=actor,
+            action="commission.created",
+            entity="commission",
+            entity_id=commission_id,
+            detail={"client_member_id": client_member_id, "title": cleaned_title},
+        )
+        return get_commission(store, commission_id)
