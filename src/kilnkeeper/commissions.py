@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from kilnkeeper.errors import ConflictError, ValidationError, require_actor
 from kilnkeeper.members import get_member
 from kilnkeeper.money import apply_percent
-from kilnkeeper.query import get_or_404
+from kilnkeeper.query import ClauseBuilder, get_or_404, page_clause
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import format_instant, now_utc
 
@@ -195,3 +195,23 @@ def create_commission(
             detail={"client_member_id": client_member_id, "title": cleaned_title},
         )
         return get_commission(store, commission_id)
+
+
+def list_commissions(
+    store: Store,
+    *,
+    status: str | None = None,
+    client_member_id: int | None = None,
+    maker_member_id: int | None = None,
+    limit: int | None = None,
+    offset: int = 0,
+) -> list[Commission]:
+    builder = ClauseBuilder().choice("status", status, STATUSES)
+    builder = builder.eq("client_member_id", client_member_id)
+    builder = builder.eq("maker_member_id", maker_member_id)
+    page, page_params = page_clause(limit, offset)
+    rows = store.all(
+        f"SELECT * FROM commissions{builder.where()} ORDER BY id DESC{page}",
+        [*builder.params, *page_params],
+    )
+    return [_from_row(row) for row in rows]
