@@ -215,3 +215,71 @@ def list_commissions(
         [*builder.params, *page_params],
     )
     return [_from_row(row) for row in rows]
+
+
+def update_commission(
+    store: Store,
+    commission_id: int,
+    *,
+    actor: str,
+    title: str | None = None,
+    total_price_cents: int | None = None,
+    deposit_percent: int | None = None,
+    due_on: str | None = None,
+    clear_due_on: bool = False,
+    maker_member_id: int | None = None,
+    notes: str | None = None,
+    glaze_notes: str | None = None,
+) -> Commission:
+    """Price/terms editable while quoted only; after acceptance only
+    due date, maker and notes may change."""
+    actor = require_actor(actor)
+    with store.transaction():
+        current = get_commission(store, commission_id)
+        quoted = current.status == "quoted"
+        if not quoted and (
+            title is not None or total_price_cents is not None or deposit_percent is not None
+        ):
+            raise ConflictError(
+                f"commission {commission_id} is {current.status};"
+                " price and terms are frozen at acceptance",
+                details={"commission_id": commission_id, "status": current.status},
+            )
+        if current.status in ("delivered", "cancelled"):
+            raise ConflictError(
+                f"commission {commission_id} is {current.status} and cannot be edited",
+                details={"commission_id": commission_id, "status": current.status},
+            )
+        total = current.total_price_cents if total_price_cents is None else total_price_cents
+        if total <= 0:
+            raise ValidationError("total price must be positive")
+        percent = current.deposit_percent if deposit_percent is None else deposit_percent
+        _check_percent("deposit_percent", percent)
+        if maker_member_id is not None:
+            get_member(store, maker_member_id)
+        store.execute(
+            "UPDATE commissions SET title = ?, total_price_cents = ?,"
+            " deposit_percent = ?, deposit_due_cents = ?, due_on = ?,"
+            " maker_member_id = ?, notes = ?, glaze_notes = ?, updated_at = ?"
+            " WHERE id = ?",
+            (
+                current.title if title is None else " ".join(title.split()),
+                total,
+                percent,
+                apply_percent(total, percent),
+                None if clear_due_on else (current.due_on if due_on is None else due_on),
+                current.maker_member_id if maker_member_id is None else maker_member_id,
+                current.notes if notes is None else notes,
+                current.glaze_notes if glaze_notes is None else glaze_notes,
+                format_instant(now_utc()),
+                commission_id,
+            ),
+        )
+        store.audit(
+            actor=actor,
+            action="commission.updated",
+            entity="commission",
+            entity_id=commission_id,
+            detail={},
+        )
+        return get_commission(store, commission_id)
