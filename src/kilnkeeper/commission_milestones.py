@@ -11,7 +11,7 @@ import sqlite3
 from dataclasses import dataclass
 
 from kilnkeeper.commissions import get_commission
-from kilnkeeper.errors import NotFoundError
+from kilnkeeper.errors import ConflictError, NotFoundError, ValidationError, require_actor
 from kilnkeeper.store import Store
 
 STATUSES = ("pending", "done", "waived")
@@ -74,3 +74,70 @@ def get_milestone(store: Store, milestone_id: int) -> Milestone:
             details={"milestone_id": milestone_id},
         )
     return _from_row(row)
+
+
+def milestone_total_cents(store: Store, commission_id: int) -> int:
+    row = store.one(
+        "SELECT COALESCE(SUM(amount_cents), 0) AS total"
+        " FROM commission_milestones WHERE commission_id = ? AND status != 'waived'",
+        (commission_id,),
+    )
+    return int(row["total"]) if row is not None else 0
+
+
+def add_milestone(
+    store: Store,
+    commission_id: int,
+    *,
+    name: str,
+    actor: str,
+    amount_cents: int = 0,
+    due_on: str | None = None,
+    note: str = "",
+) -> Milestone:
+    actor = require_actor(actor)
+    cleaned = " ".join(name.split())
+    if not cleaned:
+        raise ValidationError("milestone name must not be blank")
+    if amount_cents < 0:
+        raise ValidationError("milestone amount must not be negative")
+    with store.transaction():
+        commission = get_commission(store, commission_id)
+        if commission.status not in ("quoted", "accepted", "in_progress"):
+            raise ConflictError(
+                f"commission {commission_id} is {commission.status};"
+                " milestones can no longer be added",
+                details={"commission_id": commission_id, "status": commission.status},
+            )
+        headroom = (
+            commission.total_price_cents
+            - commission.deposit_due_cents
+            - milestone_total_cents(store, commission_id)
+        )
+        if amount_cents > headroom:
+            raise ConflictError(
+                f"milestone amount {amount_cents} exceeds the {headroom} cents"
+                " left after deposit and earlier milestones",
+                details={"commission_id": commission_id, "headroom_cents": headroom},
+            )
+        row = store.one(
+            "SELECT COALESCE(MAX(sequence), 0) AS top FROM commission_milestones"
+            " WHERE commission_id = ?",
+            (commission_id,),
+        )
+        sequence = (int(row["top"]) if row is not None else 0) + 1
+        cursor = store.execute(
+            "INSERT INTO commission_milestones (commission_id, sequence, name,"
+            " amount_cents, due_on, status, note)"
+            " VALUES (?, ?, ?, ?, ?, 'pending', ?)",
+            (commission_id, sequence, cleaned, amount_cents, due_on, note),
+        )
+        milestone_id = int(cursor.lastrowid or 0)
+        store.audit(
+            actor=actor,
+            action="commission.milestone_added",
+            entity="commission",
+            entity_id=commission_id,
+            detail={"milestone_id": milestone_id, "amount_cents": amount_cents},
+        )
+        return get_milestone(store, milestone_id)
