@@ -12,6 +12,7 @@ from __future__ import annotations
 import sqlite3
 from dataclasses import dataclass
 
+from kilnkeeper.billing import create_charge
 from kilnkeeper.errors import ConflictError, ValidationError, require_actor
 from kilnkeeper.members import get_member
 from kilnkeeper.money import apply_percent
@@ -281,5 +282,54 @@ def update_commission(
             entity="commission",
             entity_id=commission_id,
             detail={},
+        )
+        return get_commission(store, commission_id)
+
+
+def accept_commission(store: Store, commission_id: int, *, actor: str) -> Commission:
+    """Accept a quote: terms freeze and the deposit is charged."""
+    actor = require_actor(actor)
+    with store.transaction():
+        commission = get_commission(store, commission_id)
+        if commission.status != "quoted":
+            raise ConflictError(
+                f"commission {commission_id} is {commission.status};"
+                " only quoted commissions can be accepted",
+                details={"commission_id": commission_id, "status": commission.status},
+            )
+        row = store.one(
+            "SELECT COALESCE(SUM(amount_cents), 0) AS total"
+            " FROM commission_milestones WHERE commission_id = ? AND status != 'waived'",
+            (commission_id,),
+        )
+        milestones = int(row["total"]) if row is not None else 0
+        if milestones > commission.total_price_cents - commission.deposit_due_cents:
+            raise ConflictError(
+                "milestones plus deposit exceed the total price",
+                details={"commission_id": commission_id, "milestones_cents": milestones},
+            )
+        stamp = format_instant(now_utc())
+        store.execute(
+            "UPDATE commissions SET status = 'accepted', accepted_at = ?,"
+            " updated_at = ? WHERE id = ?",
+            (stamp, stamp, commission_id),
+        )
+        if commission.deposit_due_cents > 0:
+            create_charge(
+                store,
+                member_id=commission.client_member_id,
+                kind="commission",
+                amount_cents=commission.deposit_due_cents,
+                description=f"Commission deposit: {commission.title}",
+                actor=actor,
+                source_type="commission",
+                source_id=commission_id,
+            )
+        store.audit(
+            actor=actor,
+            action="commission.accepted",
+            entity="commission",
+            entity_id=commission_id,
+            detail={"deposit_due_cents": commission.deposit_due_cents},
         )
         return get_commission(store, commission_id)
