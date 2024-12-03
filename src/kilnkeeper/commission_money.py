@@ -10,8 +10,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from kilnkeeper.billing import Payment, record_payment
 from kilnkeeper.commissions import get_commission
+from kilnkeeper.errors import ConflictError, ValidationError, require_actor
 from kilnkeeper.store import Store
+from kilnkeeper.timewin import format_instant, now_utc
 
 
 @dataclass(frozen=True)
@@ -93,3 +96,69 @@ def commission_money(store: Store, commission_id: int) -> CommissionMoney:
         paid_cents=paid,
         refund_due_unpaid_cents=refund_unpaid,
     )
+
+
+def pay_commission(
+    store: Store,
+    commission_id: int,
+    *,
+    amount_cents: int,
+    actor: str,
+    method: str = "cash",
+    reference: str = "",
+    role: str | None = None,
+) -> Payment:
+    """Record a client payment linked to the commission. Role is
+    derived: deposit until the deposit is covered, then installment,
+    final when it settles the total."""
+    actor = require_actor(actor)
+    if amount_cents <= 0:
+        raise ValidationError("a payment must be greater than zero")
+    if role is not None and role not in ("deposit", "installment", "final", "other"):
+        raise ValidationError(f"unknown payment role: {role!r}")
+    with store.transaction():
+        commission = get_commission(store, commission_id)
+        if commission.status in ("quoted", "cancelled"):
+            raise ConflictError(
+                f"commission {commission_id} is {commission.status};"
+                " payments need an accepted commission",
+                details={"commission_id": commission_id, "status": commission.status},
+            )
+        money = commission_money(store, commission_id)
+        if money.paid_cents + amount_cents > commission.total_price_cents:
+            raise ConflictError(
+                "payment would exceed the commission total",
+                details={
+                    "commission_id": commission_id,
+                    "paid_cents": money.paid_cents,
+                    "total_price_cents": commission.total_price_cents,
+                },
+            )
+        if role is None:
+            if money.deposit_paid_cents < commission.deposit_due_cents:
+                role = "deposit"
+            elif money.paid_cents + amount_cents >= commission.total_price_cents:
+                role = "final"
+            else:
+                role = "installment"
+        payment = record_payment(
+            store,
+            member_id=commission.client_member_id,
+            amount_cents=amount_cents,
+            actor=actor,
+            method=method,
+            reference=reference,
+        )
+        store.execute(
+            "INSERT INTO commission_payment_links (commission_id, payment_id, role,"
+            " linked_by, linked_at) VALUES (?, ?, ?, ?, ?)",
+            (commission_id, payment.id, role, actor, format_instant(now_utc())),
+        )
+        store.audit(
+            actor=actor,
+            action="commission.payment",
+            entity="commission",
+            entity_id=commission_id,
+            detail={"payment_id": payment.id, "amount_cents": amount_cents, "role": role},
+        )
+        return payment
