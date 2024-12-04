@@ -333,3 +333,61 @@ def accept_commission(store: Store, commission_id: int, *, actor: str) -> Commis
             detail={"deposit_due_cents": commission.deposit_due_cents},
         )
         return get_commission(store, commission_id)
+
+
+def start_commission(
+    store: Store,
+    commission_id: int,
+    *,
+    actor: str,
+    waive_deposit: bool = False,
+    waiver_reason: str = "",
+) -> Commission:
+    """Start work: deposit must be paid, or explicitly waived."""
+    actor = require_actor(actor)
+    if waive_deposit and not waiver_reason.strip():
+        raise ValidationError("waiving the deposit requires a reason")
+    with store.transaction():
+        commission = get_commission(store, commission_id)
+        if commission.status != "accepted":
+            raise ConflictError(
+                f"commission {commission_id} is {commission.status};"
+                " only accepted commissions can start",
+                details={"commission_id": commission_id, "status": commission.status},
+            )
+        row = store.one(
+            "SELECT COALESCE(SUM(p.amount_cents), 0) AS total"
+            " FROM commission_payment_links l JOIN payments p ON p.id = l.payment_id"
+            " WHERE l.commission_id = ? AND l.role = 'deposit'"
+            " AND p.voided_at IS NULL",
+            (commission_id,),
+        )
+        deposit_paid = int(row["total"]) if row is not None else 0
+        stamp = format_instant(now_utc())
+        if deposit_paid < commission.deposit_due_cents:
+            if not waive_deposit:
+                raise ConflictError(
+                    "deposit is not paid in full; work cannot start",
+                    details={
+                        "commission_id": commission_id,
+                        "deposit_due_cents": commission.deposit_due_cents,
+                        "deposit_paid_cents": deposit_paid,
+                    },
+                )
+            store.execute(
+                "UPDATE commissions SET deposit_waived_at = ?,"
+                " deposit_waiver_reason = ? WHERE id = ?",
+                (stamp, waiver_reason.strip(), commission_id),
+            )
+        store.execute(
+            "UPDATE commissions SET status = 'in_progress', updated_at = ? WHERE id = ?",
+            (stamp, commission_id),
+        )
+        store.audit(
+            actor=actor,
+            action="commission.started",
+            entity="commission",
+            entity_id=commission_id,
+            detail={"deposit_waived": waive_deposit},
+        )
+        return get_commission(store, commission_id)
