@@ -10,9 +10,11 @@ from __future__ import annotations
 import sqlite3
 from dataclasses import dataclass
 
+from kilnkeeper.billing import create_charge
 from kilnkeeper.commissions import get_commission
 from kilnkeeper.errors import ConflictError, NotFoundError, ValidationError, require_actor
 from kilnkeeper.store import Store
+from kilnkeeper.timewin import format_instant, now_utc
 
 STATUSES = ("pending", "done", "waived")
 
@@ -139,5 +141,93 @@ def add_milestone(
             entity="commission",
             entity_id=commission_id,
             detail={"milestone_id": milestone_id, "amount_cents": amount_cents},
+        )
+        return get_milestone(store, milestone_id)
+
+
+def complete_milestone(
+    store: Store, commission_id: int, milestone_id: int, *, actor: str
+) -> Milestone:
+    """Complete a milestone and charge its amount (zero = no charge)."""
+    actor = require_actor(actor)
+    with store.transaction():
+        commission = get_commission(store, commission_id)
+        milestone = get_milestone(store, milestone_id)
+        if milestone.commission_id != commission_id:
+            raise NotFoundError(
+                f"milestone {milestone_id} does not belong to commission {commission_id}",
+                details={"milestone_id": milestone_id, "commission_id": commission_id},
+            )
+        if milestone.status == "done":
+            return milestone
+        if milestone.status == "waived":
+            raise ConflictError(
+                f"milestone {milestone_id} was waived and cannot be completed",
+                details={"milestone_id": milestone_id},
+            )
+        if commission.status not in ("accepted", "in_progress"):
+            raise ConflictError(
+                f"commission {commission_id} is {commission.status};"
+                " milestones complete only on accepted work",
+                details={"commission_id": commission_id, "status": commission.status},
+            )
+        charge_id = None
+        if milestone.amount_cents > 0:
+            charge = create_charge(
+                store,
+                member_id=commission.client_member_id,
+                kind="commission",
+                amount_cents=milestone.amount_cents,
+                description=f"Commission milestone: {milestone.name}",
+                actor=actor,
+                source_type="commission_milestone",
+                source_id=milestone_id,
+            )
+            charge_id = charge.id
+        store.execute(
+            "UPDATE commission_milestones SET status = 'done', completed_at = ?,"
+            " charge_id = ? WHERE id = ?",
+            (format_instant(now_utc()), charge_id, milestone_id),
+        )
+        store.audit(
+            actor=actor,
+            action="commission.milestone_done",
+            entity="commission",
+            entity_id=commission_id,
+            detail={"milestone_id": milestone_id, "charge_id": charge_id},
+        )
+        return get_milestone(store, milestone_id)
+
+
+def waive_milestone(
+    store: Store, commission_id: int, milestone_id: int, *, actor: str, reason: str = ""
+) -> Milestone:
+    """Waive a pending milestone; its amount falls into the final charge."""
+    actor = require_actor(actor)
+    with store.transaction():
+        get_commission(store, commission_id)
+        milestone = get_milestone(store, milestone_id)
+        if milestone.commission_id != commission_id:
+            raise NotFoundError(
+                f"milestone {milestone_id} does not belong to commission {commission_id}",
+                details={"milestone_id": milestone_id, "commission_id": commission_id},
+            )
+        if milestone.status == "waived":
+            return milestone
+        if milestone.status == "done":
+            raise ConflictError(
+                f"milestone {milestone_id} is done and cannot be waived",
+                details={"milestone_id": milestone_id},
+            )
+        store.execute(
+            "UPDATE commission_milestones SET status = 'waived', note = ? WHERE id = ?",
+            (reason, milestone_id),
+        )
+        store.audit(
+            actor=actor,
+            action="commission.milestone_waived",
+            entity="commission",
+            entity_id=commission_id,
+            detail={"milestone_id": milestone_id, "reason": reason},
         )
         return get_milestone(store, milestone_id)
