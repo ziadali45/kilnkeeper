@@ -2,10 +2,20 @@ from __future__ import annotations
 
 import pytest
 
+from kilnkeeper.billing import member_balance_cents
+from kilnkeeper.commission_milestones import (
+    add_milestone,
+    complete_milestone,
+    list_milestones,
+    waive_milestone,
+)
+from kilnkeeper.commission_money import commission_money, pay_commission
 from kilnkeeper.commissions import (
+    accept_commission,
     create_commission,
     get_commission,
     list_commissions,
+    start_commission,
     update_commission,
 )
 from kilnkeeper.errors import ConflictError, ValidationError
@@ -64,3 +74,61 @@ def test_create_guards(memory_store: Store) -> None:
     set_member_status(memory_store, client, "left", actor=ACTOR)
     with pytest.raises(ConflictError):
         create_commission(memory_store, client, title="Vase", total_price_cents=100, actor=ACTOR)
+
+
+def test_accept_pay_start_and_milestones(memory_store: Store) -> None:
+    client = _client(memory_store)
+    commission = create_commission(
+        memory_store, client, title="Dinner set", total_price_cents=10_000, actor=ACTOR
+    )
+    milestone = add_milestone(
+        memory_store, commission.id, name="Thrown", actor=ACTOR, amount_cents=2_000
+    )
+    with pytest.raises(ConflictError):
+        add_milestone(memory_store, commission.id, name="Too much", actor=ACTOR, amount_cents=3_001)
+    accepted = accept_commission(memory_store, commission.id, actor=ACTOR)
+    assert accepted.status == "accepted"
+    assert member_balance_cents(memory_store, client) == 5_000
+    with pytest.raises(ConflictError):
+        start_commission(memory_store, commission.id, actor=ACTOR)
+    pay_commission(memory_store, commission.id, amount_cents=5_000, actor=ACTOR)
+    money = commission_money(memory_store, commission.id)
+    assert money.deposit_paid_cents == 5_000
+    assert money.billed_cents == 5_000
+    assert money.balance_due_cents == 0
+    started = start_commission(memory_store, commission.id, actor=ACTOR)
+    assert started.status == "in_progress"
+    done = complete_milestone(memory_store, commission.id, milestone.id, actor=ACTOR)
+    assert done.status == "done"
+    assert done.charge_id is not None
+    # Idempotent completion does not double-charge.
+    complete_milestone(memory_store, commission.id, milestone.id, actor=ACTOR)
+    money = commission_money(memory_store, commission.id)
+    assert money.billed_cents == 7_000
+    assert money.balance_due_cents == 2_000
+    with pytest.raises(ConflictError):
+        pay_commission(memory_store, commission.id, amount_cents=5_001, actor=ACTOR)
+
+
+def test_waive_deposit_and_milestone(memory_store: Store) -> None:
+    client = _client(memory_store)
+    commission = create_commission(
+        memory_store, client, title="Vase", total_price_cents=4_000, actor=ACTOR
+    )
+    milestone = add_milestone(
+        memory_store, commission.id, name="Glazed", actor=ACTOR, amount_cents=1_000
+    )
+    accept_commission(memory_store, commission.id, actor=ACTOR)
+    with pytest.raises(ValidationError):
+        start_commission(memory_store, commission.id, actor=ACTOR, waive_deposit=True)
+    started = start_commission(
+        memory_store,
+        commission.id,
+        actor=ACTOR,
+        waive_deposit=True,
+        waiver_reason="trusted client",
+    )
+    assert started.deposit_waived_at is not None
+    waived = waive_milestone(memory_store, commission.id, milestone.id, actor=ACTOR)
+    assert waived.status == "waived"
+    assert [m.status for m in list_milestones(memory_store, commission.id)] == ["waived"]
