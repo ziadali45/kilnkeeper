@@ -12,7 +12,10 @@ import sqlite3
 from dataclasses import dataclass
 
 from kilnkeeper.commissions import get_commission
+from kilnkeeper.errors import ConflictError, ValidationError, require_actor
+from kilnkeeper.pieces import get_piece
 from kilnkeeper.store import Store
+from kilnkeeper.timewin import format_instant, now_utc
 
 ROLES = ("primary", "replacement", "extra")
 
@@ -58,3 +61,65 @@ def list_commission_pieces(
         (commission_id, int(active_only)),
     )
     return [_from_row(row) for row in rows]
+
+
+def link_piece(
+    store: Store,
+    commission_id: int,
+    piece_id: int,
+    *,
+    actor: str,
+    role: str = "primary",
+) -> CommissionPiece:
+    actor = require_actor(actor)
+    if role not in ROLES:
+        raise ValidationError(f"role must be one of {ROLES}, got {role!r}")
+    with store.transaction():
+        commission = get_commission(store, commission_id)
+        if commission.status in ("delivered", "cancelled"):
+            raise ConflictError(
+                f"commission {commission_id} is {commission.status};"
+                " pieces can no longer be linked",
+                details={"commission_id": commission_id, "status": commission.status},
+            )
+        piece = get_piece(store, piece_id)
+        if piece.member_id != commission.client_member_id:
+            raise ConflictError(
+                f"piece {piece_id} belongs to member {piece.member_id}, not the commission client",
+                details={"piece_id": piece_id, "member_id": piece.member_id},
+            )
+        if piece.state in ("sold", "discarded", "picked_up"):
+            raise ConflictError(
+                f"piece {piece_id} is {piece.state} and cannot be commissioned",
+                details={"piece_id": piece_id, "state": piece.state},
+            )
+        existing = store.one(
+            "SELECT commission_id FROM commission_pieces"
+            " WHERE piece_id = ? AND unlinked_at IS NULL",
+            (piece_id,),
+        )
+        if existing is not None:
+            raise ConflictError(
+                f"piece {piece_id} is already linked to commission"
+                f" {int(existing['commission_id'])}",
+                details={
+                    "piece_id": piece_id,
+                    "commission_id": int(existing["commission_id"]),
+                },
+            )
+        cursor = store.execute(
+            "INSERT INTO commission_pieces (commission_id, piece_id, role,"
+            " linked_by, linked_at) VALUES (?, ?, ?, ?, ?)",
+            (commission_id, piece_id, role, actor, format_instant(now_utc())),
+        )
+        link_id = int(cursor.lastrowid or 0)
+        store.audit(
+            actor=actor,
+            action="commission.piece_linked",
+            entity="commission",
+            entity_id=commission_id,
+            detail={"piece_id": piece_id, "role": role},
+        )
+        row = store.one("SELECT * FROM commission_pieces WHERE id = ?", (link_id,))
+        assert row is not None
+        return _from_row(row)
