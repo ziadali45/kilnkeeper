@@ -123,3 +123,34 @@ def link_piece(
         row = store.one("SELECT * FROM commission_pieces WHERE id = ?", (link_id,))
         assert row is not None
         return _from_row(row)
+
+
+def unlink_piece(
+    store: Store, commission_id: int, piece_id: int, *, actor: str, reason: str
+) -> None:
+    actor = require_actor(actor)
+    if not reason.strip():
+        raise ValidationError("unlinking a piece requires a reason")
+    with store.transaction():
+        get_commission(store, commission_id)
+        row = store.one(
+            "SELECT id FROM commission_pieces WHERE commission_id = ?"
+            " AND piece_id = ? AND unlinked_at IS NULL",
+            (commission_id, piece_id),
+        )
+        if row is None:
+            raise ConflictError(
+                f"piece {piece_id} is not linked to commission {commission_id}",
+                details={"piece_id": piece_id, "commission_id": commission_id},
+            )
+        store.execute(
+            "UPDATE commission_pieces SET unlinked_at = ?, unlink_reason = ? WHERE id = ?",
+            (format_instant(now_utc()), reason.strip(), int(row["id"])),
+        )
+        store.audit(
+            actor=actor,
+            action="commission.piece_unlinked",
+            entity="commission",
+            entity_id=commission_id,
+            detail={"piece_id": piece_id, "reason": reason.strip()},
+        )
