@@ -391,3 +391,81 @@ def start_commission(
             detail={"deposit_waived": waive_deposit},
         )
         return get_commission(store, commission_id)
+
+
+def mark_ready(
+    store: Store,
+    commission_id: int,
+    *,
+    actor: str,
+    allow_short: bool = False,
+    short_reason: str = "",
+) -> Commission:
+    """Mark ready: milestones settled, pieces present, final charge
+    brings billed to exactly the total."""
+    actor = require_actor(actor)
+    if allow_short and not short_reason.strip():
+        raise ValidationError("delivering short requires a reason")
+    with store.transaction():
+        commission = get_commission(store, commission_id)
+        if commission.status != "in_progress":
+            raise ConflictError(
+                f"commission {commission_id} is {commission.status};"
+                " only in-progress work can be marked ready",
+                details={"commission_id": commission_id, "status": commission.status},
+            )
+        pending = store.one(
+            "SELECT COUNT(*) AS n FROM commission_milestones"
+            " WHERE commission_id = ? AND status = 'pending'",
+            (commission_id,),
+        )
+        if pending is not None and int(pending["n"]) > 0:
+            raise ConflictError(
+                "milestones are still pending; complete or waive them first",
+                details={"commission_id": commission_id, "pending": int(pending["n"])},
+            )
+        linked = store.one(
+            "SELECT COUNT(*) AS n FROM commission_pieces"
+            " WHERE commission_id = ? AND unlinked_at IS NULL",
+            (commission_id,),
+        )
+        linked_count = int(linked["n"]) if linked is not None else 0
+        if linked_count < commission.quantity and not allow_short:
+            raise ConflictError(
+                f"only {linked_count} of {commission.quantity} pieces are linked",
+                details={"commission_id": commission_id, "linked": linked_count},
+            )
+        billed_row = store.one(
+            "SELECT COALESCE(SUM(amount_cents), 0) AS total FROM charges"
+            " WHERE voided_at IS NULL AND kind = 'commission'"
+            " AND ((source_type = 'commission' AND source_id = ?)"
+            "   OR id IN (SELECT charge_id FROM commission_milestones"
+            "             WHERE commission_id = ? AND charge_id IS NOT NULL))",
+            (commission_id, commission_id),
+        )
+        billed = int(billed_row["total"]) if billed_row is not None else 0
+        final_cents = commission.total_price_cents - billed
+        if final_cents > 0:
+            create_charge(
+                store,
+                member_id=commission.client_member_id,
+                kind="commission",
+                amount_cents=final_cents,
+                description=f"Commission final balance: {commission.title}",
+                actor=actor,
+                source_type="commission_final",
+                source_id=commission_id,
+            )
+        stamp = format_instant(now_utc())
+        store.execute(
+            "UPDATE commissions SET status = 'ready', ready_at = ?, updated_at = ? WHERE id = ?",
+            (stamp, stamp, commission_id),
+        )
+        store.audit(
+            actor=actor,
+            action="commission.ready",
+            entity="commission",
+            entity_id=commission_id,
+            detail={"final_cents": final_cents, "allow_short": allow_short},
+        )
+        return get_commission(store, commission_id)
