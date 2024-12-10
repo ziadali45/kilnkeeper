@@ -16,6 +16,7 @@ from kilnkeeper.billing import create_charge
 from kilnkeeper.errors import ConflictError, ValidationError, require_actor
 from kilnkeeper.members import get_member
 from kilnkeeper.money import apply_percent
+from kilnkeeper.pieces import get_piece, transition_piece
 from kilnkeeper.query import ClauseBuilder, get_or_404, page_clause
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import format_instant, now_utc
@@ -467,5 +468,75 @@ def mark_ready(
             entity="commission",
             entity_id=commission_id,
             detail={"final_cents": final_cents, "allow_short": allow_short},
+        )
+        return get_commission(store, commission_id)
+
+
+def deliver_commission(
+    store: Store,
+    commission_id: int,
+    *,
+    actor: str,
+    allow_balance_due: bool = False,
+    note: str = "",
+) -> Commission:
+    """Hand over: balance must be settled (or audited override) and
+    ready pieces move to picked_up in the same transaction."""
+    actor = require_actor(actor)
+    if allow_balance_due and not note.strip():
+        raise ValidationError("delivering with a balance due requires a note")
+    with store.transaction():
+        commission = get_commission(store, commission_id)
+        if commission.status != "ready":
+            raise ConflictError(
+                f"commission {commission_id} is {commission.status};"
+                " only ready commissions can be delivered",
+                details={"commission_id": commission_id, "status": commission.status},
+            )
+        billed_row = store.one(
+            "SELECT COALESCE(SUM(amount_cents), 0) AS total FROM charges"
+            " WHERE voided_at IS NULL AND kind = 'commission'"
+            " AND ((source_type IN ('commission', 'commission_final')"
+            "       AND source_id = ?)"
+            "   OR id IN (SELECT charge_id FROM commission_milestones"
+            "             WHERE commission_id = ? AND charge_id IS NOT NULL))",
+            (commission_id, commission_id),
+        )
+        paid_row = store.one(
+            "SELECT COALESCE(SUM(p.amount_cents), 0) AS total"
+            " FROM commission_payment_links l JOIN payments p ON p.id = l.payment_id"
+            " WHERE l.commission_id = ? AND p.voided_at IS NULL",
+            (commission_id,),
+        )
+        billed = int(billed_row["total"]) if billed_row is not None else 0
+        paid = int(paid_row["total"]) if paid_row is not None else 0
+        if billed - paid > 0 and not allow_balance_due:
+            raise ConflictError(
+                "balance is still due; delivery is blocked",
+                details={"commission_id": commission_id, "balance_due_cents": billed - paid},
+            )
+        piece_rows = store.all(
+            "SELECT piece_id FROM commission_pieces WHERE commission_id = ?"
+            " AND unlinked_at IS NULL ORDER BY id",
+            (commission_id,),
+        )
+        for row in piece_rows:
+            piece = get_piece(store, int(row["piece_id"]))
+            if piece.state == "ready":
+                transition_piece(
+                    store, piece.id, "picked_up", actor=actor, note="commission delivery"
+                )
+        stamp = format_instant(now_utc())
+        store.execute(
+            "UPDATE commissions SET status = 'delivered', delivered_at = ?,"
+            " delivery_note = ?, updated_at = ? WHERE id = ?",
+            (stamp, note, stamp, commission_id),
+        )
+        store.audit(
+            actor=actor,
+            action="commission.delivered",
+            entity="commission",
+            entity_id=commission_id,
+            detail={"balance_due_cents": billed - paid, "override": allow_balance_due},
         )
         return get_commission(store, commission_id)
