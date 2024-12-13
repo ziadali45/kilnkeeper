@@ -10,16 +10,20 @@ from kilnkeeper.commission_milestones import (
     waive_milestone,
 )
 from kilnkeeper.commission_money import commission_money, pay_commission
+from kilnkeeper.commission_pieces import link_piece, list_commission_pieces, unlink_piece
 from kilnkeeper.commissions import (
     accept_commission,
     create_commission,
+    deliver_commission,
     get_commission,
     list_commissions,
+    mark_ready,
     start_commission,
     update_commission,
 )
 from kilnkeeper.errors import ConflictError, ValidationError
 from kilnkeeper.members import create_member, set_member_status
+from kilnkeeper.pieces import create_piece, get_piece
 from kilnkeeper.store import Store
 
 ACTOR = "desk"
@@ -132,3 +136,60 @@ def test_waive_deposit_and_milestone(memory_store: Store) -> None:
     waived = waive_milestone(memory_store, commission.id, milestone.id, actor=ACTOR)
     assert waived.status == "waived"
     assert [m.status for m in list_milestones(memory_store, commission.id)] == ["waived"]
+
+
+def test_ready_and_deliver(memory_store: Store) -> None:
+    client = _client(memory_store)
+    commission = create_commission(
+        memory_store, client, title="Vase", total_price_cents=10_000, actor=ACTOR
+    )
+    accept_commission(memory_store, commission.id, actor=ACTOR)
+    pay_commission(memory_store, commission.id, amount_cents=5_000, actor=ACTOR)
+    start_commission(memory_store, commission.id, actor=ACTOR)
+    with pytest.raises(ConflictError):
+        mark_ready(memory_store, commission.id, actor=ACTOR)
+    piece = create_piece(
+        memory_store,
+        member_id=client,
+        title="Vase",
+        clay_body="stoneware",
+        weight_grams=800,
+        actor=ACTOR,
+        initial_state="ready",
+    )
+    link_piece(memory_store, commission.id, piece.id, actor=ACTOR)
+    with pytest.raises(ConflictError):
+        link_piece(memory_store, commission.id, piece.id, actor=ACTOR)
+    ready = mark_ready(memory_store, commission.id, actor=ACTOR)
+    assert ready.status == "ready"
+    money = commission_money(memory_store, commission.id)
+    assert money.billed_cents == 10_000
+    assert money.balance_due_cents == 5_000
+    with pytest.raises(ConflictError):
+        deliver_commission(memory_store, commission.id, actor=ACTOR)
+    pay_commission(memory_store, commission.id, amount_cents=5_000, actor=ACTOR)
+    delivered = deliver_commission(memory_store, commission.id, actor=ACTOR)
+    assert delivered.status == "delivered"
+    assert get_piece(memory_store, piece.id).state == "picked_up"
+    assert len(list_commission_pieces(memory_store, commission.id)) == 1
+
+
+def test_unlink_piece(memory_store: Store) -> None:
+    client = _client(memory_store)
+    commission = create_commission(
+        memory_store, client, title="Bowl", total_price_cents=2_000, actor=ACTOR
+    )
+    piece = create_piece(
+        memory_store,
+        member_id=client,
+        title="Bowl",
+        clay_body="stoneware",
+        weight_grams=400,
+        actor=ACTOR,
+    )
+    link_piece(memory_store, commission.id, piece.id, actor=ACTOR)
+    unlink_piece(memory_store, commission.id, piece.id, actor=ACTOR, reason="cracked")
+    assert list_commission_pieces(memory_store, commission.id) == []
+    assert len(list_commission_pieces(memory_store, commission.id, active_only=False)) == 1
+    with pytest.raises(ConflictError):
+        unlink_piece(memory_store, commission.id, piece.id, actor=ACTOR, reason="again")
