@@ -3,6 +3,7 @@ from __future__ import annotations
 import pytest
 
 from kilnkeeper.billing import member_balance_cents
+from kilnkeeper.commission_cancel import cancel_commission
 from kilnkeeper.commission_milestones import (
     add_milestone,
     complete_milestone,
@@ -193,3 +194,51 @@ def test_unlink_piece(memory_store: Store) -> None:
     assert len(list_commission_pieces(memory_store, commission.id, active_only=False)) == 1
     with pytest.raises(ConflictError):
         unlink_piece(memory_store, commission.id, piece.id, actor=ACTOR, reason="again")
+
+
+def _terms_commission(store: Store, client: int) -> int:
+    commission = create_commission(
+        store,
+        client,
+        title="Dinner set",
+        total_price_cents=10_000,
+        actor=ACTOR,
+        nonrefundable_deposit_percent=20,
+        cancellation_fee_percent=10,
+    )
+    return commission.id
+
+
+def test_cancel_before_start_refunds_most_deposit(memory_store: Store) -> None:
+    client = _client(memory_store)
+    commission_id = _terms_commission(memory_store, client)
+    accept_commission(memory_store, commission_id, actor=ACTOR)
+    pay_commission(memory_store, commission_id, amount_cents=5_000, actor=ACTOR)
+    result = cancel_commission(memory_store, commission_id, actor=ACTOR, reason="changed mind")
+    # Earned: 20% of the 5000 deposit = 1000; refund due 4000.
+    assert result.earned_cents == 1_000
+    assert result.refund_due_cents == 4_000
+    assert result.commission.status == "cancelled"
+    assert member_balance_cents(memory_store, client) == -4_000
+    money = commission_money(memory_store, commission_id)
+    assert money.billed_cents == 1_000
+    assert money.refund_due_unpaid_cents == 4_000
+
+
+def test_cancel_in_progress_keeps_deposit_milestone_and_fee(
+    memory_store: Store,
+) -> None:
+    client = _client(memory_store)
+    commission_id = _terms_commission(memory_store, client)
+    milestone = add_milestone(
+        memory_store, commission_id, name="Thrown", actor=ACTOR, amount_cents=2_000
+    )
+    accept_commission(memory_store, commission_id, actor=ACTOR)
+    pay_commission(memory_store, commission_id, amount_cents=5_000, actor=ACTOR)
+    start_commission(memory_store, commission_id, actor=ACTOR)
+    complete_milestone(memory_store, commission_id, milestone.id, actor=ACTOR)
+    result = cancel_commission(memory_store, commission_id, actor=ACTOR, reason="moved away")
+    # Earned: full deposit 5000 + milestone 2000 + 10% fee 1000 = 8000.
+    assert result.earned_cents == 8_000
+    assert result.refund_due_cents == 0
+    assert member_balance_cents(memory_store, client) == 3_000
