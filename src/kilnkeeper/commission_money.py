@@ -162,3 +162,51 @@ def pay_commission(
             detail={"payment_id": payment.id, "amount_cents": amount_cents, "role": role},
         )
         return payment
+
+
+def pay_refund(
+    store: Store,
+    commission_id: int,
+    *,
+    actor: str,
+    method: str = "cash",
+    reference: str = "",
+) -> dict[str, object]:
+    """Record the actual cash-out of a cancellation refund, once."""
+    actor = require_actor(actor)
+    if method not in ("cash", "card", "transfer", "other"):
+        raise ValidationError(f"unknown refund method: {method!r}")
+    with store.transaction():
+        get_commission(store, commission_id)
+        row = store.one(
+            "SELECT * FROM commission_refunds WHERE commission_id = ?", (commission_id,)
+        )
+        if row is None:
+            raise ConflictError(
+                f"commission {commission_id} has no refund due",
+                details={"commission_id": commission_id},
+            )
+        if row["paid_out_at"] is not None:
+            raise ConflictError(
+                f"commission {commission_id} refund was already paid out",
+                details={"commission_id": commission_id},
+            )
+        stamp = format_instant(now_utc())
+        store.execute(
+            "UPDATE commission_refunds SET paid_out_at = ?, paid_out_method = ?,"
+            " paid_out_reference = ? WHERE id = ?",
+            (stamp, method, reference.strip(), int(row["id"])),
+        )
+        store.audit(
+            actor=actor,
+            action="commission.refund_paid",
+            entity="commission",
+            entity_id=commission_id,
+            detail={"amount_cents": int(row["amount_cents"]), "method": method},
+        )
+        return {
+            "commission_id": commission_id,
+            "amount_cents": int(row["amount_cents"]),
+            "paid_out_at": stamp,
+            "paid_out_method": method,
+        }
