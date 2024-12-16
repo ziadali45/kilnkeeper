@@ -10,7 +10,7 @@ from kilnkeeper.commission_milestones import (
     list_milestones,
     waive_milestone,
 )
-from kilnkeeper.commission_money import commission_money, pay_commission
+from kilnkeeper.commission_money import commission_money, pay_commission, pay_refund
 from kilnkeeper.commission_pieces import link_piece, list_commission_pieces, unlink_piece
 from kilnkeeper.commissions import (
     accept_commission,
@@ -242,3 +242,20 @@ def test_cancel_in_progress_keeps_deposit_milestone_and_fee(
     assert result.earned_cents == 8_000
     assert result.refund_due_cents == 0
     assert member_balance_cents(memory_store, client) == 3_000
+
+
+def test_refund_payout_clears_member_credit(memory_store: Store) -> None:
+    client = _client(memory_store)
+    commission_id = _terms_commission(memory_store, client)
+    accept_commission(memory_store, commission_id, actor=ACTOR)
+    pay_commission(memory_store, commission_id, amount_cents=5_000, actor=ACTOR)
+    cancel_commission(memory_store, commission_id, actor=ACTOR, reason="changed mind")
+    assert member_balance_cents(memory_store, client) == -4_000
+    pay_refund(memory_store, commission_id, actor=ACTOR)
+    # Cash paid out: no phantom credit remains on the account.
+    assert member_balance_cents(memory_store, client) == 0
+    money = commission_money(memory_store, commission_id)
+    assert money.balance_due_cents == 0
+    assert money.refund_due_unpaid_cents == 0
+    with pytest.raises(ConflictError):
+        pay_refund(memory_store, commission_id, actor=ACTOR)

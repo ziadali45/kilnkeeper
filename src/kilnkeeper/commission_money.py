@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from kilnkeeper.billing import Payment, record_payment
+from kilnkeeper.billing import Payment, create_charge, record_payment
 from kilnkeeper.commissions import get_commission
 from kilnkeeper.errors import ConflictError, ValidationError, require_actor
 from kilnkeeper.store import Store
@@ -61,12 +61,13 @@ def commission_money(store: Store, commission_id: int) -> CommissionMoney:
         " AND ((source_type = 'commission' AND source_id = ?)"
         "   OR (source_type = 'commission_final' AND source_id = ?)"
         "   OR (source_type = 'commission_cancellation' AND source_id = ?)"
+        "   OR (source_type = 'commission_refund_payout' AND source_id = ?)"
         "   OR id IN (SELECT charge_id FROM commission_milestones"
         "             WHERE commission_id = ? AND charge_id IS NOT NULL)"
         "   OR id IN (SELECT adjustment_charge_id FROM commission_refunds"
         "             WHERE commission_id = ?"
         "             AND adjustment_charge_id IS NOT NULL))",
-        (commission_id,) * 5,
+        (commission_id,) * 6,
     )
     paid = _sum(
         store,
@@ -177,7 +178,7 @@ def pay_refund(
     if method not in ("cash", "card", "transfer", "other"):
         raise ValidationError(f"unknown refund method: {method!r}")
     with store.transaction():
-        get_commission(store, commission_id)
+        commission = get_commission(store, commission_id)
         row = store.one(
             "SELECT * FROM commission_refunds WHERE commission_id = ?", (commission_id,)
         )
@@ -192,6 +193,18 @@ def pay_refund(
                 details={"commission_id": commission_id},
             )
         stamp = format_instant(now_utc())
+        # Cash-out offsets the credit the settlement created, so the
+        # member does not keep both the money and the account credit.
+        create_charge(
+            store,
+            member_id=commission.client_member_id,
+            kind="adjustment",
+            amount_cents=int(row["amount_cents"]),
+            description=f"Commission refund paid out: {commission.title}",
+            actor=actor,
+            source_type="commission_refund_payout",
+            source_id=commission_id,
+        )
         store.execute(
             "UPDATE commission_refunds SET paid_out_at = ?, paid_out_method = ?,"
             " paid_out_reference = ? WHERE id = ?",
