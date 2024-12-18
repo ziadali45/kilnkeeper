@@ -259,3 +259,17 @@ def test_refund_payout_clears_member_credit(memory_store: Store) -> None:
     assert money.refund_due_unpaid_cents == 0
     with pytest.raises(ConflictError):
         pay_refund(memory_store, commission_id, actor=ACTOR)
+
+
+def test_milestone_cannot_complete_before_start(memory_store: Store) -> None:
+    client = _client(memory_store)
+    commission_id = _terms_commission(memory_store, client)
+    milestone = add_milestone(
+        memory_store, commission_id, name="Thrown", actor=ACTOR, amount_cents=1_000
+    )
+    accept_commission(memory_store, commission_id, actor=ACTOR)
+    with pytest.raises(ConflictError):
+        complete_milestone(memory_store, commission_id, milestone.id, actor=ACTOR)
+    result = cancel_commission(memory_store, commission_id, actor=ACTOR, reason="no deposit")
+    # Pre-start terms only: 20% of the deposit, no fee, no milestone.
+    assert result.earned_cents == 1_000

@@ -165,10 +165,10 @@ def complete_milestone(
                 f"milestone {milestone_id} was waived and cannot be completed",
                 details={"milestone_id": milestone_id},
             )
-        if commission.status not in ("accepted", "in_progress"):
+        if commission.status != "in_progress":
             raise ConflictError(
                 f"commission {commission_id} is {commission.status};"
-                " milestones complete only on accepted work",
+                " milestones complete only once work has started",
                 details={"commission_id": commission_id, "status": commission.status},
             )
         charge_id = None

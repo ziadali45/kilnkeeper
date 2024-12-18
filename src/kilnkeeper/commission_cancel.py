@@ -38,13 +38,12 @@ class Cancellation:
 
 def earned_cents(store: Store, commission: Commission) -> int:
     row = store.one(
-        "SELECT COALESCE(SUM(amount_cents), 0) AS total, COUNT(*) AS n"
+        "SELECT COALESCE(SUM(amount_cents), 0) AS total"
         " FROM commission_milestones WHERE commission_id = ? AND status = 'done'",
         (commission.id,),
     )
     done_total = int(row["total"]) if row is not None else 0
-    done_count = int(row["n"]) if row is not None else 0
-    started = commission.status in ("in_progress", "ready") or done_count > 0
+    started = commission.status in ("in_progress", "ready")
     if started:
         retained = commission.deposit_due_cents
         fee = apply_percent(commission.total_price_cents, commission.cancellation_fee_percent)
