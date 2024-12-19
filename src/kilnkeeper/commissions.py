@@ -426,15 +426,17 @@ def mark_ready(
                 details={"commission_id": commission_id, "pending": int(pending["n"])},
             )
         linked = store.one(
-            "SELECT COUNT(*) AS n FROM commission_pieces"
-            " WHERE commission_id = ? AND unlinked_at IS NULL",
+            "SELECT COUNT(*) AS n FROM commission_pieces cp"
+            " JOIN pieces p ON p.id = cp.piece_id"
+            " WHERE cp.commission_id = ? AND cp.unlinked_at IS NULL"
+            " AND p.state = 'ready'",
             (commission_id,),
         )
         linked_count = int(linked["n"]) if linked is not None else 0
         if linked_count < commission.quantity and not allow_short:
             raise ConflictError(
-                f"only {linked_count} of {commission.quantity} pieces are linked",
-                details={"commission_id": commission_id, "linked": linked_count},
+                f"only {linked_count} of {commission.quantity} pieces are ready",
+                details={"commission_id": commission_id, "ready_pieces": linked_count},
             )
         billed_row = store.one(
             "SELECT COALESCE(SUM(amount_cents), 0) AS total FROM charges"

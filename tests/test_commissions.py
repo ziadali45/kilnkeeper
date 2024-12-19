@@ -273,3 +273,29 @@ def test_milestone_cannot_complete_before_start(memory_store: Store) -> None:
     result = cancel_commission(memory_store, commission_id, actor=ACTOR, reason="no deposit")
     # Pre-start terms only: 20% of the deposit, no fee, no milestone.
     assert result.earned_cents == 1_000
+
+
+def test_cracked_piece_does_not_count_toward_quantity(memory_store: Store) -> None:
+    client = _client(memory_store)
+    commission = create_commission(
+        memory_store, client, title="Vase", total_price_cents=10_000, actor=ACTOR
+    )
+    accept_commission(memory_store, commission.id, actor=ACTOR)
+    pay_commission(memory_store, commission.id, amount_cents=5_000, actor=ACTOR)
+    start_commission(memory_store, commission.id, actor=ACTOR)
+    piece = create_piece(
+        memory_store,
+        member_id=client,
+        title="Vase",
+        clay_body="stoneware",
+        weight_grams=800,
+        actor=ACTOR,
+        initial_state="cracked",
+    )
+    link_piece(memory_store, commission.id, piece.id, actor=ACTOR)
+    with pytest.raises(ConflictError):
+        mark_ready(memory_store, commission.id, actor=ACTOR)
+    ready = mark_ready(
+        memory_store, commission.id, actor=ACTOR, allow_short=True, short_reason="cracked"
+    )
+    assert ready.status == "ready"
