@@ -9,7 +9,7 @@ noon is not double-booked for an instant.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from kilnkeeper.errors import ValidationError
 
@@ -28,6 +28,14 @@ def parse_instant(raw: str, *, field: str = "time") -> datetime:
     if parsed.tzinfo is None:
         raise ValidationError(f"{field} must include a timezone offset, got {raw!r}")
     return parsed.astimezone(UTC)
+
+
+def parse_date(raw: str, *, field: str = "date") -> str:
+    """Validate an ISO calendar date; return its canonical text."""
+    try:
+        return date.fromisoformat(raw.strip()).isoformat()
+    except ValueError as exc:
+        raise ValidationError(f"{field} must be an ISO date, got {raw!r}") from exc
 
 
 def format_instant(value: datetime) -> str:
