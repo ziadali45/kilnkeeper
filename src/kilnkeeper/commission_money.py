@@ -135,13 +135,15 @@ def pay_commission(
                     "total_price_cents": commission.total_price_cents,
                 },
             )
-        if role is None:
-            if money.deposit_paid_cents < commission.deposit_due_cents:
-                role = "deposit"
-            elif money.paid_cents + amount_cents >= commission.total_price_cents:
-                role = "final"
-            else:
-                role = "installment"
+        if money.deposit_paid_cents < commission.deposit_due_cents:
+            derived = "deposit"
+        elif money.paid_cents + amount_cents >= commission.total_price_cents:
+            derived = "final"
+        else:
+            derived = "installment"
+        if role is not None and role != derived:
+            raise ValidationError(f"payment role is derived as {derived!r} here, got {role!r}")
+        role = derived
         payment = record_payment(
             store,
             member_id=commission.client_member_id,

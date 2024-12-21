@@ -338,3 +338,15 @@ def test_waive_keeps_note_and_refuses_cancelled(memory_store: Store) -> None:
         waive_milestone(memory_store, commission_id, other.id, actor=ACTOR)
     with pytest.raises(ValidationError):
         add_milestone(memory_store, commission_id, name="X", actor=ACTOR, due_on="soon")
+
+
+def test_explicit_wrong_payment_role_refused(memory_store: Store) -> None:
+    client = _client(memory_store)
+    commission_id = _terms_commission(memory_store, client)
+    accept_commission(memory_store, commission_id, actor=ACTOR)
+    with pytest.raises(ValidationError):
+        pay_commission(
+            memory_store, commission_id, amount_cents=5_000, actor=ACTOR, role="installment"
+        )
+    pay_commission(memory_store, commission_id, amount_cents=5_000, actor=ACTOR, role="deposit")
+    start_commission(memory_store, commission_id, actor=ACTOR)
