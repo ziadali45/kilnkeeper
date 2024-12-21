@@ -299,3 +299,23 @@ def test_cracked_piece_does_not_count_toward_quantity(memory_store: Store) -> No
         memory_store, commission.id, actor=ACTOR, allow_short=True, short_reason="cracked"
     )
     assert ready.status == "ready"
+
+
+def test_blank_title_and_garbage_due_date_refused(memory_store: Store) -> None:
+    client = _client(memory_store)
+    with pytest.raises(ValidationError):
+        create_commission(
+            memory_store,
+            client,
+            title="Vase",
+            total_price_cents=1_000,
+            actor=ACTOR,
+            due_on="banana",
+        )
+    commission = create_commission(
+        memory_store, client, title="Vase", total_price_cents=1_000, actor=ACTOR
+    )
+    with pytest.raises(ValidationError):
+        update_commission(memory_store, commission.id, actor=ACTOR, title="   ")
+    with pytest.raises(ValidationError):
+        update_commission(memory_store, commission.id, actor=ACTOR, due_on="2026-13-01")

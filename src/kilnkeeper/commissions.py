@@ -19,7 +19,7 @@ from kilnkeeper.money import apply_percent
 from kilnkeeper.pieces import get_piece, transition_piece
 from kilnkeeper.query import ClauseBuilder, get_or_404, page_clause
 from kilnkeeper.store import Store
-from kilnkeeper.timewin import format_instant, now_utc
+from kilnkeeper.timewin import format_instant, now_utc, parse_date
 
 STATUSES = ("quoted", "accepted", "in_progress", "ready", "delivered", "cancelled")
 OPEN_STATUSES = ("quoted", "accepted", "in_progress", "ready")
@@ -150,6 +150,7 @@ def create_commission(
     _check_percent("deposit_percent", deposit_percent)
     _check_percent("nonrefundable_deposit_percent", nonrefundable_deposit_percent)
     _check_percent("cancellation_fee_percent", cancellation_fee_percent)
+    due = parse_date(due_on, field="due_on") if due_on is not None else None
     stamp = format_instant(now_utc())
     with store.transaction():
         client = get_member(store, client_member_id)
@@ -179,7 +180,7 @@ def create_commission(
                 nonrefundable_deposit_percent,
                 cancellation_fee_percent,
                 cancellation_terms,
-                due_on,
+                due,
                 clay_body,
                 glaze_notes,
                 notes,
@@ -257,6 +258,10 @@ def update_commission(
             raise ValidationError("total price must be positive")
         percent = current.deposit_percent if deposit_percent is None else deposit_percent
         _check_percent("deposit_percent", percent)
+        cleaned_title = current.title if title is None else " ".join(title.split())
+        if not cleaned_title:
+            raise ValidationError("commission title must not be blank")
+        due = parse_date(due_on, field="due_on") if due_on is not None else None
         if maker_member_id is not None:
             get_member(store, maker_member_id)
         store.execute(
@@ -265,11 +270,11 @@ def update_commission(
             " maker_member_id = ?, notes = ?, glaze_notes = ?, updated_at = ?"
             " WHERE id = ?",
             (
-                current.title if title is None else " ".join(title.split()),
+                cleaned_title,
                 total,
                 percent,
                 apply_percent(total, percent),
-                None if clear_due_on else (current.due_on if due_on is None else due_on),
+                None if clear_due_on else (current.due_on if due is None else due),
                 current.maker_member_id if maker_member_id is None else maker_member_id,
                 current.notes if notes is None else notes,
                 current.glaze_notes if glaze_notes is None else glaze_notes,
