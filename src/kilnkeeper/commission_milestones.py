@@ -14,7 +14,7 @@ from kilnkeeper.billing import create_charge
 from kilnkeeper.commissions import get_commission
 from kilnkeeper.errors import ConflictError, NotFoundError, ValidationError, require_actor
 from kilnkeeper.store import Store
-from kilnkeeper.timewin import format_instant, now_utc
+from kilnkeeper.timewin import format_instant, now_utc, parse_date
 
 STATUSES = ("pending", "done", "waived")
 
@@ -30,6 +30,7 @@ class Milestone:
     status: str
     completed_at: str | None
     charge_id: int | None
+    note: str = ""
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -42,6 +43,7 @@ class Milestone:
             "status": self.status,
             "completed_at": self.completed_at,
             "charge_id": self.charge_id,
+            "note": self.note,
         }
 
 
@@ -56,6 +58,7 @@ def _from_row(row: sqlite3.Row) -> Milestone:
         status=str(row["status"]),
         completed_at=row["completed_at"],
         charge_id=row["charge_id"],
+        note=str(row["note"]),
     )
 
 
@@ -103,6 +106,7 @@ def add_milestone(
         raise ValidationError("milestone name must not be blank")
     if amount_cents < 0:
         raise ValidationError("milestone amount must not be negative")
+    due = parse_date(due_on, field="due_on") if due_on is not None else None
     with store.transaction():
         commission = get_commission(store, commission_id)
         if commission.status not in ("quoted", "accepted", "in_progress"):
@@ -132,7 +136,7 @@ def add_milestone(
             "INSERT INTO commission_milestones (commission_id, sequence, name,"
             " amount_cents, due_on, status, note)"
             " VALUES (?, ?, ?, ?, ?, 'pending', ?)",
-            (commission_id, sequence, cleaned, amount_cents, due_on, note),
+            (commission_id, sequence, cleaned, amount_cents, due, note),
         )
         milestone_id = int(cursor.lastrowid or 0)
         store.audit(
@@ -205,7 +209,7 @@ def waive_milestone(
     """Waive a pending milestone; its amount falls into the final charge."""
     actor = require_actor(actor)
     with store.transaction():
-        get_commission(store, commission_id)
+        commission = get_commission(store, commission_id)
         milestone = get_milestone(store, milestone_id)
         if milestone.commission_id != commission_id:
             raise NotFoundError(
@@ -219,9 +223,18 @@ def waive_milestone(
                 f"milestone {milestone_id} is done and cannot be waived",
                 details={"milestone_id": milestone_id},
             )
+        if commission.status not in ("quoted", "accepted", "in_progress"):
+            raise ConflictError(
+                f"commission {commission_id} is {commission.status};"
+                " milestones can no longer be waived",
+                details={"commission_id": commission_id, "status": commission.status},
+            )
+        note = milestone.note
+        if reason.strip():
+            note = f"{note} [waived: {reason.strip()}]".strip()
         store.execute(
             "UPDATE commission_milestones SET status = 'waived', note = ? WHERE id = ?",
-            (reason, milestone_id),
+            (note, milestone_id),
         )
         store.audit(
             actor=actor,

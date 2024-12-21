@@ -319,3 +319,22 @@ def test_blank_title_and_garbage_due_date_refused(memory_store: Store) -> None:
         update_commission(memory_store, commission.id, actor=ACTOR, title="   ")
     with pytest.raises(ValidationError):
         update_commission(memory_store, commission.id, actor=ACTOR, due_on="2026-13-01")
+
+
+def test_waive_keeps_note_and_refuses_cancelled(memory_store: Store) -> None:
+    client = _client(memory_store)
+    commission_id = _terms_commission(memory_store, client)
+    milestone = add_milestone(
+        memory_store, commission_id, name="Glaze", actor=ACTOR, note="tenmoku"
+    )
+    waived = waive_milestone(
+        memory_store, commission_id, milestone.id, actor=ACTOR, reason="client supplied"
+    )
+    assert "tenmoku" in waived.note
+    assert "client supplied" in waived.note
+    other = add_milestone(memory_store, commission_id, name="Fire", actor=ACTOR)
+    cancel_commission(memory_store, commission_id, actor=ACTOR, reason="stop")
+    with pytest.raises(ConflictError):
+        waive_milestone(memory_store, commission_id, other.id, actor=ACTOR)
+    with pytest.raises(ValidationError):
+        add_milestone(memory_store, commission_id, name="X", actor=ACTOR, due_on="soon")
