@@ -1328,4 +1328,10 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
         )
         """,
     ),
+    # 36: commission payment request identity for idempotent retries.
+    (
+        "ALTER TABLE commission_payment_links ADD COLUMN request_id TEXT",
+        "CREATE UNIQUE INDEX commission_payment_request_idx"
+        " ON commission_payment_links (request_id) WHERE request_id IS NOT NULL",
+    ),
 )
