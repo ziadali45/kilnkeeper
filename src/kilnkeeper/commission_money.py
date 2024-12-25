@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from kilnkeeper.billing import Payment, create_charge, record_payment
+from kilnkeeper.billing import Payment, create_charge, get_payment, record_payment
 from kilnkeeper.commissions import get_commission
 from kilnkeeper.errors import ConflictError, ValidationError, require_actor
 from kilnkeeper.store import Store
@@ -108,6 +108,7 @@ def pay_commission(
     method: str = "cash",
     reference: str = "",
     role: str | None = None,
+    request_id: str | None = None,
 ) -> Payment:
     """Record a client payment linked to the commission. Role is
     derived: deposit until the deposit is covered, then installment,
@@ -117,7 +118,28 @@ def pay_commission(
         raise ValidationError("a payment must be greater than zero")
     if role is not None and role not in ("deposit", "installment", "final", "other"):
         raise ValidationError(f"unknown payment role: {role!r}")
+    request = request_id.strip() if request_id is not None else None
+    if request_id is not None and not request:
+        raise ValidationError("request_id must not be blank")
     with store.transaction():
+        if request is not None:
+            prior = store.one(
+                "SELECT commission_id, payment_id FROM commission_payment_links"
+                " WHERE request_id = ?",
+                (request,),
+            )
+            if prior is not None:
+                payment = get_payment(store, int(prior["payment_id"]))
+                if (
+                    int(prior["commission_id"]) != commission_id
+                    or payment.amount_cents != amount_cents
+                    or payment.method != method
+                ):
+                    raise ConflictError(
+                        "request_id was already used for a different payment",
+                        details={"request_id": request},
+                    )
+                return payment
         commission = get_commission(store, commission_id)
         if commission.status in ("quoted", "cancelled"):
             raise ConflictError(
@@ -154,8 +176,8 @@ def pay_commission(
         )
         store.execute(
             "INSERT INTO commission_payment_links (commission_id, payment_id, role,"
-            " linked_by, linked_at) VALUES (?, ?, ?, ?, ?)",
-            (commission_id, payment.id, role, actor, format_instant(now_utc())),
+            " linked_by, linked_at, request_id) VALUES (?, ?, ?, ?, ?, ?)",
+            (commission_id, payment.id, role, actor, format_instant(now_utc()), request),
         )
         store.audit(
             actor=actor,

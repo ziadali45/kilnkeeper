@@ -350,3 +350,21 @@ def test_explicit_wrong_payment_role_refused(memory_store: Store) -> None:
         )
     pay_commission(memory_store, commission_id, amount_cents=5_000, actor=ACTOR, role="deposit")
     start_commission(memory_store, commission_id, actor=ACTOR)
+
+
+def test_pay_commission_request_id_replays(memory_store: Store) -> None:
+    client = _client(memory_store)
+    commission_id = _terms_commission(memory_store, client)
+    accept_commission(memory_store, commission_id, actor=ACTOR)
+    first = pay_commission(
+        memory_store, commission_id, amount_cents=2_500, actor=ACTOR, request_id="pay-1"
+    )
+    again = pay_commission(
+        memory_store, commission_id, amount_cents=2_500, actor=ACTOR, request_id="pay-1"
+    )
+    assert again.id == first.id
+    assert commission_money(memory_store, commission_id).paid_cents == 2_500
+    with pytest.raises(ConflictError):
+        pay_commission(
+            memory_store, commission_id, amount_cents=2_600, actor=ACTOR, request_id="pay-1"
+        )
