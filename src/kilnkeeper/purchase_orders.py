@@ -336,7 +336,9 @@ def _recompute_status(store: Store, order_id: int) -> str:
         return order.status
     lines = list_lines(store, order_id)
     live = [line for line in lines if line.cancelled_at is None]
-    if not live and order.closed_short_at is not None:
+    if not live and (
+        order.closed_short_at is not None or any(line.received_mg > 0 for line in lines)
+    ):
         status = "received"
     elif not live:
         status = "cancelled"
@@ -488,6 +490,11 @@ def close_short(store: Store, order_id: int, *, actor: str, reason: str) -> Purc
             raise ConflictError(
                 f"purchase order {order_id} is {order.status}; only open orders can close short",
                 details={"purchase_order_id": order_id, "status": order.status},
+            )
+        if not any(line.received_mg > 0 for line in list_lines(store, order_id)):
+            raise ConflictError(
+                f"purchase order {order_id} has received nothing; cancel it instead",
+                details={"purchase_order_id": order_id},
             )
         stamp = format_instant(now_utc())
         for line in list_lines(store, order_id):

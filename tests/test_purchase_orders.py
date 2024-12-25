@@ -131,9 +131,23 @@ def test_cancel_order_and_line(memory_store: Store) -> None:
 
 
 def test_close_short(memory_store: Store) -> None:
-    order_id, _line_id, _mid = _placed_order(memory_store)
+    from kilnkeeper.receiving import receive_goods
+
+    order_id, line_id, _mid = _placed_order(memory_store)
+    with pytest.raises(ConflictError):
+        close_short(memory_store, order_id, actor=ACTOR, reason="nothing arrived")
+    receive_goods(memory_store, order_id, [(line_id, 4 * KG, 520)], actor=ACTOR)
     closed = close_short(memory_store, order_id, actor=ACTOR, reason="supplier short-shipped")
     assert closed.status == "received"
     assert closed.closed_short_at is not None
     with pytest.raises(ConflictError):
         close_short(memory_store, order_id, actor=ACTOR, reason="again")
+
+
+def test_cancel_partially_received_line_closes_received(memory_store: Store) -> None:
+    from kilnkeeper.receiving import receive_goods
+
+    order_id, line_id, _mid = _placed_order(memory_store)
+    receive_goods(memory_store, order_id, [(line_id, 4 * KG, 520)], actor=ACTOR)
+    cancel_line(memory_store, order_id, line_id, actor=ACTOR, reason="rest unavailable")
+    assert get_purchase_order(memory_store, order_id).status == "received"
