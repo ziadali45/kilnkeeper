@@ -338,15 +338,22 @@ def list_quotes(
 
 
 def latest_quote(
-    store: Store, supplier_id: int, material_id: int, *, on: str | None = None
+    store: Store,
+    supplier_id: int,
+    material_id: int,
+    *,
+    on: str | None = None,
+    quantity_mg: int | None = None,
 ) -> PriceQuote | None:
-    """Newest quote on or before ``on`` that has not expired by then."""
+    """Newest quote on or before ``on`` that has not expired by then.
+    With ``quantity_mg``, only quotes whose minimum the quantity meets."""
     day = on or now_utc().date().isoformat()
     row = store.one(
         "SELECT * FROM supplier_price_quotes WHERE supplier_id = ? AND material_id = ?"
         " AND quoted_on <= ? AND (expires_on IS NULL OR expires_on >= ?)"
+        " AND (? IS NULL OR min_quantity_mg <= ?)"
         " ORDER BY quoted_on DESC, id DESC LIMIT 1",
-        (supplier_id, material_id, day, day),
+        (supplier_id, material_id, day, day, quantity_mg, quantity_mg),
     )
     return None if row is None else _quote_from_row(row)
 

@@ -276,7 +276,7 @@ def add_line(
             )
         expected = expected_unit_cost_cents_per_kg
         if expected is None:
-            quote = latest_quote(store, order.supplier_id, material_id)
+            quote = latest_quote(store, order.supplier_id, material_id, quantity_mg=ordered_mg)
             expected = None if quote is None else quote.unit_cost_cents_per_kg
         cursor = store.execute(
             "INSERT INTO purchase_order_lines (purchase_order_id, material_id, ordered_mg,"

@@ -151,3 +151,20 @@ def test_cancel_partially_received_line_closes_received(memory_store: Store) -> 
     receive_goods(memory_store, order_id, [(line_id, 4 * KG, 520)], actor=ACTOR)
     cancel_line(memory_store, order_id, line_id, actor=ACTOR, reason="rest unavailable")
     assert get_purchase_order(memory_store, order_id).status == "received"
+
+
+def test_quote_minimum_quantity_honoured_in_snapshot(memory_store: Store) -> None:
+    supplier_id, material_id = _supplier_and_material(memory_store)
+    record_quote(
+        memory_store,
+        supplier_id,
+        material_id,
+        unit_cost_cents_per_kg=80,
+        actor=ACTOR,
+        min_quantity_mg=100 * KG,
+    )
+    order = create_purchase_order(memory_store, supplier_id, actor=ACTOR)
+    small = add_line(memory_store, order.id, material_id, ordered_mg=KG, actor=ACTOR)
+    assert small.expected_unit_cost_cents_per_kg is None
+    bulk = add_line(memory_store, order.id, material_id, ordered_mg=100 * KG, actor=ACTOR)
+    assert bulk.expected_unit_cost_cents_per_kg == 80
