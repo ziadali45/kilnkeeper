@@ -16,7 +16,7 @@ from kilnkeeper.materials import get_material
 from kilnkeeper.members import clean_email
 from kilnkeeper.query import ClauseBuilder, get_or_404, page_clause
 from kilnkeeper.store import Store
-from kilnkeeper.timewin import format_instant, now_utc
+from kilnkeeper.timewin import format_instant, now_utc, parse_date
 
 STATUSES = ("active", "inactive")
 
@@ -284,8 +284,9 @@ def record_quote(
         raise ValidationError("unit cost must not be negative")
     if min_quantity_mg < 0:
         raise ValidationError("minimum quantity must not be negative")
-    quoted = quoted_on or now_utc().date().isoformat()
-    if expires_on is not None and expires_on < quoted:
+    quoted = parse_date(quoted_on, field="quoted_on") if quoted_on else now_utc().date().isoformat()
+    expires = parse_date(expires_on, field="expires_on") if expires_on is not None else None
+    if expires is not None and expires < quoted:
         raise ValidationError("quote expiry must not precede the quoted date")
     with store.transaction():
         get_supplier(store, supplier_id)
@@ -300,7 +301,7 @@ def record_quote(
                 unit_cost_cents_per_kg,
                 min_quantity_mg,
                 quoted,
-                expires_on,
+                expires,
                 note,
                 actor,
                 format_instant(now_utc()),

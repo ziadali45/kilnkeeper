@@ -168,3 +168,18 @@ def test_quote_minimum_quantity_honoured_in_snapshot(memory_store: Store) -> Non
     assert small.expected_unit_cost_cents_per_kg is None
     bulk = add_line(memory_store, order.id, material_id, ordered_mg=100 * KG, actor=ACTOR)
     assert bulk.expected_unit_cost_cents_per_kg == 80
+
+
+def test_garbage_dates_refused(memory_store: Store) -> None:
+    supplier_id, material_id = _supplier_and_material(memory_store)
+    with pytest.raises(ValidationError):
+        record_quote(
+            memory_store,
+            supplier_id,
+            material_id,
+            unit_cost_cents_per_kg=100,
+            actor=ACTOR,
+            quoted_on="banana",
+        )
+    with pytest.raises(ValidationError):
+        create_purchase_order(memory_store, supplier_id, actor=ACTOR, expected_on="soon")
