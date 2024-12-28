@@ -144,6 +144,7 @@ def receive_goods(
     actor: str,
     request_id: str | None = None,
     allow_over_receipt: bool = False,
+    allow_cost_variance: bool = False,
     note: str = "",
 ) -> GoodsReceipt:
     actor = require_actor(actor)
@@ -158,6 +159,8 @@ def receive_goods(
             raise ValidationError("actual cost must not be negative")
     if allow_over_receipt and not note.strip():
         raise ValidationError("over-receipt requires a note explaining it")
+    if allow_cost_variance and not note.strip():
+        raise ValidationError("cost variance requires a note explaining it")
     if request_id is not None and not request_id.strip():
         raise ValidationError("request_id must not be blank")
     with store.transaction():
@@ -194,6 +197,21 @@ def receive_goods(
                         "received_mg": received_mg,
                     },
                 )
+            if line.expected_unit_cost_cents_per_kg is not None and not allow_cost_variance:
+                expected = (
+                    received_mg * line.expected_unit_cost_cents_per_kg + 500_000
+                ) // 1_000_000
+                if cost > 3 * expected + 100:
+                    raise ConflictError(
+                        f"line {line_id}: actual cost {cost} is over 3x the"
+                        f" expected {expected} cents; pass allow_cost_variance"
+                        " with a note if this is real",
+                        details={
+                            "line_id": line_id,
+                            "expected_cents": expected,
+                            "actual_cents": cost,
+                        },
+                    )
             planned.append((line, received_mg, cost, over))
         stamp = format_instant(now_utc())
         cursor = store.execute(
