@@ -368,3 +368,28 @@ def test_pay_commission_request_id_replays(memory_store: Store) -> None:
         pay_commission(
             memory_store, commission_id, amount_cents=2_600, actor=ACTOR, request_id="pay-1"
         )
+
+
+def test_delivery_audit_names_pieces_not_picked_up(memory_store: Store) -> None:
+    client = _client(memory_store)
+    commission = create_commission(
+        memory_store, client, title="Vase", total_price_cents=10_000, actor=ACTOR
+    )
+    accept_commission(memory_store, commission.id, actor=ACTOR)
+    pay_commission(memory_store, commission.id, amount_cents=10_000, actor=ACTOR)
+    start_commission(memory_store, commission.id, actor=ACTOR)
+    piece = create_piece(
+        memory_store,
+        member_id=client,
+        title="Vase",
+        clay_body="stoneware",
+        weight_grams=800,
+        actor=ACTOR,
+        initial_state="cracked",
+    )
+    link_piece(memory_store, commission.id, piece.id, actor=ACTOR)
+    mark_ready(memory_store, commission.id, actor=ACTOR, allow_short=True, short_reason="cracked")
+    deliver_commission(memory_store, commission.id, actor=ACTOR)
+    row = memory_store.one("SELECT detail FROM audit_log WHERE action = 'commission.delivered'")
+    assert row is not None
+    assert f'"not_picked_up_piece_ids": [{piece.id}]' in str(row["detail"])

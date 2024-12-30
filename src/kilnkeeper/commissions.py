@@ -527,12 +527,15 @@ def deliver_commission(
             " AND unlinked_at IS NULL ORDER BY id",
             (commission_id,),
         )
+        not_picked_up: list[int] = []
         for row in piece_rows:
             piece = get_piece(store, int(row["piece_id"]))
             if piece.state == "ready":
                 transition_piece(
                     store, piece.id, "picked_up", actor=actor, note="commission delivery"
                 )
+            else:
+                not_picked_up.append(piece.id)
         stamp = format_instant(now_utc())
         store.execute(
             "UPDATE commissions SET status = 'delivered', delivered_at = ?,"
@@ -544,6 +547,10 @@ def deliver_commission(
             action="commission.delivered",
             entity="commission",
             entity_id=commission_id,
-            detail={"balance_due_cents": billed - paid, "override": allow_balance_due},
+            detail={
+                "balance_due_cents": billed - paid,
+                "override": allow_balance_due,
+                "not_picked_up_piece_ids": not_picked_up,
+            },
         )
         return get_commission(store, commission_id)
