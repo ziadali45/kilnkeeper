@@ -104,10 +104,32 @@ def get_receipt(store: Store, receipt_id: int) -> GoodsReceipt:
 def list_receipts(store: Store, order_id: int) -> list[GoodsReceipt]:
     get_purchase_order(store, order_id)
     rows = store.all(
-        "SELECT id FROM goods_receipts WHERE purchase_order_id = ? ORDER BY id",
+        "SELECT * FROM goods_receipts WHERE purchase_order_id = ? ORDER BY id",
         (order_id,),
     )
-    return [get_receipt(store, int(row["id"])) for row in rows]
+    if not rows:
+        return []
+    ids = [int(row["id"]) for row in rows]
+    marks = ", ".join("?" for _ in ids)
+    line_rows = store.all(
+        f"SELECT * FROM goods_receipt_lines WHERE receipt_id IN ({marks}) ORDER BY id",
+        tuple(ids),
+    )
+    lines: dict[int, list[ReceiptLine]] = {receipt_id: [] for receipt_id in ids}
+    for line_row in line_rows:
+        lines[int(line_row["receipt_id"])].append(_receipt_line_from_row(line_row))
+    return [
+        GoodsReceipt(
+            id=int(row["id"]),
+            purchase_order_id=int(row["purchase_order_id"]),
+            request_id=row["request_id"],
+            note=str(row["note"]),
+            received_by=str(row["received_by"]),
+            received_at=str(row["received_at"]),
+            lines=tuple(lines[int(row["id"])]),
+        )
+        for row in rows
+    ]
 
 
 # (line_id, received_mg, actual_cost_cents)
