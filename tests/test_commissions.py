@@ -393,3 +393,25 @@ def test_delivery_audit_names_pieces_not_picked_up(memory_store: Store) -> None:
     row = memory_store.one("SELECT detail FROM audit_log WHERE action = 'commission.delivered'")
     assert row is not None
     assert f'"not_picked_up_piece_ids": [{piece.id}]' in str(row["detail"])
+
+
+def test_cancel_reports_unapplied_disposition(memory_store: Store) -> None:
+    client = _client(memory_store)
+    commission_id = _terms_commission(memory_store, client)
+    piece = create_piece(
+        memory_store,
+        member_id=client,
+        title="Set",
+        clay_body="stoneware",
+        weight_grams=400,
+        actor=ACTOR,
+        initial_state="bisque_queued",
+    )
+    link_piece(memory_store, commission_id, piece.id, actor=ACTOR)
+    result = cancel_commission(
+        memory_store, commission_id, actor=ACTOR, reason="stop", piece_disposition="discard"
+    )
+    assert result.disposition_outcomes == (
+        {"piece_id": piece.id, "state_before": "bisque_queued", "applied": False},
+    )
+    assert get_piece(memory_store, piece.id).state == "bisque_queued"

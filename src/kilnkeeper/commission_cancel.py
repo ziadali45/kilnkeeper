@@ -27,12 +27,14 @@ class Cancellation:
     earned_cents: int
     settlement_cents: int
     refund_due_cents: int
+    disposition_outcomes: tuple[dict[str, object], ...] = ()
 
     def to_dict(self) -> dict[str, object]:
         payload = self.commission.to_dict()
         payload["earned_cents"] = self.earned_cents
         payload["settlement_cents"] = self.settlement_cents
         payload["refund_due_cents"] = self.refund_due_cents
+        payload["disposition_outcomes"] = list(self.disposition_outcomes)
         return payload
 
 
@@ -110,7 +112,7 @@ def cancel_commission(
                     format_instant(now_utc()),
                 ),
             )
-        _apply_disposition(store, commission, piece_disposition, actor)
+        outcomes = _apply_disposition(store, commission, piece_disposition, actor)
         stamp = format_instant(now_utc())
         store.execute(
             "UPDATE commissions SET status = 'cancelled', cancelled_at = ?,"
@@ -127,6 +129,7 @@ def cancel_commission(
                 "settlement_cents": settlement,
                 "refund_due_cents": refund_due,
                 "piece_disposition": piece_disposition,
+                "disposition_outcomes": outcomes,
             },
         )
         return Cancellation(
@@ -134,26 +137,35 @@ def cancel_commission(
             earned_cents=earned,
             settlement_cents=settlement,
             refund_due_cents=refund_due,
+            disposition_outcomes=tuple(outcomes),
         )
 
 
-def _apply_disposition(store: Store, commission: Commission, disposition: str, actor: str) -> None:
+def _apply_disposition(
+    store: Store, commission: Commission, disposition: str, actor: str
+) -> list[dict[str, object]]:
     rows = store.all(
         "SELECT piece_id FROM commission_pieces WHERE commission_id = ?"
         " AND unlinked_at IS NULL ORDER BY id",
         (commission.id,),
     )
+    outcomes: list[dict[str, object]] = []
     for row in rows:
         piece = get_piece(store, int(row["piece_id"]))
+        applied = False
         if disposition == "discard" and "discarded" in _allowed(piece.state):
             transition_piece(store, piece.id, "discarded", actor=actor, note="commission cancelled")
+            applied = True
         elif disposition == "returned_as_is" and piece.state == "ready":
             transition_piece(store, piece.id, "picked_up", actor=actor, note="commission cancelled")
+            applied = True
+        outcomes.append({"piece_id": piece.id, "state_before": piece.state, "applied": applied})
     store.execute(
         "UPDATE commission_pieces SET unlinked_at = ?, unlink_reason = ?"
         " WHERE commission_id = ? AND unlinked_at IS NULL",
         (format_instant(now_utc()), f"commission cancelled: {disposition}", commission.id),
     )
+    return outcomes
 
 
 def _allowed(state: str) -> tuple[str, ...]:
