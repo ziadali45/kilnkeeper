@@ -651,3 +651,14 @@ Percentages are one-decimal; a zero denominator renders `null`
 - `po close-short ID --reason TEXT --actor ACTOR` — accept a short
   delivery as final; the order closes as received.
 - `po receipts ID` — goods receipts with their stock movements.
+
+## `commission`
+
+- `commission create --client ID --title TEXT --total AMOUNT
+  [--quantity N] [--deposit-percent P] [--nonrefundable-percent P]
+  [--cancellation-fee-percent P] [--due-on DATE] [--maker ID]
+  [--clay-body TEXT] [--glaze-notes TEXT] [--notes TEXT]
+  --actor ACTOR` — quote a custom commission.
+- `commission list [--status S] [--client ID] [--maker ID]` —
+  commissions, newest first.
+- `commission show ID` — one commission.
