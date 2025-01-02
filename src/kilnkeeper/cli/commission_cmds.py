@@ -66,19 +66,22 @@ def _create(store: Store, args: argparse.Namespace) -> object:
         clay_body=args.clay_body,
         glaze_notes=args.glaze_notes,
         notes=args.notes,
-    )
+    ).to_dict()
 
 
 def _list(store: Store, args: argparse.Namespace) -> object:
-    return list_commissions(
-        store,
-        status=args.status,
-        client_member_id=args.client,
-        maker_member_id=args.maker,
-        limit=args.limit,
-        offset=args.offset,
-    )
+    return [
+        commission.to_dict()
+        for commission in list_commissions(
+            store,
+            status=args.status,
+            client_member_id=args.client,
+            maker_member_id=args.maker,
+            limit=args.limit,
+            offset=args.offset,
+        )
+    ]
 
 
 def _show(store: Store, args: argparse.Namespace) -> object:
-    return get_commission(store, args.commission_id)
+    return get_commission(store, args.commission_id).to_dict()
