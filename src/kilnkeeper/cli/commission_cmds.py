@@ -7,9 +7,12 @@ import argparse
 from kilnkeeper.cli.common import HandlerMap, SubParsers, add_actor, add_page_args
 from kilnkeeper.commissions import (
     STATUSES,
+    accept_commission,
     create_commission,
     get_commission,
     list_commissions,
+    start_commission,
+    update_commission,
 )
 from kilnkeeper.money import parse_cents
 from kilnkeeper.store import Store
@@ -43,10 +46,35 @@ def register(sub: SubParsers) -> HandlerMap:
     show = commands.add_parser("show", help="show one commission")
     show.add_argument("commission_id", type=int)
 
+    update = commands.add_parser("update", help="edit a commission")
+    update.add_argument("commission_id", type=int)
+    update.add_argument("--title")
+    update.add_argument("--total")
+    update.add_argument("--deposit-percent", type=int)
+    update.add_argument("--due-on")
+    update.add_argument("--clear-due-on", action="store_true")
+    update.add_argument("--maker", type=int)
+    update.add_argument("--notes")
+    update.add_argument("--glaze-notes")
+    add_actor(update)
+
+    accept = commands.add_parser("accept", help="accept a quote and charge the deposit")
+    accept.add_argument("commission_id", type=int)
+    add_actor(accept)
+
+    start = commands.add_parser("start", help="start work (deposit must be paid or waived)")
+    start.add_argument("commission_id", type=int)
+    start.add_argument("--waive-deposit", action="store_true")
+    start.add_argument("--waiver-reason", default="")
+    add_actor(start)
+
     return {
         ("commission", "create"): _create,
         ("commission", "list"): _list,
         ("commission", "show"): _show,
+        ("commission", "update"): _update,
+        ("commission", "accept"): _accept,
+        ("commission", "start"): _start,
     }
 
 
@@ -85,3 +113,33 @@ def _list(store: Store, args: argparse.Namespace) -> object:
 
 def _show(store: Store, args: argparse.Namespace) -> object:
     return get_commission(store, args.commission_id).to_dict()
+
+
+def _update(store: Store, args: argparse.Namespace) -> object:
+    return update_commission(
+        store,
+        args.commission_id,
+        actor=args.actor,
+        title=args.title,
+        total_price_cents=parse_cents(args.total, field="total") if args.total else None,
+        deposit_percent=args.deposit_percent,
+        due_on=args.due_on,
+        clear_due_on=args.clear_due_on,
+        maker_member_id=args.maker,
+        notes=args.notes,
+        glaze_notes=args.glaze_notes,
+    ).to_dict()
+
+
+def _accept(store: Store, args: argparse.Namespace) -> object:
+    return accept_commission(store, args.commission_id, actor=args.actor).to_dict()
+
+
+def _start(store: Store, args: argparse.Namespace) -> object:
+    return start_commission(
+        store,
+        args.commission_id,
+        actor=args.actor,
+        waive_deposit=args.waive_deposit,
+        waiver_reason=args.waiver_reason,
+    ).to_dict()

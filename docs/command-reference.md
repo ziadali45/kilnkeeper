@@ -662,3 +662,12 @@ Percentages are one-decimal; a zero denominator renders `null`
 - `commission list [--status S] [--client ID] [--maker ID]` —
   commissions, newest first.
 - `commission show ID` — one commission.
+- `commission update ID [--title TEXT] [--total AMOUNT]
+  [--deposit-percent P] [--due-on DATE] [--clear-due-on]
+  [--maker ID] [--notes TEXT] [--glaze-notes TEXT] --actor ACTOR` —
+  price and terms freeze at acceptance.
+- `commission accept ID --actor ACTOR` — accept the quote and charge
+  the deposit.
+- `commission start ID [--waive-deposit] [--waiver-reason TEXT]
+  --actor ACTOR` — start work; the deposit must be paid or waived
+  with a reason.
