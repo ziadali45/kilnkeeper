@@ -671,3 +671,12 @@ Percentages are one-decimal; a zero denominator renders `null`
 - `commission start ID [--waive-deposit] [--waiver-reason TEXT]
   --actor ACTOR` — start work; the deposit must be paid or waived
   with a reason.
+- `commission pay ID --amount AMOUNT [--method M] [--reference TEXT]
+  [--request-id ID] --actor ACTOR` — record a client payment; the
+  role (deposit/installment/final) is derived, and `--request-id`
+  makes retries replay.
+- `commission money ID` — billed, paid, balance due and any unpaid
+  refund.
+- `commission pay-refund ID [--method M] [--reference TEXT]
+  --actor ACTOR` — pay out a cancellation refund once; the member
+  credit is offset in the same transaction.

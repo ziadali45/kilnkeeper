@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 
 from kilnkeeper.cli.common import HandlerMap, SubParsers, add_actor, add_page_args
+from kilnkeeper.commission_money import commission_money, pay_commission, pay_refund
 from kilnkeeper.commissions import (
     STATUSES,
     accept_commission,
@@ -68,6 +69,23 @@ def register(sub: SubParsers) -> HandlerMap:
     start.add_argument("--waiver-reason", default="")
     add_actor(start)
 
+    pay = commands.add_parser("pay", help="record a client payment")
+    pay.add_argument("commission_id", type=int)
+    pay.add_argument("--amount", required=True)
+    pay.add_argument("--method", default="cash")
+    pay.add_argument("--reference", default="")
+    pay.add_argument("--request-id")
+    add_actor(pay)
+
+    money = commands.add_parser("money", help="billed, paid and balance view")
+    money.add_argument("commission_id", type=int)
+
+    refund = commands.add_parser("pay-refund", help="pay out a cancellation refund")
+    refund.add_argument("commission_id", type=int)
+    refund.add_argument("--method", default="cash")
+    refund.add_argument("--reference", default="")
+    add_actor(refund)
+
     return {
         ("commission", "create"): _create,
         ("commission", "list"): _list,
@@ -75,6 +93,9 @@ def register(sub: SubParsers) -> HandlerMap:
         ("commission", "update"): _update,
         ("commission", "accept"): _accept,
         ("commission", "start"): _start,
+        ("commission", "pay"): _pay,
+        ("commission", "money"): _money,
+        ("commission", "pay-refund"): _pay_refund,
     }
 
 
@@ -143,3 +164,29 @@ def _start(store: Store, args: argparse.Namespace) -> object:
         waive_deposit=args.waive_deposit,
         waiver_reason=args.waiver_reason,
     ).to_dict()
+
+
+def _pay(store: Store, args: argparse.Namespace) -> object:
+    return pay_commission(
+        store,
+        args.commission_id,
+        amount_cents=parse_cents(args.amount, field="amount"),
+        actor=args.actor,
+        method=args.method,
+        reference=args.reference,
+        request_id=args.request_id,
+    ).to_dict()
+
+
+def _money(store: Store, args: argparse.Namespace) -> object:
+    return commission_money(store, args.commission_id).to_dict()
+
+
+def _pay_refund(store: Store, args: argparse.Namespace) -> object:
+    return pay_refund(
+        store,
+        args.commission_id,
+        actor=args.actor,
+        method=args.method,
+        reference=args.reference,
+    )
