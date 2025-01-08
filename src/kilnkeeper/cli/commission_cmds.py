@@ -5,6 +5,12 @@ from __future__ import annotations
 import argparse
 
 from kilnkeeper.cli.common import HandlerMap, SubParsers, add_actor, add_page_args
+from kilnkeeper.commission_milestones import (
+    add_milestone,
+    complete_milestone,
+    list_milestones,
+    waive_milestone,
+)
 from kilnkeeper.commission_money import commission_money, pay_commission, pay_refund
 from kilnkeeper.commissions import (
     STATUSES,
@@ -86,6 +92,28 @@ def register(sub: SubParsers) -> HandlerMap:
     refund.add_argument("--reference", default="")
     add_actor(refund)
 
+    milestone = commands.add_parser("milestone-add", help="add a staged milestone")
+    milestone.add_argument("commission_id", type=int)
+    milestone.add_argument("--name", required=True)
+    milestone.add_argument("--amount", default="0")
+    milestone.add_argument("--due-on")
+    milestone.add_argument("--note", default="")
+    add_actor(milestone)
+
+    milestones = commands.add_parser("milestones", help="list milestones")
+    milestones.add_argument("commission_id", type=int)
+
+    complete = commands.add_parser("milestone-complete", help="complete and charge a milestone")
+    complete.add_argument("commission_id", type=int)
+    complete.add_argument("milestone_id", type=int)
+    add_actor(complete)
+
+    waive = commands.add_parser("milestone-waive", help="waive a pending milestone")
+    waive.add_argument("commission_id", type=int)
+    waive.add_argument("milestone_id", type=int)
+    waive.add_argument("--reason", default="")
+    add_actor(waive)
+
     return {
         ("commission", "create"): _create,
         ("commission", "list"): _list,
@@ -96,6 +124,10 @@ def register(sub: SubParsers) -> HandlerMap:
         ("commission", "pay"): _pay,
         ("commission", "money"): _money,
         ("commission", "pay-refund"): _pay_refund,
+        ("commission", "milestone-add"): _milestone_add,
+        ("commission", "milestones"): _milestones,
+        ("commission", "milestone-complete"): _milestone_complete,
+        ("commission", "milestone-waive"): _milestone_waive,
     }
 
 
@@ -190,3 +222,31 @@ def _pay_refund(store: Store, args: argparse.Namespace) -> object:
         method=args.method,
         reference=args.reference,
     )
+
+
+def _milestone_add(store: Store, args: argparse.Namespace) -> object:
+    return add_milestone(
+        store,
+        args.commission_id,
+        name=args.name,
+        actor=args.actor,
+        amount_cents=parse_cents(args.amount, field="amount"),
+        due_on=args.due_on,
+        note=args.note,
+    ).to_dict()
+
+
+def _milestones(store: Store, args: argparse.Namespace) -> object:
+    return [milestone.to_dict() for milestone in list_milestones(store, args.commission_id)]
+
+
+def _milestone_complete(store: Store, args: argparse.Namespace) -> object:
+    return complete_milestone(
+        store, args.commission_id, args.milestone_id, actor=args.actor
+    ).to_dict()
+
+
+def _milestone_waive(store: Store, args: argparse.Namespace) -> object:
+    return waive_milestone(
+        store, args.commission_id, args.milestone_id, actor=args.actor, reason=args.reason
+    ).to_dict()

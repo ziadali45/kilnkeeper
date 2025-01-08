@@ -680,3 +680,12 @@ Percentages are one-decimal; a zero denominator renders `null`
 - `commission pay-refund ID [--method M] [--reference TEXT]
   --actor ACTOR` — pay out a cancellation refund once; the member
   credit is offset in the same transaction.
+- `commission milestone-add ID --name TEXT [--amount AMOUNT]
+  [--due-on DATE] [--note TEXT] --actor ACTOR` — staged work;
+  deposit plus milestones may not exceed the total.
+- `commission milestones ID` — milestones in sequence order.
+- `commission milestone-complete ID MILESTONE_ID --actor ACTOR` —
+  complete and charge; only once work has started.
+- `commission milestone-waive ID MILESTONE_ID [--reason TEXT]
+  --actor ACTOR` — waive a pending milestone; its amount falls into
+  the final charge.
