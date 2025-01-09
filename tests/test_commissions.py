@@ -415,3 +415,20 @@ def test_cancel_reports_unapplied_disposition(memory_store: Store) -> None:
         {"piece_id": piece.id, "state_before": "bisque_queued", "applied": False},
     )
     assert get_piece(memory_store, piece.id).state == "bisque_queued"
+
+
+def test_unlink_refused_after_cancellation(memory_store: Store) -> None:
+    client = _client(memory_store)
+    commission_id = _terms_commission(memory_store, client)
+    piece = create_piece(
+        memory_store,
+        member_id=client,
+        title="Set",
+        clay_body="stoneware",
+        weight_grams=400,
+        actor=ACTOR,
+    )
+    link_piece(memory_store, commission_id, piece.id, actor=ACTOR)
+    cancel_commission(memory_store, commission_id, actor=ACTOR, reason="stop")
+    with pytest.raises(ConflictError):
+        unlink_piece(memory_store, commission_id, piece.id, actor=ACTOR, reason="rewrite")

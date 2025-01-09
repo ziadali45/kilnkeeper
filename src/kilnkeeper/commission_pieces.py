@@ -132,7 +132,12 @@ def unlink_piece(
     if not reason.strip():
         raise ValidationError("unlinking a piece requires a reason")
     with store.transaction():
-        get_commission(store, commission_id)
+        commission = get_commission(store, commission_id)
+        if commission.status in ("delivered", "cancelled"):
+            raise ConflictError(
+                f"commission {commission_id} is {commission.status}; its piece history is final",
+                details={"commission_id": commission_id, "status": commission.status},
+            )
         row = store.one(
             "SELECT id FROM commission_pieces WHERE commission_id = ?"
             " AND piece_id = ? AND unlinked_at IS NULL",
