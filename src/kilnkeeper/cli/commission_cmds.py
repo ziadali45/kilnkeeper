@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 
 from kilnkeeper.cli.common import HandlerMap, SubParsers, add_actor, add_page_args
+from kilnkeeper.commission_cancel import cancel_commission
 from kilnkeeper.commission_milestones import (
     add_milestone,
     complete_milestone,
@@ -12,12 +13,16 @@ from kilnkeeper.commission_milestones import (
     waive_milestone,
 )
 from kilnkeeper.commission_money import commission_money, pay_commission, pay_refund
+from kilnkeeper.commission_pieces import ROLES, link_piece, list_commission_pieces, unlink_piece
 from kilnkeeper.commissions import (
+    DISPOSITIONS,
     STATUSES,
     accept_commission,
     create_commission,
+    deliver_commission,
     get_commission,
     list_commissions,
+    mark_ready,
     start_commission,
     update_commission,
 )
@@ -114,6 +119,40 @@ def register(sub: SubParsers) -> HandlerMap:
     waive.add_argument("--reason", default="")
     add_actor(waive)
 
+    link = commands.add_parser("link-piece", help="link a piece to the commission")
+    link.add_argument("commission_id", type=int)
+    link.add_argument("piece_id", type=int)
+    link.add_argument("--role", choices=ROLES, default="primary")
+    add_actor(link)
+
+    unlink = commands.add_parser("unlink-piece", help="unlink a piece")
+    unlink.add_argument("commission_id", type=int)
+    unlink.add_argument("piece_id", type=int)
+    unlink.add_argument("--reason", required=True)
+    add_actor(unlink)
+
+    pieces = commands.add_parser("pieces", help="list linked pieces")
+    pieces.add_argument("commission_id", type=int)
+    pieces.add_argument("--all", action="store_true", help="include unlinked history")
+
+    ready = commands.add_parser("ready", help="mark ready and charge the final balance")
+    ready.add_argument("commission_id", type=int)
+    ready.add_argument("--allow-short", action="store_true")
+    ready.add_argument("--short-reason", default="")
+    add_actor(ready)
+
+    deliver = commands.add_parser("deliver", help="hand over the finished work")
+    deliver.add_argument("commission_id", type=int)
+    deliver.add_argument("--allow-balance-due", action="store_true")
+    deliver.add_argument("--note", default="")
+    add_actor(deliver)
+
+    cancel = commands.add_parser("cancel", help="cancel with settlement")
+    cancel.add_argument("commission_id", type=int)
+    cancel.add_argument("--reason", required=True)
+    cancel.add_argument("--disposition", choices=DISPOSITIONS, default="returned_as_is")
+    add_actor(cancel)
+
     return {
         ("commission", "create"): _create,
         ("commission", "list"): _list,
@@ -128,6 +167,12 @@ def register(sub: SubParsers) -> HandlerMap:
         ("commission", "milestones"): _milestones,
         ("commission", "milestone-complete"): _milestone_complete,
         ("commission", "milestone-waive"): _milestone_waive,
+        ("commission", "link-piece"): _link_piece,
+        ("commission", "unlink-piece"): _unlink_piece,
+        ("commission", "pieces"): _pieces,
+        ("commission", "ready"): _ready,
+        ("commission", "deliver"): _deliver,
+        ("commission", "cancel"): _cancel,
     }
 
 
@@ -249,4 +294,52 @@ def _milestone_complete(store: Store, args: argparse.Namespace) -> object:
 def _milestone_waive(store: Store, args: argparse.Namespace) -> object:
     return waive_milestone(
         store, args.commission_id, args.milestone_id, actor=args.actor, reason=args.reason
+    ).to_dict()
+
+
+def _link_piece(store: Store, args: argparse.Namespace) -> object:
+    return link_piece(
+        store, args.commission_id, args.piece_id, actor=args.actor, role=args.role
+    ).to_dict()
+
+
+def _unlink_piece(store: Store, args: argparse.Namespace) -> object:
+    unlink_piece(store, args.commission_id, args.piece_id, actor=args.actor, reason=args.reason)
+    return {"commission_id": args.commission_id, "piece_id": args.piece_id, "unlinked": True}
+
+
+def _pieces(store: Store, args: argparse.Namespace) -> object:
+    return [
+        link.to_dict()
+        for link in list_commission_pieces(store, args.commission_id, active_only=not args.all)
+    ]
+
+
+def _ready(store: Store, args: argparse.Namespace) -> object:
+    return mark_ready(
+        store,
+        args.commission_id,
+        actor=args.actor,
+        allow_short=args.allow_short,
+        short_reason=args.short_reason,
+    ).to_dict()
+
+
+def _deliver(store: Store, args: argparse.Namespace) -> object:
+    return deliver_commission(
+        store,
+        args.commission_id,
+        actor=args.actor,
+        allow_balance_due=args.allow_balance_due,
+        note=args.note,
+    ).to_dict()
+
+
+def _cancel(store: Store, args: argparse.Namespace) -> object:
+    return cancel_commission(
+        store,
+        args.commission_id,
+        actor=args.actor,
+        reason=args.reason,
+        piece_disposition=args.disposition,
     ).to_dict()

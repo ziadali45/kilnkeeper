@@ -689,3 +689,17 @@ Percentages are one-decimal; a zero denominator renders `null`
 - `commission milestone-waive ID MILESTONE_ID [--reason TEXT]
   --actor ACTOR` — waive a pending milestone; its amount falls into
   the final charge.
+- `commission link-piece ID PIECE_ID [--role R] --actor ACTOR` —
+  link a client-owned piece; one active commission per piece.
+- `commission unlink-piece ID PIECE_ID --reason TEXT --actor ACTOR`.
+- `commission pieces ID [--all]` — linked pieces, optionally with
+  unlinked history.
+- `commission ready ID [--allow-short] [--short-reason TEXT]
+  --actor ACTOR` — milestones settled and enough ready pieces;
+  charges the final balance so billed equals the total.
+- `commission deliver ID [--allow-balance-due] [--note TEXT]
+  --actor ACTOR` — balance settled (or audited override); ready
+  pieces move to picked up.
+- `commission cancel ID --reason TEXT [--disposition D]
+  --actor ACTOR` — settlement: earned, refund due and per-piece
+  disposition outcomes are reported.
