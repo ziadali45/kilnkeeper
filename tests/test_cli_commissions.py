@@ -104,3 +104,106 @@ def test_commission_update_accept_start(cli_db: str, capsys: pytest.CaptureFixtu
         == 0
     )
     assert _json(capsys)["status"] == "in_progress"
+
+
+def test_commission_full_flow_cli(cli_db: str, capsys: pytest.CaptureFixture[str]) -> None:
+    run_cli(
+        cli_db, "member", "add", "--name", "Ada", "--email", "ada@example.org", "--actor", "desk"
+    )
+    capsys.readouterr()
+    run_cli(
+        cli_db,
+        "commission",
+        "create",
+        "--client",
+        "1",
+        "--title",
+        "Vase",
+        "--total",
+        "100.00",
+        "--actor",
+        "desk",
+    )
+    capsys.readouterr()
+    assert run_cli(cli_db, "commission", "accept", "1", "--actor", "desk") == 0
+    capsys.readouterr()
+    assert (
+        run_cli(
+            cli_db,
+            "commission",
+            "pay",
+            "1",
+            "--amount",
+            "50.00",
+            "--request-id",
+            "p1",
+            "--actor",
+            "desk",
+        )
+        == 0
+    )
+    capsys.readouterr()
+    # Retry replays instead of double-paying.
+    assert (
+        run_cli(
+            cli_db,
+            "commission",
+            "pay",
+            "1",
+            "--amount",
+            "50.00",
+            "--request-id",
+            "p1",
+            "--actor",
+            "desk",
+        )
+        == 0
+    )
+    capsys.readouterr()
+    assert run_cli(cli_db, "--json", "commission", "money", "1") == 0
+    assert _json(capsys)["paid_cents"] == 5_000
+    assert run_cli(cli_db, "commission", "start", "1", "--actor", "desk") == 0
+    capsys.readouterr()
+    assert (
+        run_cli(
+            cli_db,
+            "piece",
+            "create",
+            "--member",
+            "1",
+            "--title",
+            "Vase",
+            "--clay-body",
+            "stoneware",
+            "--weight-grams",
+            "800",
+            "--actor",
+            "desk",
+        )
+        == 0
+    )
+    capsys.readouterr()
+    assert run_cli(cli_db, "commission", "link-piece", "1", "1", "--actor", "desk") == 0
+    capsys.readouterr()
+    assert (
+        run_cli(
+            cli_db,
+            "--json",
+            "commission",
+            "ready",
+            "1",
+            "--allow-short",
+            "--short-reason",
+            "still drying",
+            "--actor",
+            "desk",
+        )
+        == 0
+    )
+    assert _json(capsys)["status"] == "ready"
+    assert run_cli(cli_db, "commission", "deliver", "1", "--actor", "desk") == 1
+    capsys.readouterr()
+    run_cli(cli_db, "commission", "pay", "1", "--amount", "50.00", "--actor", "desk")
+    capsys.readouterr()
+    assert run_cli(cli_db, "--json", "commission", "deliver", "1", "--actor", "desk") == 0
+    assert _json(capsys)["status"] == "delivered"
