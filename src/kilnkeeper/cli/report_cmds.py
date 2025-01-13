@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 
 from kilnkeeper.cli.common import HandlerMap, SubParsers
+from kilnkeeper.reports.commissions import commissions_report
 from kilnkeeper.reports.kilns import kilns_report
 from kilnkeeper.reports.members import members_report
 from kilnkeeper.reports.period import parse_period_bound, resolve_period
@@ -60,6 +61,7 @@ def register(sub: SubParsers) -> HandlerMap:
 
     commands.add_parser("open-orders", help="open purchase orders and overdue flags")
     commands.add_parser("reorder", help="materials to reorder, net of stock on order")
+    commands.add_parser("commissions", help="open commission pipeline and balances")
 
     return {
         ("report", "utilisation"): _utilisation,
@@ -70,6 +72,7 @@ def register(sub: SubParsers) -> HandlerMap:
         ("report", "procurement"): _procurement,
         ("report", "open-orders"): _open_orders,
         ("report", "reorder"): _reorder,
+        ("report", "commissions"): _commissions,
     }
 
 
@@ -125,3 +128,7 @@ def _open_orders(store: Store, args: argparse.Namespace) -> object:
 
 def _reorder(store: Store, args: argparse.Namespace) -> object:
     return reorder_report(store)
+
+
+def _commissions(store: Store, args: argparse.Namespace) -> object:
+    return commissions_report(store)

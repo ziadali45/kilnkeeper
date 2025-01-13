@@ -480,6 +480,8 @@ Percentages are one-decimal; a zero denominator renders `null`
 - `report reorder` — materials at/below their reorder threshold,
   shortfall net of stock already on order, with the cheapest
   current quote as suggested source.
+- `report commissions` — open commission pipeline with overdue
+  flags, balances due and unpaid refunds.
 
 ## `instructor`
 
