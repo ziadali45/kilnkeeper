@@ -94,7 +94,7 @@ documented in the command reference; a healthy run is silent.
 - `backup create|verify|restore` — checksum-manifest snapshots via
   the SQLite online backup API, read-only verification, and restore
   with a verified pre-restore safety backup.
-- `report utilisation|revenue|pieces|kilns|members|procurement|open-orders|reorder`
+- `report utilisation|revenue|pieces|kilns|members|procurement|open-orders|reorder|commissions`
   — read-only reports over a half-open period: utilisation with
   no-show/buffer separation, charged beside collected revenue, piece
   aging with a stale-pickup list, kiln fill/outcomes/fees, member
@@ -123,6 +123,10 @@ documented in the command reference; a healthy run is silent.
   orders with quote-snapshot expected costs, atomic partial receiving
   into the stock ledger at actual cost, over-receipt guards, and
   price history with variance.
+- `commission create|list|show|update|accept|start|pay|money|pay-refund|milestone-add|milestones|milestone-complete|milestone-waive|link-piece|unlink-piece|pieces|ready|deliver|cancel`
+  — custom orders: quoted terms freeze at acceptance, deposit and
+  milestone charges, idempotent client payments, piece links, and
+  cancellation settlement with refund payout.
 
 Run `kilnkeeper <command> --help` for the flags of any command. Booking
 and load windows are ISO-8601 datetimes with a timezone, for example
