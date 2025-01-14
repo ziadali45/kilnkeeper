@@ -301,6 +301,45 @@ def _purchase_orders(store: Store, today: str, stale_before: str) -> list[Check]
     return checks
 
 
+def _commissions(store: Store, today: str, stale_before: str) -> list[Check]:
+    overdue = _example_ids(
+        store,
+        "SELECT id FROM commissions"
+        " WHERE status IN ('accepted', 'in_progress', 'ready')"
+        " AND due_on IS NOT NULL AND due_on < ? ORDER BY id",
+        (today,),
+    )
+    unpaid_refunds = _example_ids(
+        store,
+        "SELECT commission_id FROM commission_refunds WHERE paid_out_at IS NULL"
+        " ORDER BY commission_id",
+    )
+    stale_ready = _example_ids(
+        store,
+        "SELECT id FROM commissions WHERE status = 'ready' AND ready_at < ? ORDER BY id",
+        (stale_before,),
+    )
+    return [
+        Check(
+            "overdue_commissions",
+            "warn" if overdue else "ok",
+            f"overdue commissions: {overdue}" if overdue else "none overdue",
+        ),
+        Check(
+            "unpaid_commission_refunds",
+            "warn" if unpaid_refunds else "ok",
+            f"refunds awaiting payout: {unpaid_refunds}"
+            if unpaid_refunds
+            else "no refunds awaiting payout",
+        ),
+        Check(
+            "stale_ready_commissions",
+            "warn" if stale_ready else "ok",
+            f"ready but not delivered: {stale_ready}" if stale_ready else "none stale",
+        ),
+    ]
+
+
 def run_doctor(
     store: Store, *, stale_days: int = 30, now: datetime | None = None
 ) -> dict[str, object]:
@@ -320,6 +359,11 @@ def run_doctor(
         _audit(store),
         _kiln_maintenance(store),
         *_purchase_orders(
+            store,
+            moment.date().isoformat(),
+            format_instant(moment - timedelta(days=stale_days)),
+        ),
+        *_commissions(
             store,
             moment.date().isoformat(),
             format_instant(moment - timedelta(days=stale_days)),

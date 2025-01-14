@@ -54,3 +54,26 @@ def test_doctor_writes_nothing(db: str) -> None:
     assert main(["--db", db, "doctor"]) == 0
     after = hashlib.sha256(Path(db).read_bytes()).hexdigest()
     assert before == after
+
+
+def test_doctor_warns_overdue_commission(db: str, capsys: pytest.CaptureFixture[str]) -> None:
+    store = Store.open(db)
+    store.execute(
+        "INSERT INTO members (name, email, status, joined_on, created_at, updated_at)"
+        " VALUES ('Ada', 'ada@example.org', 'active', '2026-01-01',"
+        " '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')"
+    )
+    store.execute(
+        "INSERT INTO commissions (client_member_id, title, quantity, status,"
+        " total_price_cents, deposit_percent, deposit_due_cents,"
+        " nonrefundable_deposit_percent, cancellation_fee_percent, due_on,"
+        " created_by, created_at, updated_at) VALUES"
+        " (1, 'Set', 1, 'in_progress', 10000, 50, 5000, 0, 0, '2020-01-01',"
+        " 'desk', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')"
+    )
+    store.close()
+    capsys.readouterr()
+    assert main(["--db", db, "--json", "doctor"]) == 1
+    report = json.loads(capsys.readouterr().out)
+    check = next(c for c in report["checks"] if c["name"] == "overdue_commissions")
+    assert check["status"] == "warn"
