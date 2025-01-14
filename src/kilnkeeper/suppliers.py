@@ -16,7 +16,7 @@ from kilnkeeper.materials import get_material
 from kilnkeeper.members import clean_email
 from kilnkeeper.query import ClauseBuilder, get_or_404, page_clause
 from kilnkeeper.store import Store
-from kilnkeeper.timewin import format_instant, now_utc
+from kilnkeeper.timewin import format_instant, now_utc, parse_date
 
 STATUSES = ("active", "inactive")
 
@@ -284,8 +284,9 @@ def record_quote(
         raise ValidationError("unit cost must not be negative")
     if min_quantity_mg < 0:
         raise ValidationError("minimum quantity must not be negative")
-    quoted = quoted_on or now_utc().date().isoformat()
-    if expires_on is not None and expires_on < quoted:
+    quoted = parse_date(quoted_on, field="quoted_on") if quoted_on else now_utc().date().isoformat()
+    expires = parse_date(expires_on, field="expires_on") if expires_on is not None else None
+    if expires is not None and expires < quoted:
         raise ValidationError("quote expiry must not precede the quoted date")
     with store.transaction():
         get_supplier(store, supplier_id)
@@ -300,7 +301,7 @@ def record_quote(
                 unit_cost_cents_per_kg,
                 min_quantity_mg,
                 quoted,
-                expires_on,
+                expires,
                 note,
                 actor,
                 format_instant(now_utc()),
@@ -338,15 +339,22 @@ def list_quotes(
 
 
 def latest_quote(
-    store: Store, supplier_id: int, material_id: int, *, on: str | None = None
+    store: Store,
+    supplier_id: int,
+    material_id: int,
+    *,
+    on: str | None = None,
+    quantity_mg: int | None = None,
 ) -> PriceQuote | None:
-    """Newest quote on or before ``on`` that has not expired by then."""
+    """Newest quote on or before ``on`` that has not expired by then.
+    With ``quantity_mg``, only quotes whose minimum the quantity meets."""
     day = on or now_utc().date().isoformat()
     row = store.one(
         "SELECT * FROM supplier_price_quotes WHERE supplier_id = ? AND material_id = ?"
         " AND quoted_on <= ? AND (expires_on IS NULL OR expires_on >= ?)"
+        " AND (? IS NULL OR min_quantity_mg <= ?)"
         " ORDER BY quoted_on DESC, id DESC LIMIT 1",
-        (supplier_id, material_id, day, day),
+        (supplier_id, material_id, day, day, quantity_mg, quantity_mg),
     )
     return None if row is None else _quote_from_row(row)
 

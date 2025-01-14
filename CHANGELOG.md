@@ -6,6 +6,25 @@ source of truth and packaging reads it from there.
 
 ## Unreleased
 
+## 0.18.0 — 2026-12-27
+
+- Commissions: custom orders quoted → accepted → in progress →
+  ready → delivered, with terms frozen at acceptance, deposit and
+  milestone charges, derived money view, idempotent client payments
+  by request id, piece linking (only ready pieces count toward
+  quantity), final charge at ready, balance-gated delivery, and
+  cancellation settlement (earned, refund due, per-piece
+  disposition outcomes) with once-only refund payout that offsets
+  the member credit. Commission pipeline report and doctor checks
+  for overdue work, unpaid refunds and stale ready orders.
+- Audit fixes: refund payout no longer double-counts, milestones
+  complete only after work starts, payment roles must match the
+  derived role, quote minimum quantities honoured in order
+  snapshots and reorder suggestions, extreme receipt-cost variance
+  needs an explicit flag, orders with received stock close as
+  received, and garbage dates are refused across procurement and
+  commissions.
+
 ## 0.17.0 — 2026-12-27
 
 - Procurement: suppliers (deactivate, never delete) with append-only

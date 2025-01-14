@@ -167,3 +167,30 @@ def test_price_history(memory_store: Store) -> None:
     assert quotes[1].change_bps == 1000
     actuals = [point for point in history if point.kind == "actual"]
     assert actuals[0].unit_cost_cents_per_kg == 120
+
+
+def test_extreme_receipt_cost_needs_variance_flag(memory_store: Store) -> None:
+    supplier = create_supplier(memory_store, name="Glaze Co", actor=ACTOR)
+    material = create_material(memory_store, name="Frit", actor=ACTOR)
+    order = create_purchase_order(memory_store, supplier.id, actor=ACTOR)
+    line = add_line(
+        memory_store,
+        order.id,
+        material.id,
+        ordered_mg=KG,
+        actor=ACTOR,
+        expected_unit_cost_cents_per_kg=100,
+    )
+    place_order(memory_store, order.id, actor=ACTOR)
+    with pytest.raises(ConflictError):
+        receive_goods(memory_store, order.id, [(line.id, KG, 999_999)], actor=ACTOR)
+    assert stock_balance_mg(memory_store, material.id) == 0
+    receive_goods(
+        memory_store,
+        order.id,
+        [(line.id, KG, 999_999)],
+        actor=ACTOR,
+        allow_cost_variance=True,
+        note="supplier invoice verified",
+    )
+    assert stock_value_cents(memory_store, material.id) == 999_999

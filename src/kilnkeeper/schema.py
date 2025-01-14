@@ -1180,4 +1180,158 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
         "CREATE INDEX receipt_lines_po_line_idx"
         " ON goods_receipt_lines (purchase_order_line_id, id)",
     ),
+    # 32: widen charge kinds for commissions (same rebuild as 8/18).
+    (
+        """
+        CREATE TABLE charges_new (
+            id INTEGER PRIMARY KEY,
+            member_id INTEGER NOT NULL REFERENCES members(id),
+            kind TEXT NOT NULL CHECK (kind IN (
+                'booking', 'cancellation', 'firing', 'manual', 'adjustment',
+                'membership', 'glaze', 'class', 'shop', 'commission'
+            )),
+            amount_cents INTEGER NOT NULL CHECK (amount_cents != 0),
+            description TEXT NOT NULL CHECK (length(trim(description)) > 0),
+            source_type TEXT,
+            source_id INTEGER,
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            voided_at TEXT,
+            voided_by TEXT,
+            void_reason TEXT,
+            CHECK ((source_type IS NULL) = (source_id IS NULL))
+        )
+        """,
+        "INSERT INTO charges_new (id, member_id, kind, amount_cents, description,"
+        " source_type, source_id, created_by, created_at, voided_at, voided_by,"
+        " void_reason) SELECT id, member_id, kind, amount_cents, description,"
+        " source_type, source_id, created_by, created_at, voided_at, voided_by,"
+        " void_reason FROM charges",
+        "DROP TABLE charges",
+        "ALTER TABLE charges_new RENAME TO charges",
+        "CREATE UNIQUE INDEX charges_source_idx ON charges (source_type, source_id, kind)"
+        " WHERE source_type IS NOT NULL",
+        "CREATE INDEX charges_member_idx ON charges (member_id, created_at, id)",
+        "CREATE INDEX charges_created_kind_idx ON charges (created_at, kind)",
+    ),
+    # 33: custom commissions. Terms snapshot at creation; money moves
+    # through billing charges/payments with link tables (migration 35).
+    (
+        """
+        CREATE TABLE commissions (
+            id INTEGER PRIMARY KEY,
+            client_member_id INTEGER NOT NULL REFERENCES members(id),
+            maker_member_id INTEGER REFERENCES members(id),
+            title TEXT NOT NULL CHECK (length(trim(title)) > 0),
+            description TEXT NOT NULL DEFAULT '',
+            quantity INTEGER NOT NULL DEFAULT 1 CHECK (quantity >= 1),
+            status TEXT NOT NULL DEFAULT 'quoted'
+                CHECK (status IN ('quoted', 'accepted', 'in_progress', 'ready',
+                                  'delivered', 'cancelled')),
+            total_price_cents INTEGER NOT NULL CHECK (total_price_cents > 0),
+            deposit_percent INTEGER NOT NULL DEFAULT 50
+                CHECK (deposit_percent BETWEEN 0 AND 100),
+            deposit_due_cents INTEGER NOT NULL CHECK (deposit_due_cents >= 0),
+            nonrefundable_deposit_percent INTEGER NOT NULL DEFAULT 0
+                CHECK (nonrefundable_deposit_percent BETWEEN 0 AND 100),
+            cancellation_fee_percent INTEGER NOT NULL DEFAULT 0
+                CHECK (cancellation_fee_percent BETWEEN 0 AND 100),
+            cancellation_terms TEXT NOT NULL DEFAULT '',
+            due_on TEXT,
+            clay_body TEXT NOT NULL DEFAULT '',
+            glaze_notes TEXT NOT NULL DEFAULT '',
+            notes TEXT NOT NULL DEFAULT '',
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            accepted_at TEXT,
+            deposit_waived_at TEXT,
+            deposit_waiver_reason TEXT,
+            ready_at TEXT,
+            delivered_at TEXT,
+            delivery_note TEXT,
+            cancelled_at TEXT,
+            cancel_reason TEXT,
+            piece_disposition TEXT
+                CHECK (piece_disposition IN ('returned_as_is', 'studio_keeps',
+                                             'discard', 'client_abandons')),
+            CHECK (deposit_due_cents <= total_price_cents)
+        )
+        """,
+        "CREATE INDEX commissions_status_idx ON commissions (status, due_on, id)",
+        "CREATE INDEX commissions_client_idx ON commissions (client_member_id, status, id)",
+    ),
+    # 34: commission milestones and piece links.
+    (
+        """
+        CREATE TABLE commission_milestones (
+            id INTEGER PRIMARY KEY,
+            commission_id INTEGER NOT NULL REFERENCES commissions(id),
+            sequence INTEGER NOT NULL CHECK (sequence >= 1),
+            name TEXT NOT NULL CHECK (length(trim(name)) > 0),
+            amount_cents INTEGER NOT NULL DEFAULT 0 CHECK (amount_cents >= 0),
+            due_on TEXT,
+            status TEXT NOT NULL DEFAULT 'pending'
+                CHECK (status IN ('pending', 'done', 'waived')),
+            completed_at TEXT,
+            note TEXT NOT NULL DEFAULT '',
+            charge_id INTEGER UNIQUE REFERENCES charges(id),
+            UNIQUE (commission_id, sequence)
+        )
+        """,
+        "CREATE INDEX commission_milestones_idx ON commission_milestones (commission_id, sequence)",
+        """
+        CREATE TABLE commission_pieces (
+            id INTEGER PRIMARY KEY,
+            commission_id INTEGER NOT NULL REFERENCES commissions(id),
+            piece_id INTEGER NOT NULL REFERENCES pieces(id),
+            role TEXT NOT NULL DEFAULT 'primary'
+                CHECK (role IN ('primary', 'replacement', 'extra')),
+            linked_by TEXT NOT NULL,
+            linked_at TEXT NOT NULL,
+            unlinked_at TEXT,
+            unlink_reason TEXT
+        )
+        """,
+        "CREATE UNIQUE INDEX commission_pieces_active_idx"
+        " ON commission_pieces (piece_id) WHERE unlinked_at IS NULL",
+        "CREATE INDEX commission_pieces_commission_idx ON commission_pieces (commission_id, id)",
+    ),
+    # 35: commission payment links and cancellation refunds. Payments
+    # carry no source identity in billing, so links are explicit.
+    (
+        """
+        CREATE TABLE commission_payment_links (
+            id INTEGER PRIMARY KEY,
+            commission_id INTEGER NOT NULL REFERENCES commissions(id),
+            payment_id INTEGER NOT NULL UNIQUE REFERENCES payments(id),
+            role TEXT NOT NULL
+                CHECK (role IN ('deposit', 'installment', 'final', 'other')),
+            linked_by TEXT NOT NULL,
+            linked_at TEXT NOT NULL
+        )
+        """,
+        "CREATE INDEX commission_payment_links_idx ON commission_payment_links (commission_id, id)",
+        """
+        CREATE TABLE commission_refunds (
+            id INTEGER PRIMARY KEY,
+            commission_id INTEGER NOT NULL UNIQUE REFERENCES commissions(id),
+            amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
+            adjustment_charge_id INTEGER REFERENCES charges(id),
+            reason TEXT NOT NULL DEFAULT '',
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            paid_out_at TEXT,
+            paid_out_method TEXT
+                CHECK (paid_out_method IN ('cash', 'card', 'transfer', 'other')),
+            paid_out_reference TEXT NOT NULL DEFAULT ''
+        )
+        """,
+    ),
+    # 36: commission payment request identity for idempotent retries.
+    (
+        "ALTER TABLE commission_payment_links ADD COLUMN request_id TEXT",
+        "CREATE UNIQUE INDEX commission_payment_request_idx"
+        " ON commission_payment_links (request_id) WHERE request_id IS NOT NULL",
+    ),
 )

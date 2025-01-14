@@ -141,14 +141,21 @@ def reorder_report(store: Store, *, now: datetime | None = None) -> dict[str, ob
         on_order = int(pending["pending_mg"]) if pending is not None else 0
         on_hand = int(row["on_hand_mg"])
         threshold = int(row["reorder_threshold_mg"])
+        shortfall = max(0, threshold - on_hand - on_order)
         quote = store.one(
             "SELECT q.supplier_id, s.name AS supplier_name,"
             " q.unit_cost_cents_per_kg FROM supplier_price_quotes q"
             " JOIN suppliers s ON s.id = q.supplier_id AND s.status = 'active'"
             " WHERE q.material_id = ? AND q.quoted_on <= ?"
             "   AND (q.expires_on IS NULL OR q.expires_on >= ?)"
+            "   AND q.min_quantity_mg <= ?"
             " ORDER BY q.unit_cost_cents_per_kg, q.id DESC LIMIT 1",
-            (material_id, moment.date().isoformat(), moment.date().isoformat()),
+            (
+                material_id,
+                moment.date().isoformat(),
+                moment.date().isoformat(),
+                max(shortfall, threshold),
+            ),
         )
         materials.append(
             {
@@ -157,7 +164,7 @@ def reorder_report(store: Store, *, now: datetime | None = None) -> dict[str, ob
                 "on_hand_mg": on_hand,
                 "reorder_threshold_mg": threshold,
                 "on_order_mg": on_order,
-                "shortfall_mg": max(0, threshold - on_hand - on_order),
+                "shortfall_mg": shortfall,
                 "suggested_supplier_id": (int(quote["supplier_id"]) if quote is not None else None),
                 "suggested_supplier_name": (
                     str(quote["supplier_name"]) if quote is not None else None

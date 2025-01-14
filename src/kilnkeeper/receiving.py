@@ -104,10 +104,32 @@ def get_receipt(store: Store, receipt_id: int) -> GoodsReceipt:
 def list_receipts(store: Store, order_id: int) -> list[GoodsReceipt]:
     get_purchase_order(store, order_id)
     rows = store.all(
-        "SELECT id FROM goods_receipts WHERE purchase_order_id = ? ORDER BY id",
+        "SELECT * FROM goods_receipts WHERE purchase_order_id = ? ORDER BY id",
         (order_id,),
     )
-    return [get_receipt(store, int(row["id"])) for row in rows]
+    if not rows:
+        return []
+    ids = [int(row["id"]) for row in rows]
+    marks = ", ".join("?" for _ in ids)
+    line_rows = store.all(
+        f"SELECT * FROM goods_receipt_lines WHERE receipt_id IN ({marks}) ORDER BY id",
+        tuple(ids),
+    )
+    lines: dict[int, list[ReceiptLine]] = {receipt_id: [] for receipt_id in ids}
+    for line_row in line_rows:
+        lines[int(line_row["receipt_id"])].append(_receipt_line_from_row(line_row))
+    return [
+        GoodsReceipt(
+            id=int(row["id"]),
+            purchase_order_id=int(row["purchase_order_id"]),
+            request_id=row["request_id"],
+            note=str(row["note"]),
+            received_by=str(row["received_by"]),
+            received_at=str(row["received_at"]),
+            lines=tuple(lines[int(row["id"])]),
+        )
+        for row in rows
+    ]
 
 
 # (line_id, received_mg, actual_cost_cents)
@@ -144,6 +166,7 @@ def receive_goods(
     actor: str,
     request_id: str | None = None,
     allow_over_receipt: bool = False,
+    allow_cost_variance: bool = False,
     note: str = "",
 ) -> GoodsReceipt:
     actor = require_actor(actor)
@@ -158,6 +181,8 @@ def receive_goods(
             raise ValidationError("actual cost must not be negative")
     if allow_over_receipt and not note.strip():
         raise ValidationError("over-receipt requires a note explaining it")
+    if allow_cost_variance and not note.strip():
+        raise ValidationError("cost variance requires a note explaining it")
     if request_id is not None and not request_id.strip():
         raise ValidationError("request_id must not be blank")
     with store.transaction():
@@ -194,6 +219,21 @@ def receive_goods(
                         "received_mg": received_mg,
                     },
                 )
+            if line.expected_unit_cost_cents_per_kg is not None and not allow_cost_variance:
+                expected = (
+                    received_mg * line.expected_unit_cost_cents_per_kg + 500_000
+                ) // 1_000_000
+                if cost > 3 * expected + 100:
+                    raise ConflictError(
+                        f"line {line_id}: actual cost {cost} is over 3x the"
+                        f" expected {expected} cents; pass allow_cost_variance"
+                        " with a note if this is real",
+                        details={
+                            "line_id": line_id,
+                            "expected_cents": expected,
+                            "actual_cents": cost,
+                        },
+                    )
             planned.append((line, received_mg, cost, over))
         stamp = format_instant(now_utc())
         cursor = store.execute(

@@ -8,6 +8,7 @@ from kilnkeeper.timewin import (
     format_instant,
     free_gaps,
     merge_windows,
+    parse_date,
     parse_instant,
     parse_window,
 )
@@ -75,3 +76,11 @@ def test_parse_window() -> None:
         "start": "2026-03-02T10:00:00Z",
         "end": "2026-03-02T12:00:00Z",
     }
+
+
+def test_parse_date_validates_iso_dates() -> None:
+    assert parse_date(" 2026-03-02 ") == "2026-03-02"
+    with pytest.raises(ValidationError):
+        parse_date("banana", field="due_on")
+    with pytest.raises(ValidationError):
+        parse_date("2026-02-30")

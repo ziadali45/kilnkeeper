@@ -131,9 +131,55 @@ def test_cancel_order_and_line(memory_store: Store) -> None:
 
 
 def test_close_short(memory_store: Store) -> None:
-    order_id, _line_id, _mid = _placed_order(memory_store)
+    from kilnkeeper.receiving import receive_goods
+
+    order_id, line_id, _mid = _placed_order(memory_store)
+    with pytest.raises(ConflictError):
+        close_short(memory_store, order_id, actor=ACTOR, reason="nothing arrived")
+    receive_goods(memory_store, order_id, [(line_id, 4 * KG, 520)], actor=ACTOR)
     closed = close_short(memory_store, order_id, actor=ACTOR, reason="supplier short-shipped")
     assert closed.status == "received"
     assert closed.closed_short_at is not None
     with pytest.raises(ConflictError):
         close_short(memory_store, order_id, actor=ACTOR, reason="again")
+
+
+def test_cancel_partially_received_line_closes_received(memory_store: Store) -> None:
+    from kilnkeeper.receiving import receive_goods
+
+    order_id, line_id, _mid = _placed_order(memory_store)
+    receive_goods(memory_store, order_id, [(line_id, 4 * KG, 520)], actor=ACTOR)
+    cancel_line(memory_store, order_id, line_id, actor=ACTOR, reason="rest unavailable")
+    assert get_purchase_order(memory_store, order_id).status == "received"
+
+
+def test_quote_minimum_quantity_honoured_in_snapshot(memory_store: Store) -> None:
+    supplier_id, material_id = _supplier_and_material(memory_store)
+    record_quote(
+        memory_store,
+        supplier_id,
+        material_id,
+        unit_cost_cents_per_kg=80,
+        actor=ACTOR,
+        min_quantity_mg=100 * KG,
+    )
+    order = create_purchase_order(memory_store, supplier_id, actor=ACTOR)
+    small = add_line(memory_store, order.id, material_id, ordered_mg=KG, actor=ACTOR)
+    assert small.expected_unit_cost_cents_per_kg is None
+    bulk = add_line(memory_store, order.id, material_id, ordered_mg=100 * KG, actor=ACTOR)
+    assert bulk.expected_unit_cost_cents_per_kg == 80
+
+
+def test_garbage_dates_refused(memory_store: Store) -> None:
+    supplier_id, material_id = _supplier_and_material(memory_store)
+    with pytest.raises(ValidationError):
+        record_quote(
+            memory_store,
+            supplier_id,
+            material_id,
+            unit_cost_cents_per_kg=100,
+            actor=ACTOR,
+            quoted_on="banana",
+        )
+    with pytest.raises(ValidationError):
+        create_purchase_order(memory_store, supplier_id, actor=ACTOR, expected_on="soon")

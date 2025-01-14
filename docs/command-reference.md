@@ -480,6 +480,8 @@ Percentages are one-decimal; a zero denominator renders `null`
 - `report reorder` — materials at/below their reorder threshold,
   shortfall net of stock already on order, with the cheapest
   current quote as suggested source.
+- `report commissions` — open commission pipeline with overdue
+  flags, balances due and unpaid refunds.
 
 ## `instructor`
 
@@ -651,3 +653,55 @@ Percentages are one-decimal; a zero denominator renders `null`
 - `po close-short ID --reason TEXT --actor ACTOR` — accept a short
   delivery as final; the order closes as received.
 - `po receipts ID` — goods receipts with their stock movements.
+
+## `commission`
+
+- `commission create --client ID --title TEXT --total AMOUNT
+  [--quantity N] [--deposit-percent P] [--nonrefundable-percent P]
+  [--cancellation-fee-percent P] [--due-on DATE] [--maker ID]
+  [--clay-body TEXT] [--glaze-notes TEXT] [--notes TEXT]
+  --actor ACTOR` — quote a custom commission.
+- `commission list [--status S] [--client ID] [--maker ID]` —
+  commissions, newest first.
+- `commission show ID` — one commission.
+- `commission update ID [--title TEXT] [--total AMOUNT]
+  [--deposit-percent P] [--due-on DATE] [--clear-due-on]
+  [--maker ID] [--notes TEXT] [--glaze-notes TEXT] --actor ACTOR` —
+  price and terms freeze at acceptance.
+- `commission accept ID --actor ACTOR` — accept the quote and charge
+  the deposit.
+- `commission start ID [--waive-deposit] [--waiver-reason TEXT]
+  --actor ACTOR` — start work; the deposit must be paid or waived
+  with a reason.
+- `commission pay ID --amount AMOUNT [--method M] [--reference TEXT]
+  [--request-id ID] --actor ACTOR` — record a client payment; the
+  role (deposit/installment/final) is derived, and `--request-id`
+  makes retries replay.
+- `commission money ID` — billed, paid, balance due and any unpaid
+  refund.
+- `commission pay-refund ID [--method M] [--reference TEXT]
+  --actor ACTOR` — pay out a cancellation refund once; the member
+  credit is offset in the same transaction.
+- `commission milestone-add ID --name TEXT [--amount AMOUNT]
+  [--due-on DATE] [--note TEXT] --actor ACTOR` — staged work;
+  deposit plus milestones may not exceed the total.
+- `commission milestones ID` — milestones in sequence order.
+- `commission milestone-complete ID MILESTONE_ID --actor ACTOR` —
+  complete and charge; only once work has started.
+- `commission milestone-waive ID MILESTONE_ID [--reason TEXT]
+  --actor ACTOR` — waive a pending milestone; its amount falls into
+  the final charge.
+- `commission link-piece ID PIECE_ID [--role R] --actor ACTOR` —
+  link a client-owned piece; one active commission per piece.
+- `commission unlink-piece ID PIECE_ID --reason TEXT --actor ACTOR`.
+- `commission pieces ID [--all]` — linked pieces, optionally with
+  unlinked history.
+- `commission ready ID [--allow-short] [--short-reason TEXT]
+  --actor ACTOR` — milestones settled and enough ready pieces;
+  charges the final balance so billed equals the total.
+- `commission deliver ID [--allow-balance-due] [--note TEXT]
+  --actor ACTOR` — balance settled (or audited override); ready
+  pieces move to picked up.
+- `commission cancel ID --reason TEXT [--disposition D]
+  --actor ACTOR` — settlement: earned, refund due and per-piece
+  disposition outcomes are reported.

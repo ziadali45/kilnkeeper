@@ -19,7 +19,7 @@ from kilnkeeper.materials import get_material
 from kilnkeeper.query import ClauseBuilder, get_or_404, page_clause
 from kilnkeeper.store import Store
 from kilnkeeper.suppliers import get_supplier, latest_quote
-from kilnkeeper.timewin import format_instant, now_utc
+from kilnkeeper.timewin import format_instant, now_utc, parse_date
 
 STATUSES = ("draft", "placed", "partially_received", "received", "cancelled")
 OPEN_STATUSES = ("placed", "partially_received")
@@ -81,6 +81,7 @@ def create_purchase_order(
     notes: str = "",
 ) -> PurchaseOrder:
     actor = require_actor(actor)
+    expected = parse_date(expected_on, field="expected_on") if expected_on else None
     stamp = format_instant(now_utc())
     with store.transaction():
         supplier = get_supplier(store, supplier_id)
@@ -92,7 +93,7 @@ def create_purchase_order(
         cursor = store.execute(
             "INSERT INTO purchase_orders (supplier_id, status, expected_on, notes,"
             " created_by, created_at, updated_at) VALUES (?, 'draft', ?, ?, ?, ?, ?)",
-            (supplier_id, expected_on, notes, actor, stamp, stamp),
+            (supplier_id, expected, notes, actor, stamp, stamp),
         )
         order_id = int(cursor.lastrowid or 0)
         store.audit(
@@ -145,7 +146,11 @@ def update_draft_order(
         new_expected = (
             None
             if clear_expected_on
-            else (order.expected_on if expected_on is None else expected_on)
+            else (
+                order.expected_on
+                if expected_on is None
+                else parse_date(expected_on, field="expected_on")
+            )
         )
         store.execute(
             "UPDATE purchase_orders SET expected_on = ?, notes = ?, updated_at = ? WHERE id = ?",
@@ -276,7 +281,7 @@ def add_line(
             )
         expected = expected_unit_cost_cents_per_kg
         if expected is None:
-            quote = latest_quote(store, order.supplier_id, material_id)
+            quote = latest_quote(store, order.supplier_id, material_id, quantity_mg=ordered_mg)
             expected = None if quote is None else quote.unit_cost_cents_per_kg
         cursor = store.execute(
             "INSERT INTO purchase_order_lines (purchase_order_id, material_id, ordered_mg,"
@@ -336,7 +341,9 @@ def _recompute_status(store: Store, order_id: int) -> str:
         return order.status
     lines = list_lines(store, order_id)
     live = [line for line in lines if line.cancelled_at is None]
-    if not live and order.closed_short_at is not None:
+    if not live and (
+        order.closed_short_at is not None or any(line.received_mg > 0 for line in lines)
+    ):
         status = "received"
     elif not live:
         status = "cancelled"
@@ -488,6 +495,11 @@ def close_short(store: Store, order_id: int, *, actor: str, reason: str) -> Purc
             raise ConflictError(
                 f"purchase order {order_id} is {order.status}; only open orders can close short",
                 details={"purchase_order_id": order_id, "status": order.status},
+            )
+        if not any(line.received_mg > 0 for line in list_lines(store, order_id)):
+            raise ConflictError(
+                f"purchase order {order_id} has received nothing; cancel it instead",
+                details={"purchase_order_id": order_id},
             )
         stamp = format_instant(now_utc())
         for line in list_lines(store, order_id):
