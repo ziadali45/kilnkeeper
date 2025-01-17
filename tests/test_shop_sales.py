@@ -160,3 +160,31 @@ def test_sale_validation(memory_store: Store) -> None:
 def _sell_twice(memory_store: Store, listing_id: int) -> None:
     create_sale(memory_store, actor=ACTOR, listing_ids=[listing_id], payment_method="cash")
     create_sale(memory_store, actor=ACTOR, listing_ids=[listing_id], payment_method="cash")
+
+
+def test_sale_request_id_replays(memory_store: Store) -> None:
+    _member, tool_id, _listing = seed(memory_store)
+    first = create_sale(
+        memory_store,
+        actor=ACTOR,
+        product_items=[(tool_id, 2)],
+        payment_method="cash",
+        request_id="sale-1",
+    )
+    again = create_sale(
+        memory_store,
+        actor=ACTOR,
+        product_items=[(tool_id, 2)],
+        payment_method="cash",
+        request_id="sale-1",
+    )
+    assert again.id == first.id
+    assert product_stock(memory_store, get_product(memory_store, tool_id)) == 8
+    with pytest.raises(ConflictError):
+        create_sale(
+            memory_store,
+            actor=ACTOR,
+            product_items=[(tool_id, 3)],
+            payment_method="cash",
+            request_id="sale-1",
+        )
