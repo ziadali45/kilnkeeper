@@ -9,6 +9,7 @@ exception explaining the gap — occurrences are never silently dropped.
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from dataclasses import dataclass
 from datetime import datetime
@@ -168,7 +169,25 @@ def create_series(
                         "request_id already used with different series parameters",
                         details={"series_id": existing.id},
                     )
-                return SeriesResult(existing, series_bookings(store, existing.id), [])
+                if existing.status == "cancelled":
+                    raise ConflictError(
+                        "request_id belongs to a cancelled series",
+                        details={"series_id": existing.id, "status": existing.status},
+                    )
+                audit = store.one(
+                    "SELECT detail FROM audit_log WHERE action = 'series.created'"
+                    " AND entity_id = ? ORDER BY id LIMIT 1",
+                    (existing.id,),
+                )
+                replay_skipped: list[dict[str, object]] = []
+                if audit is not None:
+                    replay_skipped = list(json.loads(str(audit["detail"])).get("skipped", []))
+                if replay_skipped and not allow_partial:
+                    raise ConflictError(
+                        "request_id was created with allow_partial; replay must match",
+                        details={"series_id": existing.id, "skipped": replay_skipped},
+                    )
+                return SeriesResult(existing, series_bookings(store, existing.id), replay_skipped)
         stamp = format_instant(moment)
         cursor = store.execute(
             "INSERT INTO booking_series (member_id, resource_id, quantity, timezone,"
