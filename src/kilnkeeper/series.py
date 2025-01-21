@@ -96,8 +96,15 @@ def get_series(store: Store, series_id: int) -> BookingSeries:
 
 
 def series_bookings(store: Store, series_id: int) -> list[Booking]:
+    """Occurrences plus move replacements linked from exceptions."""
     rows = store.all(
-        "SELECT * FROM bookings WHERE series_id = ? ORDER BY starts_at, id", (series_id,)
+        "SELECT bookings.* FROM bookings"
+        " LEFT JOIN booking_series_exceptions AS moved"
+        " ON moved.kind = 'move' AND moved.booking_id = bookings.id"
+        " AND moved.series_id = ?"
+        " WHERE bookings.series_id = ? OR moved.id IS NOT NULL"
+        " ORDER BY bookings.starts_at, bookings.id",
+        (series_id, series_id),
     )
     return [booking_from_row(row) for row in rows]
 
