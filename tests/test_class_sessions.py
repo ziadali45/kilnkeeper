@@ -268,3 +268,18 @@ def test_partial_instructor_pay_needs_reference_and_shows_unpaid(
     statement = instructor_statement(memory_store, get_offering(memory_store, oid).instructor_id)
     assert statement["paid_cents"] == 100
     assert statement["unpaid_cents"] == 8900
+
+
+def test_all_cancelled_offering_stays_open_for_makeup(memory_store: Store) -> None:
+    oid = offering_id(memory_store)
+    ada = member(memory_store, "Ada")
+    enrolled = enrol(memory_store, offering_id=oid, member_id=ada, actor=ACTOR, now=NOW)
+    for session in list_sessions(memory_store, oid):
+        cancel_session(memory_store, session.id, actor=ACTOR, reason="snow")
+    assert get_offering(memory_store, oid).status != "completed"
+    assert get_enrolment(memory_store, enrolled.id).status == "enrolled"
+    makeup_window = Window(
+        windows()[1].start + timedelta(days=2), windows()[1].end + timedelta(days=2)
+    )
+    makeup = add_makeup_session(memory_store, oid, makeup_window, actor=ACTOR, now=NOW)
+    assert makeup.is_makeup

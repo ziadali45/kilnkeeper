@@ -60,6 +60,10 @@ def _maybe_complete_offering(store: Store, offering_id: int, *, actor: str) -> N
     sessions = list_sessions(store, offering_id)
     if not sessions or any(session.status == "scheduled" for session in sessions):
         return
+    if not any(session.status == "completed" for session in sessions):
+        # All cancelled: leave the offering open for a makeup session
+        # or an explicit offering cancellation.
+        return
     offering = get_offering(store, offering_id)
     if offering.status == "completed":
         return
