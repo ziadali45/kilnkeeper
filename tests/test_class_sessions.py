@@ -248,3 +248,23 @@ def test_makeup_and_move_refusals(memory_store: Store) -> None:
     cancel_session(memory_store, sessions[1].id, actor=ACTOR, reason="snow")
     with pytest.raises(StateTransitionError):
         move_session(memory_store, sessions[1].id, windows()[0], actor=ACTOR, now=NOW)
+
+
+def test_partial_instructor_pay_needs_reference_and_shows_unpaid(
+    memory_store: Store,
+) -> None:
+    oid = offering_id(memory_store)
+    sessions = list_sessions(memory_store, oid)
+    complete_session(memory_store, sessions[0].id, actor=ACTOR, now=windows()[0].end)
+    with pytest.raises(ValidationError):
+        pay_instructor(memory_store, session_id=sessions[0].id, actor=ACTOR, amount_cents=100)
+    pay_instructor(
+        memory_store,
+        session_id=sessions[0].id,
+        actor=ACTOR,
+        amount_cents=100,
+        reference="advance part payment",
+    )
+    statement = instructor_statement(memory_store, get_offering(memory_store, oid).instructor_id)
+    assert statement["paid_cents"] == 100
+    assert statement["unpaid_cents"] == 8900
