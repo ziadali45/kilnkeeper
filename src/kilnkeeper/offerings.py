@@ -20,6 +20,7 @@ from kilnkeeper.query import ClauseBuilder, get_or_404, page_clause
 from kilnkeeper.recurrence import expand_series, validate_typed_anchor
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import Window, format_instant, now_utc, parse_instant
+from kilnkeeper.waitlist import expire_waitlist
 
 STATUSES = ("scheduled", "running", "completed", "cancelled")
 SESSION_STATUSES = ("scheduled", "completed", "cancelled")
@@ -194,6 +195,7 @@ def schedule_offering(
                     f" (the course session length), got {window.minutes}"
                 )
         check_instructor_free(store, instructor_id, ordered)
+        expire_waitlist(store, actor=actor, now=moment)
         allocated = resolve_allocations(
             store,
             room_resource_id=room_resource_id,
