@@ -135,16 +135,30 @@ def _check_member_free(store: Store, member_id: int, offering_id: int) -> None:
         )
 
 
-def _charge_fee(store: Store, enrolment_id: int, *, actor: str) -> int:
+def _charge_fee(store: Store, enrolment_id: int, *, actor: str, now: datetime | None = None) -> int:
     enrolment = get_enrolment(store, enrolment_id)
     offering = get_offering(store, enrolment.offering_id)
     if offering.fee_cents == 0:
+        return 0
+    moment = now or now_utc()
+    regular = [
+        session for session in list_sessions(store, enrolment.offering_id) if not session.is_makeup
+    ]
+    amount = offering.fee_cents
+    if regular:
+        shares = split_cents(offering.fee_cents, [1] * len(regular))
+        amount = sum(
+            share
+            for share, session in zip(shares, regular, strict=True)
+            if session.status == "scheduled" and session.window.end > moment
+        )
+    if amount == 0:
         return 0
     charge = create_charge(
         store,
         member_id=enrolment.member_id,
         kind="class",
-        amount_cents=offering.fee_cents,
+        amount_cents=amount,
         description=f"class fee: {offering.title}",
         actor=actor,
         source_type="enrolment",
@@ -218,7 +232,7 @@ def enrol(
             detail={"offering_id": offering_id, "member_id": member_id},
         )
         if status == "enrolled":
-            _charge_fee(store, enrolment_id, actor=actor)
+            _charge_fee(store, enrolment_id, actor=actor, now=moment)
         return get_enrolment(store, enrolment_id)
 
 
@@ -296,7 +310,9 @@ def record_refund(
         return refund_id
 
 
-def _promote_next(store: Store, offering_id: int, *, actor: str) -> Enrolment | None:
+def _promote_next(
+    store: Store, offering_id: int, *, actor: str, now: datetime | None = None
+) -> Enrolment | None:
     """FIFO promotion of one waitlisted enrolment per freed seat.
 
     A waitlisted member whose diary now clashes with the sessions is
@@ -340,7 +356,7 @@ def _promote_next(store: Store, offering_id: int, *, actor: str) -> Enrolment | 
         entity_id=enrolment_id,
         detail={"offering_id": offering_id, "member_id": candidate.member_id},
     )
-    _charge_fee(store, enrolment_id, actor=actor)
+    _charge_fee(store, enrolment_id, actor=actor, now=now)
     return get_enrolment(store, enrolment_id)
 
 
@@ -403,5 +419,5 @@ def withdraw(
                     actor=actor,
                 )
         if was_enrolled:
-            _promote_next(store, enrolment.offering_id, actor=actor)
+            _promote_next(store, enrolment.offering_id, actor=actor, now=moment)
         return get_enrolment(store, enrolment_id)

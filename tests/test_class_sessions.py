@@ -283,3 +283,15 @@ def test_all_cancelled_offering_stays_open_for_makeup(memory_store: Store) -> No
     )
     makeup = add_makeup_session(memory_store, oid, makeup_window, actor=ACTOR, now=NOW)
     assert makeup.is_makeup
+
+
+def test_enrol_after_cancelled_session_charges_remaining_share(
+    memory_store: Store,
+) -> None:
+    oid = offering_id(memory_store)
+    sessions = list_sessions(memory_store, oid)
+    cancel_session(memory_store, sessions[0].id, actor=ACTOR, reason="snow", refund=True)
+    ada = member(memory_store, "Ada")
+    enrolled = enrol(memory_store, offering_id=oid, member_id=ada, actor=ACTOR, now=NOW)
+    assert enrolled.fee_charged_cents == 6000
+    assert member_balance_cents(memory_store, ada) == 6000
