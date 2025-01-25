@@ -66,11 +66,14 @@ def _apply_member_row(
                 f"a member with email {existing.email} already exists",
                 details={"member_id": existing.id, "row": row.number},
             )
-        # Update never touches email or joined_on; absent optional
-        # fields keep their current values instead of being erased.
-        phone = (
-            parse_str_field(fields, "phone") if field_present(fields, "phone") else existing.phone
-        )
+        # Update never touches email or joined_on; a differing
+        # joined_on is reported ignored, absent optional fields keep
+        # their current values, and an explicitly empty phone clears.
+        if field_present(fields, "joined_on"):
+            joined = parse_date_field(fields, "joined_on").isoformat()
+            if joined != existing.joined_on:
+                ignored = (*ignored, "joined_on")
+        phone = parse_str_field(fields, "phone") or "" if "phone" in fields else existing.phone
         notes = (parse_str_field(fields, "notes") or "") if "notes" in fields else existing.notes
         update_member_contact(
             store,

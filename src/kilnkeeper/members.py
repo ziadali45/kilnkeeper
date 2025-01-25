@@ -174,7 +174,7 @@ def update_member_contact(
             "UPDATE members SET name = ?, phone = ?, notes = ?, updated_at = ? WHERE id = ?",
             (
                 clean_name(name) if name is not None else member.name,
-                phone if phone is not None else member.phone,
+                (phone.strip() or None) if phone is not None else member.phone,
                 notes if notes is not None else member.notes,
                 format_instant(now_utc()),
                 member_id,

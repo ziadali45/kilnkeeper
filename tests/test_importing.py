@@ -175,3 +175,24 @@ def test_piece_reimport_duplicate_policies(memory_store: Store) -> None:
     )
     assert allowed.rows[0].status == "created"
     assert memory_store.scalar("SELECT COUNT(*) FROM pieces") == 2
+
+
+def test_update_import_clears_phone_and_reports_joined_on(memory_store: Store) -> None:
+    import_rows(
+        memory_store,
+        "members",
+        member_rows("name,email,phone,joined_on\nAda,ada@example.org,555,2026-01-15\n"),
+        actor=ACTOR,
+    )
+    updated = import_rows(
+        memory_store,
+        "members",
+        member_rows("name,email,phone,joined_on\nAda,ada@example.org,,1999-01-01\n"),
+        actor=ACTOR,
+        on_duplicate="update",
+    )
+    ada = find_member_by_email(memory_store, "ada@example.org")
+    assert ada is not None
+    assert ada.phone is None
+    assert ada.joined_on == "2026-01-15"
+    assert updated.rows[0].ignored_fields == ("joined_on",)
