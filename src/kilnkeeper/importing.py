@@ -255,30 +255,27 @@ def import_rows(
                         )
                     results.append(result)
                 failed = any(result.status == "error" for result in results)
-                if atomic and failed:
-                    raise _RollbackImport
-                summary = ImportResult(
-                    kind=kind, rows=tuple(results), dry_run=dry_run, atomic=atomic
-                )
-                store.audit(
-                    actor=actor,
-                    action="import.completed",
-                    entity="import",
-                    entity_id=None,
-                    detail={
-                        "kind": kind,
-                        "created": summary.count("created"),
-                        "updated": summary.count("updated"),
-                        "skipped": summary.count("skipped"),
-                        "failed": summary.count("error"),
-                        "dry_run": dry_run,
-                        "atomic": atomic,
-                    },
-                )
-                if dry_run:
+                if (atomic and failed) or dry_run:
                     raise _RollbackImport
         except _RollbackImport:
             rolled_back = True
+        summary = ImportResult(kind=kind, rows=tuple(results), dry_run=dry_run, atomic=atomic)
+        store.audit(
+            actor=actor,
+            action="import.completed",
+            entity="import",
+            entity_id=None,
+            detail={
+                "kind": kind,
+                "created": summary.count("created"),
+                "updated": summary.count("updated"),
+                "skipped": summary.count("skipped"),
+                "failed": summary.count("error"),
+                "dry_run": dry_run,
+                "atomic": atomic,
+                "rolled_back": rolled_back,
+            },
+        )
     if atomic and rolled_back:
         results = [
             RowResult(

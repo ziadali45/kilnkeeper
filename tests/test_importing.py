@@ -59,7 +59,7 @@ def test_atomic_rolls_back_everything(memory_store: Store) -> None:
     assert [row.status for row in result.rows] == ["skipped", "error"]
     assert list_members(memory_store) == []
     audits = memory_store.scalar("SELECT COUNT(*) FROM audit_log")
-    assert audits == 0
+    assert audits == 1  # summary audit only; row audits rolled back
 
 
 def test_dry_run_writes_nothing_and_mirrors_exit(memory_store: Store) -> None:
@@ -69,7 +69,11 @@ def test_dry_run_writes_nothing_and_mirrors_exit(memory_store: Store) -> None:
     assert result.exit_status == 1
     assert [row.status for row in result.rows] == ["created", "error"]
     assert list_members(memory_store) == []
-    assert memory_store.scalar("SELECT COUNT(*) FROM audit_log") == 0
+    # Only the import summary audit survives the dry-run rollback.
+    assert memory_store.scalar("SELECT COUNT(*) FROM audit_log") == 1
+    assert (
+        memory_store.scalar("SELECT COUNT(*) FROM audit_log WHERE action = 'import.completed'") == 1
+    )
     clean = import_rows(
         memory_store,
         "members",
@@ -196,3 +200,26 @@ def test_update_import_clears_phone_and_reports_joined_on(memory_store: Store) -
     assert ada.phone is None
     assert ada.joined_on == "2026-01-15"
     assert updated.rows[0].ignored_fields == ("joined_on",)
+
+
+def test_atomic_failure_and_dry_run_leave_audit(memory_store: Store) -> None:
+    rows = member_rows("name,email\nAda,ada@example.org\nBad,not-an-email\n")
+    result = import_rows(memory_store, "members", rows, actor=ACTOR, atomic=True)
+    assert result.exit_status == 1
+    assert list_members(memory_store) == []
+    dry = import_rows(
+        memory_store,
+        "members",
+        member_rows("name,email\nAda,ada@example.org\n"),
+        actor=ACTOR,
+        dry_run=True,
+    )
+    assert dry.rows[0].status == "created"
+    assert list_members(memory_store) == []
+    audits = memory_store.all(
+        "SELECT detail FROM audit_log WHERE action = 'import.completed' ORDER BY id"
+    )
+    assert len(audits) == 2
+    details = [json.loads(str(row["detail"])) for row in audits]
+    assert details[0]["rolled_back"] is True and details[0]["failed"] == 1
+    assert details[1]["rolled_back"] is True and details[1]["dry_run"] is True
