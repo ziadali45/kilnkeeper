@@ -121,3 +121,9 @@ def test_csv_escape_round_trip_quote_leader_names(memory_store: Store) -> None:
     parsed = parse_transfer(csv_text, "members", "csv")
     assert parsed[0].fields["name"] == "'=Eve"
     assert parsed[0].fields["notes"] == "''+odd"
+
+
+def test_export_refuses_more_rows_than_import_accepts() -> None:
+    rows = [{"name": f"Member {index}"} for index in range(10_001)]
+    with pytest.raises(ValidationError):
+        render_export("members", rows, "csv")
