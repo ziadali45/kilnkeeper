@@ -11,7 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from kilnkeeper.billing import Payment, create_charge, get_payment, record_payment
-from kilnkeeper.commissions import get_commission
+from kilnkeeper.commissions import billed_cents, get_commission, paid_cents
 from kilnkeeper.errors import ConflictError, ValidationError, require_actor
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import format_instant, now_utc
@@ -54,28 +54,8 @@ def _sum(store: Store, sql: str, params: tuple[object, ...]) -> int:
 
 def commission_money(store: Store, commission_id: int) -> CommissionMoney:
     commission = get_commission(store, commission_id)
-    billed = _sum(
-        store,
-        "SELECT COALESCE(SUM(amount_cents), 0) AS total FROM charges"
-        " WHERE voided_at IS NULL AND kind IN ('commission', 'adjustment')"
-        " AND ((source_type = 'commission' AND source_id = ?)"
-        "   OR (source_type = 'commission_final' AND source_id = ?)"
-        "   OR (source_type = 'commission_cancellation' AND source_id = ?)"
-        "   OR (source_type = 'commission_refund_payout' AND source_id = ?)"
-        "   OR id IN (SELECT charge_id FROM commission_milestones"
-        "             WHERE commission_id = ? AND charge_id IS NOT NULL)"
-        "   OR id IN (SELECT adjustment_charge_id FROM commission_refunds"
-        "             WHERE commission_id = ?"
-        "             AND adjustment_charge_id IS NOT NULL))",
-        (commission_id,) * 6,
-    )
-    paid = _sum(
-        store,
-        "SELECT COALESCE(SUM(p.amount_cents), 0) AS total"
-        " FROM commission_payment_links l JOIN payments p ON p.id = l.payment_id"
-        " WHERE l.commission_id = ? AND p.voided_at IS NULL",
-        (commission_id,),
-    )
+    billed = billed_cents(store, commission_id)
+    paid = paid_cents(store, commission_id)
     deposit_paid = _sum(
         store,
         "SELECT COALESCE(SUM(p.amount_cents), 0) AS total"

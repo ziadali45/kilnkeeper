@@ -399,6 +399,36 @@ def start_commission(
         return get_commission(store, commission_id)
 
 
+def billed_cents(store: Store, commission_id: int) -> int:
+    """Non-voided commission charges: deposit, milestones, final,
+    cancellation settlement and refund adjustment."""
+    row = store.one(
+        "SELECT COALESCE(SUM(amount_cents), 0) AS total FROM charges"
+        " WHERE voided_at IS NULL AND kind IN ('commission', 'adjustment')"
+        " AND ((source_type = 'commission' AND source_id = ?)"
+        "   OR (source_type = 'commission_final' AND source_id = ?)"
+        "   OR (source_type = 'commission_cancellation' AND source_id = ?)"
+        "   OR (source_type = 'commission_refund_payout' AND source_id = ?)"
+        "   OR id IN (SELECT charge_id FROM commission_milestones"
+        "             WHERE commission_id = ? AND charge_id IS NOT NULL)"
+        "   OR id IN (SELECT adjustment_charge_id FROM commission_refunds"
+        "             WHERE commission_id = ?"
+        "             AND adjustment_charge_id IS NOT NULL))",
+        (commission_id,) * 6,
+    )
+    return int(row["total"]) if row is not None else 0
+
+
+def paid_cents(store: Store, commission_id: int) -> int:
+    row = store.one(
+        "SELECT COALESCE(SUM(p.amount_cents), 0) AS total"
+        " FROM commission_payment_links l JOIN payments p ON p.id = l.payment_id"
+        " WHERE l.commission_id = ? AND p.voided_at IS NULL",
+        (commission_id,),
+    )
+    return int(row["total"]) if row is not None else 0
+
+
 def mark_ready(
     store: Store,
     commission_id: int,
@@ -443,16 +473,7 @@ def mark_ready(
                 f"only {linked_count} of {commission.quantity} pieces are ready",
                 details={"commission_id": commission_id, "ready_pieces": linked_count},
             )
-        billed_row = store.one(
-            "SELECT COALESCE(SUM(amount_cents), 0) AS total FROM charges"
-            " WHERE voided_at IS NULL AND kind = 'commission'"
-            " AND ((source_type = 'commission' AND source_id = ?)"
-            "   OR id IN (SELECT charge_id FROM commission_milestones"
-            "             WHERE commission_id = ? AND charge_id IS NOT NULL))",
-            (commission_id, commission_id),
-        )
-        billed = int(billed_row["total"]) if billed_row is not None else 0
-        final_cents = commission.total_price_cents - billed
+        final_cents = commission.total_price_cents - billed_cents(store, commission_id)
         if final_cents > 0:
             create_charge(
                 store,
@@ -500,23 +521,8 @@ def deliver_commission(
                 " only ready commissions can be delivered",
                 details={"commission_id": commission_id, "status": commission.status},
             )
-        billed_row = store.one(
-            "SELECT COALESCE(SUM(amount_cents), 0) AS total FROM charges"
-            " WHERE voided_at IS NULL AND kind = 'commission'"
-            " AND ((source_type IN ('commission', 'commission_final')"
-            "       AND source_id = ?)"
-            "   OR id IN (SELECT charge_id FROM commission_milestones"
-            "             WHERE commission_id = ? AND charge_id IS NOT NULL))",
-            (commission_id, commission_id),
-        )
-        paid_row = store.one(
-            "SELECT COALESCE(SUM(p.amount_cents), 0) AS total"
-            " FROM commission_payment_links l JOIN payments p ON p.id = l.payment_id"
-            " WHERE l.commission_id = ? AND p.voided_at IS NULL",
-            (commission_id,),
-        )
-        billed = int(billed_row["total"]) if billed_row is not None else 0
-        paid = int(paid_row["total"]) if paid_row is not None else 0
+        billed = billed_cents(store, commission_id)
+        paid = paid_cents(store, commission_id)
         if billed - paid > 0 and not allow_balance_due:
             raise ConflictError(
                 "balance is still due; delivery is blocked",
