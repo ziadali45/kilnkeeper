@@ -178,6 +178,7 @@ def create_sale(
     discount_percent: int = 0,
     discount_reason: str = "",
     tax_percent: int = 0,
+    request_id: str | None = None,
     now: datetime | None = None,
 ) -> Sale:
     """Sell products and/or consigned pieces in one transaction.
@@ -205,8 +206,37 @@ def create_sale(
         )
     if payment_method is not None and on_account:
         raise ValidationError("a sale is paid now or on account, not both")
+    request = request_id.strip() if request_id is not None else None
+    if request_id is not None and not request:
+        raise ValidationError("request_id must not be blank")
     moment = now or now_utc()
     with store.transaction():
+        if request is not None:
+            prior = store.one("SELECT id FROM shop_sales WHERE request_id = ?", (request,))
+            if prior is not None:
+                sale = get_sale(store, int(prior["id"]))
+                recorded_products = sorted(
+                    (int(item.product_id), item.quantity)
+                    for item in sale.items
+                    if item.product_id is not None
+                )
+                recorded_listings = sorted(
+                    int(item.listing_id) for item in sale.items if item.listing_id is not None
+                )
+                if (
+                    sale.member_id != member_id
+                    or sale.discount_percent != discount_percent
+                    or sale.tax_percent != tax_percent
+                    or sale.payment_method != payment_method
+                    or (sale.charge_id is not None) != on_account
+                    or recorded_products != products
+                    or recorded_listings != sorted(listings)
+                ):
+                    raise ConflictError(
+                        "request_id was already used for a different sale",
+                        details={"request_id": request, "sale_id": sale.id},
+                    )
+                return sale
         if member_id is not None:
             member = get_member(store, member_id)
             if on_account and member.status == "left":
@@ -225,8 +255,8 @@ def create_sale(
         cursor = store.execute(
             "INSERT INTO shop_sales (receipt_number, member_id, status, gross_cents,"
             " discount_percent, discount_cents, discount_reason, tax_percent,"
-            " tax_cents, total_cents, payment_method, charge_id, sold_by, sold_at)"
-            " VALUES (?, ?, 'completed', ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)",
+            " tax_cents, total_cents, payment_method, charge_id, sold_by, sold_at,"
+            " request_id) VALUES (?, ?, 'completed', ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)",
             (
                 receipt,
                 member_id,
@@ -240,6 +270,7 @@ def create_sale(
                 payment_method,
                 actor,
                 format_instant(moment),
+                request,
             ),
         )
         sale_id = int(cursor.lastrowid or 0)

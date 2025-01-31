@@ -307,3 +307,58 @@ def test_move_with_different_duration_refused(store: Store) -> None:
             store, result.series.id, "2027-03-29", new_window=longer, actor="sam", now=NOW
         )
     assert get_booking(store, result.bookings[1].id).status == "confirmed"
+
+
+def test_partial_replay_keeps_skipped_and_cancelled_refused(store: Store) -> None:
+    member = make_member(store)
+    other = make_member(store)
+    wheel = make_resource(store)
+    create_booking(
+        store,
+        member_id=other.id,
+        resource_id=wheel.id,
+        window=Window(
+            datetime(2027, 3, 29, 8, 0, tzinfo=UTC), datetime(2027, 3, 29, 10, 0, tzinfo=UTC)
+        ),
+        actor="sam",
+        now=NOW,
+    )
+    kwargs = {
+        "member_id": member.id,
+        "resource_id": wheel.id,
+        "first_window": FIRST,
+        "timezone_name": "Europe/Berlin",
+        "count": 4,
+        "actor": "sam",
+        "now": NOW,
+        "request_id": "req-partial",
+    }
+    result = create_series(store, allow_partial=True, **kwargs)  # type: ignore[arg-type]
+    assert len(result.skipped) == 1
+    replay = create_series(store, allow_partial=True, **kwargs)  # type: ignore[arg-type]
+    assert replay.series.id == result.series.id
+    assert [s["occurrence_date"] for s in replay.skipped] == ["2027-03-29"]
+    with pytest.raises(ConflictError):
+        create_series(store, allow_partial=False, **kwargs)  # type: ignore[arg-type]
+    cancel_series(store, result.series.id, actor="sam", now=NOW)
+    with pytest.raises(ConflictError):
+        create_series(store, allow_partial=True, **kwargs)  # type: ignore[arg-type]
+
+
+def test_cancel_series_cancels_moved_replacement(store: Store) -> None:
+    _member, _wheel, result = _series(store)
+    exception = move_occurrence(
+        store,
+        result.series.id,
+        "2027-03-29",
+        new_window=Window(
+            datetime(2027, 3, 30, 8, 0, tzinfo=UTC), datetime(2027, 3, 30, 10, 0, tzinfo=UTC)
+        ),
+        actor="sam",
+        now=NOW,
+    )
+    assert exception.booking_id is not None
+    shown = show_series(store, result.series.id, now=NOW)
+    assert exception.booking_id in [b["id"] for b in shown["bookings"]]  # type: ignore[union-attr]
+    cancel_series(store, result.series.id, actor="sam", waive_fees=True, now=NOW)
+    assert get_booking(store, exception.booking_id).status == "cancelled"

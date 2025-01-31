@@ -32,6 +32,7 @@ from kilnkeeper.offerings import (
 from kilnkeeper.resources import get_resource
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import Window, format_instant, now_utc
+from kilnkeeper.waitlist import expire_waitlist
 
 
 def _set_session_status(
@@ -59,6 +60,10 @@ def _set_session_status(
 def _maybe_complete_offering(store: Store, offering_id: int, *, actor: str) -> None:
     sessions = list_sessions(store, offering_id)
     if not sessions or any(session.status == "scheduled" for session in sessions):
+        return
+    if not any(session.status == "completed" for session in sessions):
+        # All cancelled: leave the offering open for a makeup session
+        # or an explicit offering cancellation.
         return
     offering = get_offering(store, offering_id)
     if offering.status == "completed":
@@ -177,6 +182,7 @@ def add_makeup_session(
         if not sessions:
             raise ConflictError("offering has no sessions to copy allocations from")
         check_instructor_free(store, offering.instructor_id, [window])
+        expire_waitlist(store, actor=actor, now=moment)
         template = sessions[0]
         for resource_id in template.resource_ids:
             check_allocation(store, get_resource(store, resource_id), window)
@@ -239,6 +245,7 @@ def move_session(
                     "instructor already teaches a session in that window",
                     details={"session_id": other.id},
                 )
+        expire_waitlist(store, actor=actor, now=moment)
         for resource_id in session.resource_ids:
             check_allocation(
                 store,

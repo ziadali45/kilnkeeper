@@ -231,6 +231,7 @@ def _register_sales(sub: SubParsers) -> HandlerMap:
     sell.add_argument("--discount-percent", type=int, default=0)
     sell.add_argument("--discount-reason", default="")
     sell.add_argument("--tax-percent", type=int, default=0)
+    sell.add_argument("--request-id")
     add_actor(sell)
 
     listing = commands.add_parser("sales", help="list sales")
@@ -295,6 +296,7 @@ def _shop_sell(store: Store, args: argparse.Namespace) -> object:
         discount_percent=args.discount_percent,
         discount_reason=args.discount_reason,
         tax_percent=args.tax_percent,
+        request_id=args.request_id,
     ).to_dict()
 
 

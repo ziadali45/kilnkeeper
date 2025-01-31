@@ -20,7 +20,7 @@ from pathlib import Path
 from kilnkeeper.errors import ConflictError, EnvironmentError_, ValidationError, require_actor
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import format_instant, now_utc
-from kilnkeeper.transfer import FIELDS, check_kind_format
+from kilnkeeper.transfer import FIELDS, MAX_ROWS, check_kind_format
 
 EXPORT_COLUMNS: dict[str, tuple[str, ...]] = {
     kind: (*fields, "id", "created_at", "updated_at") for kind, fields in FIELDS.items()
@@ -75,6 +75,12 @@ def render_export(
 ) -> str:
     """Render rows as a versioned JSON envelope or strict CSV."""
     check_kind_format(kind, file_format)
+    if len(rows) > MAX_ROWS:
+        raise ValidationError(
+            f"export has {len(rows)} rows; import accepts at most {MAX_ROWS},"
+            " split the export before writing an unimportable file",
+            details={"rows": len(rows), "limit": MAX_ROWS},
+        )
     if file_format == "json":
         document = {
             "format": f"kilnkeeper.{kind}",

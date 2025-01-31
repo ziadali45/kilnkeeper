@@ -211,3 +211,38 @@ def test_weekly_scheduling_keeps_local_time_across_dst(memory_store: Store) -> N
     sessions = list_sessions(memory_store, offering.id)
     assert sessions[0].window.start == datetime(2027, 3, 23, 17, 0, tzinfo=UTC)
     assert sessions[1].window.start == datetime(2027, 3, 30, 16, 0, tzinfo=UTC)
+
+
+def test_schedule_sweeps_expired_waitlist_hold(memory_store: Store) -> None:
+    course_id, instructor_id, room_id, wheels = seed(memory_store)
+    member = create_member(memory_store, name="Bob", email="bob@example.org", actor=ACTOR)
+    window = windows()[0]
+    memory_store.execute(
+        "INSERT INTO waitlist_entries (member_id, resource_id, starts_at, ends_at,"
+        " quantity, status, expires_at, offer_expires_at, created_by, created_at,"
+        " updated_at) VALUES (?, ?, ?, ?, 1, 'offered', ?, ?, ?, ?, ?)",
+        (
+            member.id,
+            wheels[0],
+            window.start.isoformat().replace("+00:00", "Z"),
+            window.end.isoformat().replace("+00:00", "Z"),
+            window.start.isoformat().replace("+00:00", "Z"),
+            "2027-01-01T08:00:00Z",
+            ACTOR,
+            "2027-01-01T07:00:00Z",
+            "2027-01-01T07:00:00Z",
+        ),
+    )
+    offering = schedule_offering(
+        memory_store,
+        course_id=course_id,
+        instructor_id=instructor_id,
+        room_resource_id=room_id,
+        windows=windows(),
+        actor=ACTOR,
+        resource_ids=[wheels[0]],
+        now=NOW,
+    )
+    assert wheels[0] in list_sessions(memory_store, offering.id)[0].resource_ids
+    row = memory_store.one("SELECT status FROM waitlist_entries")
+    assert row is not None and row["status"] == "expired"

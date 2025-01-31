@@ -248,3 +248,50 @@ def test_makeup_and_move_refusals(memory_store: Store) -> None:
     cancel_session(memory_store, sessions[1].id, actor=ACTOR, reason="snow")
     with pytest.raises(StateTransitionError):
         move_session(memory_store, sessions[1].id, windows()[0], actor=ACTOR, now=NOW)
+
+
+def test_partial_instructor_pay_needs_reference_and_shows_unpaid(
+    memory_store: Store,
+) -> None:
+    oid = offering_id(memory_store)
+    sessions = list_sessions(memory_store, oid)
+    complete_session(memory_store, sessions[0].id, actor=ACTOR, now=windows()[0].end)
+    with pytest.raises(ValidationError):
+        pay_instructor(memory_store, session_id=sessions[0].id, actor=ACTOR, amount_cents=100)
+    pay_instructor(
+        memory_store,
+        session_id=sessions[0].id,
+        actor=ACTOR,
+        amount_cents=100,
+        reference="advance part payment",
+    )
+    statement = instructor_statement(memory_store, get_offering(memory_store, oid).instructor_id)
+    assert statement["paid_cents"] == 100
+    assert statement["unpaid_cents"] == 8900
+
+
+def test_all_cancelled_offering_stays_open_for_makeup(memory_store: Store) -> None:
+    oid = offering_id(memory_store)
+    ada = member(memory_store, "Ada")
+    enrolled = enrol(memory_store, offering_id=oid, member_id=ada, actor=ACTOR, now=NOW)
+    for session in list_sessions(memory_store, oid):
+        cancel_session(memory_store, session.id, actor=ACTOR, reason="snow")
+    assert get_offering(memory_store, oid).status != "completed"
+    assert get_enrolment(memory_store, enrolled.id).status == "enrolled"
+    makeup_window = Window(
+        windows()[1].start + timedelta(days=2), windows()[1].end + timedelta(days=2)
+    )
+    makeup = add_makeup_session(memory_store, oid, makeup_window, actor=ACTOR, now=NOW)
+    assert makeup.is_makeup
+
+
+def test_enrol_after_cancelled_session_charges_remaining_share(
+    memory_store: Store,
+) -> None:
+    oid = offering_id(memory_store)
+    sessions = list_sessions(memory_store, oid)
+    cancel_session(memory_store, sessions[0].id, actor=ACTOR, reason="snow", refund=True)
+    ada = member(memory_store, "Ada")
+    enrolled = enrol(memory_store, offering_id=oid, member_id=ada, actor=ACTOR, now=NOW)
+    assert enrolled.fee_charged_cents == 6000
+    assert member_balance_cents(memory_store, ada) == 6000

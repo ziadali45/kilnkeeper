@@ -1334,4 +1334,10 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
         "CREATE UNIQUE INDEX commission_payment_request_idx"
         " ON commission_payment_links (request_id) WHERE request_id IS NOT NULL",
     ),
+    # 37: shop sale request identity for idempotent retries.
+    (
+        "ALTER TABLE shop_sales ADD COLUMN request_id TEXT",
+        "CREATE UNIQUE INDEX shop_sales_request_idx"
+        " ON shop_sales (request_id) WHERE request_id IS NOT NULL",
+    ),
 )

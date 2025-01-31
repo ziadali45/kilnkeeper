@@ -235,9 +235,9 @@ def test_class_cli_listing_and_session_ops(cli_db: str, capsys: pytest.CaptureFi
         == 0
     )
     capsys.readouterr()
-    # Cancelling every session completed the offering and enrolment,
-    # so withdrawing afterwards is a conflict, not a silent success.
-    assert run_cli(cli_db, "class", "withdraw", "1", "--actor", "desk") == 1
+    # Cancelling every session leaves the offering open for a makeup,
+    # so the enrolment is still enrolled and can withdraw.
+    assert run_cli(cli_db, "class", "withdraw", "1", "--actor", "desk") == 0
     capsys.readouterr()
     assert run_cli(cli_db, "course", "retire", "1", "--actor", "desk") == 0
     capsys.readouterr()

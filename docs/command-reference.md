@@ -578,9 +578,10 @@ Percentages are one-decimal; a zero denominator renders `null`
 - `shop sell [--product ID:QTY ...] [--listing ID ...]
   [--member ID] (--pay METHOD | --on-account)
   [--discount-percent N --discount-reason TEXT] [--tax-percent N]
-  --actor ACTOR` — one atomic sale with a sequential receipt
-  number. Discount before tax; consignment discounts are shared
-  with the maker before commission. On-account needs a member.
+  [--request-id ID] --actor ACTOR` — one atomic sale with a
+  sequential receipt number. Discount before tax; consignment
+  discounts are shared with the maker before commission.
+  On-account needs a member. `--request-id` makes retries replay.
 - `shop sales [--status S] [--member ID]` — list sales.
 - `shop sale [ID] [--receipt NUMBER]` — one sale with its items.
 - `shop void ID --reason TEXT --actor ACTOR` — void a same-day

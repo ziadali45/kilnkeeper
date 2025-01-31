@@ -92,6 +92,14 @@ def pay_instructor(
                     },
                 )
             return _from_row(existing)
+        if amount != offering.instructor_pay_cents_per_session and not reference.strip():
+            raise ValidationError(
+                "paying a non-rate amount needs a reference explaining the difference",
+                details={
+                    "rate_cents": offering.instructor_pay_cents_per_session,
+                    "amount_cents": amount,
+                },
+            )
         if session.status == "cancelled" and not pay_cancelled:
             raise ConflictError(
                 "cancelled sessions pay nothing by default; pass pay_cancelled to record one"
@@ -174,8 +182,7 @@ def instructor_statement(store: Store, instructor_id: int) -> dict[str, object]:
         paid = row["paid_cents"]
         if status == "completed":
             taught += 1
-            if paid is None:
-                unpaid_total += rate
+            unpaid_total += max(rate - int(paid or 0), 0)
         if paid is not None:
             paid_total += int(paid)
         sessions.append(
