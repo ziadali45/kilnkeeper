@@ -126,3 +126,40 @@ def test_statement_running_balance(memory_store: Store, member_id: int) -> None:
     assert [entry.running_balance_cents for entry in entries] == [1200, 700, 700]
     assert entries[-1].voided is True
     assert entries[0].to_dict()["amount"] == "12.00"
+
+
+def test_sourced_payment_replays_and_conflicts(memory_store: Store, member_id: int) -> None:
+    first = record_payment(
+        memory_store,
+        member_id=member_id,
+        amount_cents=700,
+        actor=ACTOR,
+        method="gift_card",
+        source_type="gift_card_event",
+        source_id=42,
+    )
+    again = record_payment(
+        memory_store,
+        member_id=member_id,
+        amount_cents=700,
+        actor=ACTOR,
+        method="gift_card",
+        source_type="gift_card_event",
+        source_id=42,
+    )
+    assert again.id == first.id
+    assert member_balance_cents(memory_store, member_id) == -700
+    with pytest.raises(ConflictError):
+        record_payment(
+            memory_store,
+            member_id=member_id,
+            amount_cents=701,
+            actor=ACTOR,
+            method="gift_card",
+            source_type="gift_card_event",
+            source_id=42,
+        )
+    with pytest.raises(ValidationError):
+        record_payment(
+            memory_store, member_id=member_id, amount_cents=100, actor=ACTOR, method="gift_card"
+        )

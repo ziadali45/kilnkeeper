@@ -42,8 +42,10 @@ CHARGE_KINDS = (
     "class",
     "shop",
     "commission",
+    "gift_card",
 )
 PAYMENT_METHODS = ("cash", "card", "transfer", "other")
+ALL_PAYMENT_METHODS = (*PAYMENT_METHODS, "gift_card")
 
 
 @dataclass(frozen=True)
@@ -88,6 +90,8 @@ class Payment:
     amount_cents: int
     method: str
     reference: str
+    source_type: str | None
+    source_id: int | None
     received_by: str
     created_at: str
     voided_at: str | None
@@ -105,6 +109,8 @@ class Payment:
             "amount": format_cents(self.amount_cents),
             "method": self.method,
             "reference": self.reference,
+            "source_type": self.source_type,
+            "source_id": self.source_id,
             "received_by": self.received_by,
             "created_at": self.created_at,
             "voided_at": self.voided_at,
@@ -135,6 +141,8 @@ def _payment_from_row(row: sqlite3.Row) -> Payment:
         amount_cents=int(row["amount_cents"]),
         method=str(row["method"]),
         reference=str(row["reference"]),
+        source_type=row["source_type"],
+        source_id=row["source_id"],
         received_by=str(row["received_by"]),
         created_at=str(row["created_at"]),
         voided_at=row["voided_at"],
@@ -218,6 +226,16 @@ def create_charge(
         return get_charge(store, charge_id)
 
 
+def find_source_payment(
+    store: Store, *, source_type: str, source_id: int, method: str
+) -> Payment | None:
+    row = store.one(
+        "SELECT * FROM payments WHERE source_type = ? AND source_id = ? AND method = ?",
+        (source_type, source_id, method),
+    )
+    return None if row is None else _payment_from_row(row)
+
+
 def record_payment(
     store: Store,
     *,
@@ -226,22 +244,42 @@ def record_payment(
     actor: str,
     method: str = "cash",
     reference: str = "",
+    source_type: str | None = None,
+    source_id: int | None = None,
 ) -> Payment:
     actor = require_actor(actor)
-    if method not in PAYMENT_METHODS:
-        raise ValidationError(f"method must be one of {PAYMENT_METHODS}, got {method!r}")
+    if method not in ALL_PAYMENT_METHODS:
+        raise ValidationError(f"method must be one of {ALL_PAYMENT_METHODS}, got {method!r}")
+    if method == "gift_card" and source_type is None:
+        raise ValidationError("gift_card payments must carry a source identity")
     if amount_cents <= 0:
         raise ValidationError("a payment must be greater than zero")
+    if (source_type is None) != (source_id is None):
+        raise ValidationError("source_type and source_id must be given together")
     with store.transaction():
         get_member(store, member_id)
+        if source_type is not None and source_id is not None:
+            existing = find_source_payment(
+                store, source_type=source_type, source_id=source_id, method=method
+            )
+            if existing is not None:
+                if existing.member_id != member_id or existing.amount_cents != amount_cents:
+                    raise ConflictError(
+                        "source payment already recorded with different terms",
+                        details={"payment_id": existing.id},
+                    )
+                return existing
         cursor = store.execute(
             "INSERT INTO payments (member_id, amount_cents, method, reference,"
-            " received_by, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+            " source_type, source_id, received_by, created_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 member_id,
                 amount_cents,
                 method,
                 reference.strip(),
+                source_type,
+                source_id,
                 actor,
                 _stamp(),
             ),
