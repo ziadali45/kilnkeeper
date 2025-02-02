@@ -1340,4 +1340,36 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
         "CREATE UNIQUE INDEX shop_sales_request_idx"
         " ON shop_sales (request_id) WHERE request_id IS NOT NULL",
     ),
+    # 38: payments gain a gift_card method and sourced identity, so a
+    # gift redemption posts an idempotent payment like sourced charges.
+    (
+        """
+        CREATE TABLE payments_new (
+            id INTEGER PRIMARY KEY,
+            member_id INTEGER NOT NULL REFERENCES members(id),
+            amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
+            method TEXT NOT NULL CHECK (method IN
+                ('cash', 'card', 'transfer', 'other', 'gift_card')),
+            reference TEXT NOT NULL DEFAULT '',
+            source_type TEXT,
+            source_id INTEGER,
+            received_by TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            voided_at TEXT,
+            voided_by TEXT,
+            void_reason TEXT,
+            CHECK ((source_type IS NULL) = (source_id IS NULL))
+        )
+        """,
+        "INSERT INTO payments_new (id, member_id, amount_cents, method, reference,"
+        " received_by, created_at, voided_at, voided_by, void_reason)"
+        " SELECT id, member_id, amount_cents, method, reference, received_by,"
+        " created_at, voided_at, voided_by, void_reason FROM payments",
+        "DROP TABLE payments",
+        "ALTER TABLE payments_new RENAME TO payments",
+        "CREATE INDEX payments_member_idx ON payments (member_id, created_at, id)",
+        "CREATE INDEX payments_created_method_idx ON payments (created_at, method)",
+        "CREATE UNIQUE INDEX payments_source_idx"
+        " ON payments (source_type, source_id, method) WHERE source_type IS NOT NULL",
+    ),
 )
