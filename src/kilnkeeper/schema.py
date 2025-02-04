@@ -1406,4 +1406,10 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
         "CREATE INDEX charges_member_idx ON charges (member_id, created_at, id)",
         "CREATE INDEX charges_created_kind_idx ON charges (created_at, kind)",
     ),
+    # 40: booking request identity for idempotent retries.
+    (
+        "ALTER TABLE bookings ADD COLUMN request_id TEXT",
+        "CREATE UNIQUE INDEX bookings_request_idx"
+        " ON bookings (request_id) WHERE request_id IS NOT NULL",
+    ),
 )
