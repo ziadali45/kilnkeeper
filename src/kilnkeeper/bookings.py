@@ -38,7 +38,7 @@ from kilnkeeper.booking_rules import (
     price_for_minutes,
     validate_booking_request,
 )
-from kilnkeeper.errors import ConflictError, require_actor
+from kilnkeeper.errors import ConflictError, ValidationError, require_actor
 from kilnkeeper.memberships import coverage
 from kilnkeeper.query import ClauseBuilder, get_or_404, page_clause
 from kilnkeeper.store import Store
@@ -128,10 +128,29 @@ def create_booking(
     exclude_waitlist_entry_id: int | None = None,
     series_id: int | None = None,
     occurrence_date: str | None = None,
+    request_id: str | None = None,
 ) -> Booking:
     actor = require_actor(actor)
+    request = request_id.strip() if request_id is not None else None
+    if request_id is not None and not request:
+        raise ValidationError("request_id must not be blank")
     moment = now or now_utc()
     with store.transaction():
+        if request is not None:
+            prior = store.one("SELECT * FROM bookings WHERE request_id = ?", (request,))
+            if prior is not None:
+                booking = _from_row(prior)
+                if (
+                    booking.member_id != member_id
+                    or booking.resource_id != resource_id
+                    or booking.window != window
+                    or booking.quantity != quantity
+                ):
+                    raise ConflictError(
+                        "request_id was already used for a different booking",
+                        details={"request_id": request, "booking_id": booking.id},
+                    )
+                return booking
         # Lazy sweep: an offered hold past its claim deadline must not
         # block direct bookings until someone runs an explicit sweep.
         # Expiring re-offers freed capacity before we measure the peak;
@@ -177,8 +196,8 @@ def create_booking(
         cursor = store.execute(
             "INSERT INTO bookings (member_id, resource_id, starts_at, ends_at, quantity,"
             " status, price_cents, gross_price_cents, covered_minutes, membership_period_id,"
-            " created_by, created_at, updated_at, series_id, occurrence_date)"
-            " VALUES (?, ?, ?, ?, ?, 'confirmed', ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " created_by, created_at, updated_at, series_id, occurrence_date, request_id)"
+            " VALUES (?, ?, ?, ?, ?, 'confirmed', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 member_id,
                 resource_id,
@@ -194,6 +213,7 @@ def create_booking(
                 stamp,
                 series_id,
                 occurrence_date,
+                request,
             ),
         )
         booking_id = int(cursor.lastrowid or 0)

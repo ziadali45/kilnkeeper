@@ -161,3 +161,13 @@ def test_cancellation_fee_policy(memory_store: Store, studio: dict[str, int]) ->
     with pytest.raises(ConflictError):
         cancel_booking(memory_store, late.id, actor=ACTOR, now=NOW)  # type: ignore[attr-defined]
     assert len(list_bookings(memory_store, status="cancelled")) == 2
+
+
+def test_booking_request_id_replays(memory_store: Store, studio: dict[str, int]) -> None:
+    first = book(memory_store, studio, request_id="book-1")
+    again = book(memory_store, studio, request_id="book-1")
+    assert again.id == first.id  # type: ignore[attr-defined]
+    charges = memory_store.scalar("SELECT COUNT(*) FROM charges WHERE kind = 'booking'")
+    assert charges == 1
+    with pytest.raises(ConflictError):
+        book(memory_store, studio, request_id="book-1", quantity=2)
