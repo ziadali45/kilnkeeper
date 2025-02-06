@@ -98,7 +98,8 @@ have no CLI commands yet.
 ## `booking`
 
 - `booking create --member ID --resource ID --start ISO --end ISO
-  [--quantity N] --actor ACTOR` — conflict-checked reservation. The
+  [--quantity N] [--request-id ID] --actor ACTOR` — conflict-checked
+  reservation; `--request-id` makes retries replay the same booking. The
   member must be active, the resource in service; setup/cleanup buffers
   widen the window; capacity is peak concurrency, not a sum;
   maintenance blocks the buffered window; a member cannot hold two
