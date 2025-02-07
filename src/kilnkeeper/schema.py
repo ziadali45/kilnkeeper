@@ -1412,4 +1412,56 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
         "CREATE UNIQUE INDEX bookings_request_idx"
         " ON bookings (request_id) WHERE request_id IS NOT NULL",
     ),
+    # 41: gift cards and their signed balance ledger. Only the code
+    # hash and last four characters are stored, never the code.
+    (
+        """
+        CREATE TABLE gift_cards (
+            id INTEGER PRIMARY KEY,
+            code_hash TEXT NOT NULL UNIQUE,
+            code_last4 TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'active'
+                CHECK (status IN ('active', 'frozen', 'voided', 'replaced')),
+            face_cents INTEGER NOT NULL CHECK (face_cents > 0),
+            purchaser_member_id INTEGER REFERENCES members(id),
+            recipient_member_id INTEGER REFERENCES members(id),
+            recipient_name TEXT NOT NULL DEFAULT '',
+            issue_method TEXT NOT NULL CHECK (issue_method IN
+                ('cash', 'card', 'transfer', 'other', 'on_account', 'comp',
+                 'refund', 'replacement')),
+            issue_reference TEXT NOT NULL DEFAULT '',
+            issue_charge_id INTEGER REFERENCES charges(id),
+            request_id TEXT UNIQUE,
+            issued_by TEXT NOT NULL,
+            issued_at TEXT NOT NULL,
+            expires_at TEXT,
+            frozen_at TEXT,
+            voided_at TEXT,
+            void_reason TEXT,
+            replaced_by_card_id INTEGER REFERENCES gift_cards(id),
+            note TEXT NOT NULL DEFAULT ''
+        )
+        """,
+        "CREATE INDEX gift_cards_status_idx ON gift_cards (status, expires_at, id)",
+        """
+        CREATE TABLE gift_card_events (
+            id INTEGER PRIMARY KEY,
+            gift_card_id INTEGER NOT NULL REFERENCES gift_cards(id),
+            kind TEXT NOT NULL CHECK (kind IN
+                ('issue', 'reload', 'redeem', 'reversal', 'expire', 'void', 'adjust')),
+            amount_cents INTEGER NOT NULL CHECK (amount_cents != 0),
+            source_type TEXT,
+            source_id INTEGER,
+            payment_id INTEGER REFERENCES payments(id),
+            note TEXT NOT NULL DEFAULT '',
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            CHECK ((source_type IS NULL) = (source_id IS NULL))
+        )
+        """,
+        "CREATE UNIQUE INDEX gift_card_events_source_idx"
+        " ON gift_card_events (source_type, source_id, gift_card_id, kind)"
+        " WHERE source_type IS NOT NULL",
+        "CREATE INDEX gift_card_events_card_idx ON gift_card_events (gift_card_id, id)",
+    ),
 )
