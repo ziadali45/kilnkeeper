@@ -90,3 +90,40 @@ def test_ledger_balance_and_sourced_replay(memory_store) -> None:  # type: ignor
     assert card_balance(memory_store, 1) == 3000
     with pytest.raises(ConflictError):
         record_gift_event(memory_store, 1, kind="redeem", amount_cents=-3001, actor="desk")
+
+
+def test_issue_paid_comp_on_account_and_replay(memory_store) -> None:  # type: ignore[no-untyped-def]
+    from kilnkeeper.billing import member_balance_cents
+    from kilnkeeper.errors import ValidationError
+    from kilnkeeper.gift_cards import get_card_by_code
+    from kilnkeeper.gift_issue import issue_gift_card
+    from kilnkeeper.members import create_member
+
+    ada = create_member(memory_store, name="Ada", email="ada@example.org", actor="desk")
+    issued = issue_gift_card(
+        memory_store, amount_cents=5000, actor="desk", method="card", request_id="gc-1"
+    )
+    assert issued.code is not None
+    assert get_card_by_code(memory_store, issued.code).id == issued.card.id
+    assert member_balance_cents(memory_store, ada.id) == 0
+    replay = issue_gift_card(
+        memory_store, amount_cents=5000, actor="desk", method="card", request_id="gc-1"
+    )
+    assert replay.card.id == issued.card.id and replay.code is None
+    with pytest.raises(ValidationError):
+        issue_gift_card(memory_store, amount_cents=1000, actor="desk", method="comp")
+    comp = issue_gift_card(
+        memory_store, amount_cents=1000, actor="desk", method="comp", note="prize"
+    )
+    assert comp.balance_cents == 1000
+    on_account = issue_gift_card(
+        memory_store,
+        amount_cents=2500,
+        actor="desk",
+        method="on_account",
+        purchaser_member_id=ada.id,
+    )
+    assert on_account.card.issue_charge_id is not None
+    assert member_balance_cents(memory_store, ada.id) == 2500
+    stored = memory_store.one("SELECT code_hash FROM gift_cards WHERE id = ?", (issued.card.id,))
+    assert issued.code.replace("-", "") not in str(stored["code_hash"])
