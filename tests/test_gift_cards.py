@@ -56,3 +56,37 @@ def test_effective_status_is_derived() -> None:
     expired = (NOW - timedelta(days=1)).isoformat().replace("+00:00", "Z")
     assert effective_status(_card(expires_at=expired), 100, now=NOW) == "expired"
     assert effective_status(_card(status="frozen"), 0, now=NOW) == "frozen"
+
+
+def test_ledger_balance_and_sourced_replay(memory_store) -> None:  # type: ignore[no-untyped-def]
+    from kilnkeeper.errors import ConflictError
+    from kilnkeeper.gift_cards import card_balance, record_gift_event
+
+    memory_store.execute(
+        "INSERT INTO gift_cards (code_hash, code_last4, face_cents, issue_method,"
+        " issued_by, issued_at) VALUES ('x', 'ABCD', 5000, 'cash', 'desk',"
+        " '2027-01-01T00:00:00Z')"
+    )
+    record_gift_event(memory_store, 1, kind="issue", amount_cents=5000, actor="desk")
+    spent = record_gift_event(
+        memory_store,
+        1,
+        kind="redeem",
+        amount_cents=-2000,
+        actor="desk",
+        source_type="shop_sale",
+        source_id=9,
+    )
+    again = record_gift_event(
+        memory_store,
+        1,
+        kind="redeem",
+        amount_cents=-2000,
+        actor="desk",
+        source_type="shop_sale",
+        source_id=9,
+    )
+    assert again.id == spent.id
+    assert card_balance(memory_store, 1) == 3000
+    with pytest.raises(ConflictError):
+        record_gift_event(memory_store, 1, kind="redeem", amount_cents=-3001, actor="desk")

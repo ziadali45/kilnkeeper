@@ -15,9 +15,9 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import datetime
 
-from kilnkeeper.errors import NotFoundError, ValidationError
+from kilnkeeper.errors import ConflictError, NotFoundError, ValidationError, require_actor
 from kilnkeeper.store import Store
-from kilnkeeper.timewin import parse_instant
+from kilnkeeper.timewin import format_instant, now_utc, parse_instant
 
 STATUSES = ("active", "frozen", "voided", "replaced")
 ISSUE_METHODS = (
@@ -139,3 +139,135 @@ def get_card_by_code(store: Store, code: str) -> GiftCard:
     if row is None:
         raise NotFoundError("no gift card matches that code")
     return card_from_row(row)
+
+
+@dataclass(frozen=True)
+class GiftCardEvent:
+    id: int
+    gift_card_id: int
+    kind: str
+    amount_cents: int
+    source_type: str | None
+    source_id: int | None
+    payment_id: int | None
+    note: str
+    created_by: str
+    created_at: str
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "id": self.id,
+            "gift_card_id": self.gift_card_id,
+            "kind": self.kind,
+            "amount_cents": self.amount_cents,
+            "source_type": self.source_type,
+            "source_id": self.source_id,
+            "payment_id": self.payment_id,
+            "note": self.note,
+            "created_by": self.created_by,
+            "created_at": self.created_at,
+        }
+
+
+def _event_from_row(row: sqlite3.Row) -> GiftCardEvent:
+    return GiftCardEvent(
+        id=int(row["id"]),
+        gift_card_id=int(row["gift_card_id"]),
+        kind=str(row["kind"]),
+        amount_cents=int(row["amount_cents"]),
+        source_type=row["source_type"],
+        source_id=row["source_id"],
+        payment_id=row["payment_id"],
+        note=str(row["note"]),
+        created_by=str(row["created_by"]),
+        created_at=str(row["created_at"]),
+    )
+
+
+def card_balance(store: Store, card_id: int) -> int:
+    row = store.one(
+        "SELECT COALESCE(SUM(amount_cents), 0) AS total FROM gift_card_events"
+        " WHERE gift_card_id = ?",
+        (card_id,),
+    )
+    return int(row["total"]) if row is not None else 0
+
+
+_POSITIVE = ("issue", "reload", "reversal")
+_NEGATIVE = ("redeem", "expire", "void")
+
+
+def record_gift_event(
+    store: Store,
+    card_id: int,
+    *,
+    kind: str,
+    amount_cents: int,
+    actor: str,
+    note: str = "",
+    source_type: str | None = None,
+    source_id: int | None = None,
+    payment_id: int | None = None,
+    now: datetime | None = None,
+) -> GiftCardEvent:
+    """One signed ledger event; balance never goes negative."""
+    actor = require_actor(actor)
+    if kind not in EVENT_KINDS:
+        raise ValidationError(f"kind must be one of {EVENT_KINDS}, got {kind!r}")
+    if amount_cents == 0:
+        raise ValidationError("a gift card event of zero explains nothing; skip it")
+    if kind in _POSITIVE and amount_cents < 0:
+        raise ValidationError(f"a {kind} event must be positive")
+    if kind in _NEGATIVE and amount_cents > 0:
+        raise ValidationError(f"a {kind} event must be negative")
+    if (source_type is None) != (source_id is None):
+        raise ValidationError("source_type and source_id must be given together")
+    with store.transaction():
+        get_card(store, card_id)
+        if source_type is not None:
+            prior = store.one(
+                "SELECT * FROM gift_card_events WHERE source_type = ?"
+                " AND source_id = ? AND gift_card_id = ? AND kind = ?",
+                (source_type, source_id, card_id, kind),
+            )
+            if prior is not None:
+                event = _event_from_row(prior)
+                if event.amount_cents != amount_cents:
+                    raise ConflictError(
+                        "gift card event already recorded with a different amount",
+                        details={"event_id": event.id},
+                    )
+                return event
+        balance = card_balance(store, card_id)
+        if balance + amount_cents < 0:
+            raise ConflictError(
+                "gift card balance would go negative",
+                details={"balance_cents": balance, "amount_cents": amount_cents},
+            )
+        cursor = store.execute(
+            "INSERT INTO gift_card_events (gift_card_id, kind, amount_cents,"
+            " source_type, source_id, payment_id, note, created_by, created_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                card_id,
+                kind,
+                amount_cents,
+                source_type,
+                source_id,
+                payment_id,
+                note.strip(),
+                actor,
+                format_instant(now or now_utc()),
+            ),
+        )
+        event_id = int(cursor.lastrowid or 0)
+        store.audit(
+            actor=actor,
+            action=f"gift_card.{kind}",
+            entity="gift_card",
+            entity_id=card_id,
+            detail={"event_id": event_id, "amount_cents": amount_cents},
+        )
+        row = store.one("SELECT * FROM gift_card_events WHERE id = ?", (event_id,))
+        assert row is not None
+        return _event_from_row(row)
