@@ -304,6 +304,11 @@ def void_charge(store: Store, charge_id: int, *, actor: str, reason: str) -> Cha
         charge = get_charge(store, charge_id)
         if charge.is_voided:
             raise ConflictError(f"charge {charge_id} is already voided")
+        if charge.kind == "gift_card":
+            raise ConflictError(
+                "void the gift card itself; its issuance charge follows the card",
+                details={"charge_id": charge_id, "source_id": charge.source_id},
+            )
         store.execute(
             "UPDATE charges SET voided_at = ?, voided_by = ?, void_reason = ? WHERE id = ?",
             (_stamp(), actor, cleaned, charge_id),
@@ -327,6 +332,11 @@ def void_payment(store: Store, payment_id: int, *, actor: str, reason: str) -> P
         payment = get_payment(store, payment_id)
         if payment.is_voided:
             raise ConflictError(f"payment {payment_id} is already voided")
+        if payment.method == "gift_card":
+            raise ConflictError(
+                "reverse the gift card redemption instead of voiding its payment",
+                details={"payment_id": payment_id, "source_id": payment.source_id},
+            )
         store.execute(
             "UPDATE payments SET voided_at = ?, voided_by = ?, void_reason = ? WHERE id = ?",
             (_stamp(), actor, cleaned, payment_id),
