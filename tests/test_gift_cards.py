@@ -127,3 +127,40 @@ def test_issue_paid_comp_on_account_and_replay(memory_store) -> None:  # type: i
     assert member_balance_cents(memory_store, ada.id) == 2500
     stored = memory_store.one("SELECT code_hash FROM gift_cards WHERE id = ?", (issued.card.id,))
     assert issued.code.replace("-", "") not in str(stored["code_hash"])
+
+
+def test_lifecycle_reload_replace_expire(memory_store) -> None:  # type: ignore[no-untyped-def]
+    from datetime import timedelta
+
+    from kilnkeeper.errors import ConflictError
+    from kilnkeeper.gift_cards import card_balance
+    from kilnkeeper.gift_issue import issue_gift_card
+    from kilnkeeper.gift_lifecycle import (
+        expire_cards,
+        freeze_card,
+        reload_card,
+        replace_card,
+        unfreeze_card,
+        void_card,
+    )
+
+    issued = issue_gift_card(memory_store, amount_cents=5000, actor="desk", now=NOW)
+    card_id = issued.card.id
+    freeze_card(memory_store, card_id, actor="desk", reason="reported lost")
+    with pytest.raises(ConflictError):
+        reload_card(memory_store, card_id, amount_cents=1000, actor="desk", now=NOW)
+    unfreeze_card(memory_store, card_id, actor="desk")
+    reload_card(memory_store, card_id, amount_cents=1000, actor="desk", now=NOW)
+    assert card_balance(memory_store, card_id) == 6000
+    replacement = replace_card(memory_store, card_id, actor="desk", reason="lost", now=NOW)
+    assert replacement.balance_cents == 6000 and replacement.code is not None
+    assert card_balance(memory_store, card_id) == 0
+    later = NOW + timedelta(days=800)
+    assert [c.id for c in expire_cards(memory_store, actor="desk", now=later)] == [
+        replacement.card.id
+    ]
+    assert expire_cards(memory_store, actor="desk", now=later) == []
+    assert card_balance(memory_store, replacement.card.id) == 0
+    other = issue_gift_card(memory_store, amount_cents=700, actor="desk", now=NOW)
+    void_card(memory_store, other.card.id, actor="desk", reason="fraud")
+    assert card_balance(memory_store, other.card.id) == 0
