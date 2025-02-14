@@ -271,3 +271,47 @@ def record_gift_event(
         row = store.one("SELECT * FROM gift_card_events WHERE id = ?", (event_id,))
         assert row is not None
         return _event_from_row(row)
+
+
+def list_cards(
+    store: Store,
+    *,
+    status: str | None = None,
+    expiring_before: datetime | None = None,
+    limit: int | None = None,
+    offset: int = 0,
+) -> list[GiftCard]:
+    from kilnkeeper.query import ClauseBuilder, page_clause
+
+    builder = ClauseBuilder().choice("status", status, STATUSES)
+    if expiring_before is not None:
+        builder.raw("expires_at IS NOT NULL AND expires_at <= ?", format_instant(expiring_before))
+    page, page_params = page_clause(limit, offset)
+    rows = store.all(
+        f"SELECT * FROM gift_cards{builder.where()} ORDER BY issued_at, id{page}",
+        [*builder.params, *page_params],
+    )
+    return [card_from_row(row) for row in rows]
+
+
+def list_events(
+    store: Store, card_id: int, *, limit: int | None = None, offset: int = 0
+) -> list[GiftCardEvent]:
+    from kilnkeeper.query import page_clause
+
+    get_card(store, card_id)
+    page, page_params = page_clause(limit, offset)
+    rows = store.all(
+        f"SELECT * FROM gift_card_events WHERE gift_card_id = ? ORDER BY id{page}",
+        [card_id, *page_params],
+    )
+    return [_event_from_row(row) for row in rows]
+
+
+def outstanding_liability_cents(store: Store) -> int:
+    row = store.one(
+        "SELECT COALESCE(SUM(amount_cents), 0) AS total FROM gift_card_events e"
+        " JOIN gift_cards c ON c.id = e.gift_card_id"
+        " WHERE c.status IN ('active', 'frozen')"
+    )
+    return int(row["total"]) if row is not None else 0
