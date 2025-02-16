@@ -164,3 +164,43 @@ def test_lifecycle_reload_replace_expire(memory_store) -> None:  # type: ignore[
     other = issue_gift_card(memory_store, amount_cents=700, actor="desk", now=NOW)
     void_card(memory_store, other.card.id, actor="desk", reason="fraud")
     assert card_balance(memory_store, other.card.id) == 0
+
+
+def test_redeem_to_member_and_reverse(memory_store) -> None:  # type: ignore[no-untyped-def]
+    from kilnkeeper.billing import create_charge, member_balance_cents, void_payment
+    from kilnkeeper.errors import ConflictError
+    from kilnkeeper.gift_cards import card_balance
+    from kilnkeeper.gift_issue import issue_gift_card
+    from kilnkeeper.gift_redemption import redeem_to_member, reverse_redemption
+    from kilnkeeper.members import create_member
+
+    ada = create_member(memory_store, name="Ada", email="ada@example.org", actor="desk")
+    create_charge(
+        memory_store,
+        member_id=ada.id,
+        kind="manual",
+        amount_cents=3000,
+        description="Workshop",
+        actor="desk",
+    )
+    issued = issue_gift_card(memory_store, amount_cents=5000, actor="desk", now=NOW)
+    assert issued.code is not None
+    redemption = redeem_to_member(
+        memory_store, code=issued.code, member_id=ada.id, amount_cents=3000, actor="desk", now=NOW
+    )
+    assert redemption.balance_cents == 2000
+    assert member_balance_cents(memory_store, ada.id) == 0
+    with pytest.raises(ConflictError):
+        void_payment(memory_store, redemption.payment.id, actor="desk", reason="mistake")
+    with pytest.raises(ConflictError):
+        redeem_to_member(
+            memory_store,
+            code=issued.code,
+            member_id=ada.id,
+            amount_cents=2001,
+            actor="desk",
+            now=NOW,
+        )
+    reverse_redemption(memory_store, redemption.payment.id, actor="desk", reason="mistake", now=NOW)
+    assert card_balance(memory_store, issued.card.id) == 5000
+    assert member_balance_cents(memory_store, ada.id) == 3000
