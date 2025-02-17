@@ -25,6 +25,7 @@ from kilnkeeper.cli import (
     booking_cmds,
     class_cmds,
     commission_cmds,
+    gift_cmds,
     glaze_cmds,
     kiln_cmds,
     member_cmds,
@@ -56,6 +57,7 @@ _COMMAND_MODULES = (
     kiln_cmds,
     billing_cmds,
     membership_cmds,
+    gift_cmds,
     glaze_cmds,
     waitlist_cmds,
     series_cmds,
@@ -95,6 +97,7 @@ _SUBCOMMAND_ATTRS = (
     "supplier_command",
     "po_command",
     "commission_command",
+    "gift_command",
 )
 
 

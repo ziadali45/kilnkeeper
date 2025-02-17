@@ -707,3 +707,29 @@ Percentages are one-decimal; a zero denominator renders `null`
 - `commission cancel ID --reason TEXT [--disposition D]
   --actor ACTOR` — settlement: earned, refund due and per-piece
   disposition outcomes are reported.
+
+## `gift`
+
+- `gift issue --amount AMOUNT [--method cash|card|transfer|other|on_account|comp]
+  [--purchaser ID] [--recipient ID] [--recipient-name TEXT]
+  [--reference TEXT] [--note TEXT] [--expires-on DATE]
+  [--request-id ID] --actor ACTOR` — issue stored value; the bearer
+  code is shown once and stored only as a hash. Issuance is a
+  liability, not revenue. Comp needs a note; on-account needs a
+  purchaser and raises a `gift_card` charge.
+- `gift balance CODE` — balance and effective status for a presented
+  code. `gift show ID` is the staff-side view (last four only).
+- `gift list [--status S]`, `gift events ID`, `gift liability` —
+  cards, signed ledger events, outstanding liability.
+- `gift freeze ID [--reason TEXT] --actor ACTOR`,
+  `gift unfreeze ID --actor ACTOR`,
+  `gift void ID --reason TEXT --actor ACTOR`,
+  `gift replace ID --reason TEXT --actor ACTOR` — lifecycle; replace
+  issues a new code for the balance and zeroes the old card.
+- `gift reload ID --amount AMOUNT [--extend-days N] --actor ACTOR`,
+  `gift expire-sweep --actor ACTOR` — top up; write off expired
+  balances (idempotent).
+- `gift redeem CODE --member ID --amount AMOUNT --actor ACTOR` —
+  redeem into member billing as a `gift_card` payment.
+- `gift reverse PAYMENT_ID --reason TEXT --actor ACTOR` — reverse a
+  redemption, restoring the card balance.

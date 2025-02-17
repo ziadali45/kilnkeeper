@@ -127,6 +127,10 @@ documented in the command reference; a healthy run is silent.
   — custom orders: quoted terms freeze at acceptance, deposit and
   milestone charges, idempotent client payments, piece links, and
   cancellation settlement with refund payout.
+- `gift issue|balance|show|list|events|liability|freeze|unfreeze|void|replace|reload|expire-sweep|redeem|reverse`
+  — stored-value gift cards: bearer code shown once and hashed at
+  rest, signed balance ledger, liability reporting, redemption into
+  member billing.
 
 Run `kilnkeeper <command> --help` for the flags of any command. Booking
 and load windows are ISO-8601 datetimes with a timezone, for example
