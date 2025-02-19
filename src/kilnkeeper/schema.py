@@ -1464,4 +1464,62 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
         " WHERE source_type IS NOT NULL",
         "CREATE INDEX gift_card_events_card_idx ON gift_card_events (gift_card_id, id)",
     ),
+    # 42: promotion rules and their targets. A promo reduces price;
+    # it is never tender and carries no balance.
+    (
+        """
+        CREATE TABLE promo_rules (
+            id INTEGER PRIMARY KEY,
+            name TEXT NOT NULL CHECK (length(trim(name)) > 0),
+            code TEXT COLLATE NOCASE,
+            status TEXT NOT NULL DEFAULT 'active'
+                CHECK (status IN ('active', 'paused', 'retired')),
+            kind TEXT NOT NULL CHECK (kind IN ('percent', 'fixed')),
+            percent INTEGER CHECK (percent BETWEEN 1 AND 100),
+            amount_cents INTEGER CHECK (amount_cents > 0),
+            cap_cents INTEGER CHECK (cap_cents > 0),
+            min_subtotal_cents INTEGER NOT NULL DEFAULT 0
+                CHECK (min_subtotal_cents >= 0),
+            scope TEXT NOT NULL DEFAULT 'any'
+                CHECK (scope IN ('shop', 'booking', 'membership', 'commission', 'any')),
+            starts_at TEXT,
+            ends_at TEXT,
+            usage_limit INTEGER CHECK (usage_limit > 0),
+            per_member_limit INTEGER CHECK (per_member_limit > 0),
+            stack_group TEXT NOT NULL DEFAULT 'default',
+            exclusive INTEGER NOT NULL DEFAULT 0 CHECK (exclusive IN (0, 1)),
+            combinable_with_manual INTEGER NOT NULL DEFAULT 1
+                CHECK (combinable_with_manual IN (0, 1)),
+            discount_bearer TEXT NOT NULL DEFAULT 'studio'
+                CHECK (discount_bearer IN ('studio', 'maker')),
+            includes_consignment INTEGER NOT NULL DEFAULT 0
+                CHECK (includes_consignment IN (0, 1)),
+            requires_membership INTEGER NOT NULL DEFAULT 0
+                CHECK (requires_membership IN (0, 1)),
+            first_purchase_only INTEGER NOT NULL DEFAULT 0
+                CHECK (first_purchase_only IN (0, 1)),
+            priority INTEGER NOT NULL DEFAULT 100,
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            CHECK ((kind = 'percent') = (percent IS NOT NULL)),
+            CHECK ((kind = 'fixed') = (amount_cents IS NOT NULL)),
+            CHECK (starts_at IS NULL OR ends_at IS NULL OR starts_at < ends_at)
+        )
+        """,
+        "CREATE UNIQUE INDEX promo_rules_code_idx ON promo_rules (code) WHERE code IS NOT NULL",
+        """
+        CREATE TABLE promo_rule_targets (
+            id INTEGER PRIMARY KEY,
+            rule_id INTEGER NOT NULL REFERENCES promo_rules(id),
+            target_type TEXT NOT NULL
+                CHECK (target_type IN ('product', 'plan', 'resource_kind')),
+            target_id INTEGER,
+            target_key TEXT,
+            CHECK ((target_id IS NULL) != (target_key IS NULL)),
+            UNIQUE (rule_id, target_type, target_id, target_key)
+        )
+        """,
+        "CREATE INDEX promo_rule_targets_rule_idx ON promo_rule_targets (rule_id, id)",
+    ),
 )
