@@ -77,3 +77,72 @@ def test_pricing_stacking_groups_and_exclusive(memory_store: Store) -> None:
     assert [app.rule.name for app in apps] == ["Excl"]
     consignment = [BasketLine("c", "shop", 10000, consignment=True)]
     assert evaluate_promos([big], consignment, now=now) == []
+
+
+def test_application_usage_limits_and_release(memory_store: Store) -> None:
+    from datetime import UTC, datetime
+
+    from kilnkeeper.members import create_member
+    from kilnkeeper.pricing import BasketLine, evaluate_promos
+    from kilnkeeper.promo_applications import record_applications, release_applications
+
+    now = datetime(2027, 1, 1, tzinfo=UTC)
+    ada = create_member(memory_store, name="Ada", email="ada@example.org", actor=ACTOR)
+    rule = _rule(memory_store, usage_limit=1, per_member_limit=1)
+    priced = evaluate_promos([rule], [BasketLine("a", "shop", 10000)], now=now)
+    recorded = record_applications(
+        memory_store,
+        priced,
+        source_type="shop_sale",
+        source_id=1,
+        member_id=ada.id,
+        actor=ACTOR,
+        now=now,
+    )
+    assert recorded[0].discount_cents == 1000
+    replay = record_applications(
+        memory_store,
+        priced,
+        source_type="shop_sale",
+        source_id=1,
+        member_id=ada.id,
+        actor=ACTOR,
+        now=now,
+    )
+    assert replay[0].id == recorded[0].id
+    with pytest.raises(ConflictError):
+        record_applications(
+            memory_store,
+            priced,
+            source_type="shop_sale",
+            source_id=2,
+            member_id=ada.id,
+            actor=ACTOR,
+            now=now,
+        )
+    with pytest.raises(ConflictError):
+        record_applications(
+            memory_store,
+            priced,
+            source_type="shop_sale",
+            source_id=3,
+            member_id=None,
+            actor=ACTOR,
+            now=now,
+        )
+    assert (
+        release_applications(
+            memory_store, source_type="shop_sale", source_id=1, actor=ACTOR, reason="void"
+        )
+        == 1
+    )
+    again = record_applications(
+        memory_store,
+        priced,
+        source_type="shop_sale",
+        source_id=2,
+        member_id=ada.id,
+        actor=ACTOR,
+        now=now,
+    )
+    assert again[0].discount_cents == 1000
