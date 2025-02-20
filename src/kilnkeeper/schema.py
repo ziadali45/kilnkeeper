@@ -1522,4 +1522,36 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
         """,
         "CREATE INDEX promo_rule_targets_rule_idx ON promo_rule_targets (rule_id, id)",
     ),
+    # 43: promo applications snapshot the rule at application time;
+    # usage counts read applications, never rules.
+    (
+        """
+        CREATE TABLE promo_applications (
+            id INTEGER PRIMARY KEY,
+            promo_rule_id INTEGER NOT NULL REFERENCES promo_rules(id),
+            code TEXT,
+            name TEXT NOT NULL,
+            kind TEXT NOT NULL CHECK (kind IN ('percent', 'fixed')),
+            percent INTEGER,
+            amount_cents INTEGER,
+            cap_cents INTEGER,
+            discount_bearer TEXT NOT NULL DEFAULT 'studio',
+            source_type TEXT NOT NULL,
+            source_id INTEGER NOT NULL,
+            member_id INTEGER REFERENCES members(id),
+            base_cents INTEGER NOT NULL CHECK (base_cents >= 0),
+            discount_cents INTEGER NOT NULL CHECK (discount_cents > 0),
+            status TEXT NOT NULL DEFAULT 'applied'
+                CHECK (status IN ('applied', 'released')),
+            applied_at TEXT NOT NULL,
+            released_at TEXT,
+            release_reason TEXT,
+            UNIQUE (source_type, source_id, promo_rule_id)
+        )
+        """,
+        "CREATE INDEX promo_applications_rule_idx ON promo_applications (promo_rule_id, status)",
+        "CREATE INDEX promo_applications_member_idx"
+        " ON promo_applications (member_id, promo_rule_id, status)",
+        "CREATE INDEX promo_applications_source_idx ON promo_applications (source_type, source_id)",
+    ),
 )
