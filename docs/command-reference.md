@@ -733,3 +733,19 @@ Percentages are one-decimal; a zero denominator renders `null`
   redeem into member billing as a `gift_card` payment.
 - `gift reverse PAYMENT_ID --reason TEXT --actor ACTOR` — reverse a
   redemption, restoring the card balance.
+
+## `promo`
+
+- `promo add --name TEXT [--code CODE] (--percent N | --amount AMOUNT)
+  [--cap AMOUNT] [--min-subtotal AMOUNT] [--scope S]
+  [--starts-on DATE] [--ends-on DATE] [--usage-limit N]
+  [--per-member-limit N] [--stack-group TEXT] [--exclusive]
+  [--no-manual] [--bearer studio|maker] [--includes-consignment]
+  [--requires-membership] [--first-purchase-only]
+  [--product ID ...] [--plan ID ...] [--resource-kind KIND ...]
+  --actor ACTOR` — a coded or automatic price rule. Same stack
+  group does not stack; exclusive suppresses all others.
+- `promo list [--status S] [--scope S]`, `promo show ID`,
+  `promo pause|resume|retire ID --actor ACTOR`.
+- `promo check [--code CODE ...] [--scope S] --subtotal AMOUNT` —
+  read-only quote; consumes no usage and reserves nothing.

@@ -131,6 +131,9 @@ documented in the command reference; a healthy run is silent.
   — stored-value gift cards: bearer code shown once and hashed at
   rest, signed balance ledger, liability reporting, redemption into
   member billing.
+- `promo add|list|show|pause|resume|retire|check` — coded and
+  automatic promotion rules with stacking groups, caps, usage
+  limits and read-only price checks.
 
 Run `kilnkeeper <command> --help` for the flags of any command. Booking
 and load windows are ISO-8601 datetimes with a timezone, for example
