@@ -1554,4 +1554,24 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
         " ON promo_applications (member_id, promo_rule_id, status)",
         "CREATE INDEX promo_applications_source_idx ON promo_applications (source_type, source_id)",
     ),
+    # 44: shop sale promo/gift snapshots and explicit tender split.
+    (
+        "ALTER TABLE shop_sales ADD COLUMN promo_discount_cents INTEGER NOT NULL"
+        " DEFAULT 0 CHECK (promo_discount_cents >= 0)",
+        "ALTER TABLE shop_sales ADD COLUMN gift_tender_cents INTEGER NOT NULL"
+        " DEFAULT 0 CHECK (gift_tender_cents >= 0)",
+        """
+        CREATE TABLE shop_sale_tenders (
+            id INTEGER PRIMARY KEY,
+            sale_id INTEGER NOT NULL REFERENCES shop_sales(id),
+            kind TEXT NOT NULL CHECK (kind IN ('gift_card', 'paid_now', 'on_account')),
+            gift_card_id INTEGER REFERENCES gift_cards(id),
+            method TEXT,
+            amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
+            charge_id INTEGER REFERENCES charges(id),
+            UNIQUE (sale_id, kind, gift_card_id)
+        )
+        """,
+        "CREATE INDEX shop_sale_tenders_sale_idx ON shop_sale_tenders (sale_id, id)",
+    ),
 )
