@@ -246,3 +246,40 @@ def test_consignment_studio_borne_promo_keeps_payout(memory_store: Store) -> Non
     assert payout is not None
     assert int(payout["gross_cents"]) == 4500
     assert int(payout["owed_cents"]) == 3150
+
+
+def test_sale_gift_tender_split(memory_store: Store) -> None:
+    from kilnkeeper.billing import member_balance_cents
+    from kilnkeeper.gift_cards import card_balance
+    from kilnkeeper.gift_issue import issue_gift_card
+
+    member_id, tool_id, _listing = seed(memory_store)
+    issued = issue_gift_card(memory_store, amount_cents=1000, actor=ACTOR)
+    assert issued.code is not None
+    sale = create_sale(
+        memory_store,
+        actor=ACTOR,
+        product_items=[(tool_id, 2)],
+        member_id=member_id,
+        on_account=True,
+        gift_cards=[(issued.code, None)],
+    )
+    assert sale.total_cents == 1700
+    assert sale.gift_tender_cents == 1000
+    assert card_balance(memory_store, issued.card.id) == 0
+    assert member_balance_cents(memory_store, member_id) == 700
+    tenders = memory_store.all("SELECT kind, amount_cents FROM shop_sale_tenders ORDER BY id")
+    assert [(row["kind"], int(row["amount_cents"])) for row in tenders] == [
+        ("gift_card", 1000),
+        ("on_account", 700),
+    ]
+    full = issue_gift_card(memory_store, amount_cents=5000, actor=ACTOR)
+    assert full.code is not None
+    covered = create_sale(
+        memory_store,
+        actor=ACTOR,
+        product_items=[(tool_id, 1)],
+        gift_cards=[(full.code, 850)],
+    )
+    assert covered.gift_tender_cents == 850
+    assert card_balance(memory_store, full.card.id) == 4150

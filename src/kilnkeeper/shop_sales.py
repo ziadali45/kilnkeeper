@@ -22,6 +22,8 @@ from datetime import datetime
 
 from kilnkeeper.billing import PAYMENT_METHODS, create_charge
 from kilnkeeper.errors import ConflictError, ValidationError, require_actor
+from kilnkeeper.gift_cards import get_card_by_code, record_gift_event
+from kilnkeeper.gift_redemption import check_redeemable
 from kilnkeeper.members import get_member
 from kilnkeeper.money import apply_percent, format_cents, split_cents
 from kilnkeeper.pieces import get_piece, transition_piece
@@ -188,6 +190,7 @@ def create_sale(
     discount_reason: str = "",
     tax_percent: int = 0,
     promo_codes: list[str] | None = None,
+    gift_cards: list[tuple[str, int | None]] | None = None,
     request_id: str | None = None,
     now: datetime | None = None,
 ) -> Sale:
@@ -282,16 +285,36 @@ def create_sale(
         discount = apply_percent(gross - promo_discount, discount_percent)
         tax = apply_percent(gross - promo_discount - discount, tax_percent)
         total = gross - promo_discount - discount + tax
-        if total > 0 and payment_method is None and not on_account:
+        gift_allocations: list[tuple[int, int]] = []
+        seen_cards: set[int] = set()
+        remaining_due = total
+        for code, requested in gift_cards or []:
+            card = get_card_by_code(store, code)
+            if card.id in seen_cards:
+                raise ValidationError("the same gift card cannot tender twice in one sale")
+            seen_cards.add(card.id)
+            balance = check_redeemable(store, card, now=moment)
+            amount = min(balance, remaining_due) if requested is None else requested
+            if amount <= 0 or amount > balance or amount > remaining_due:
+                raise ConflictError(
+                    "gift card tender exceeds balance or amount due",
+                    details={"balance_cents": balance, "remaining_due_cents": remaining_due},
+                )
+            gift_allocations.append((card.id, amount))
+            remaining_due -= amount
+        gift_tender = total - remaining_due
+        if remaining_due > 0 and payment_method is None and not on_account:
             raise ValidationError("pass a payment method or put the sale on account")
+        if remaining_due == 0 and (payment_method is not None or on_account):
+            raise ValidationError("gift cards cover the total; no other tender is needed")
         next_receipt = store.scalar("SELECT COALESCE(MAX(receipt_number), 0) + 1 FROM shop_sales")
         receipt = next_receipt if isinstance(next_receipt, int) else 1
         cursor = store.execute(
             "INSERT INTO shop_sales (receipt_number, member_id, status, gross_cents,"
             " discount_percent, discount_cents, discount_reason, tax_percent,"
             " tax_cents, total_cents, payment_method, charge_id, sold_by, sold_at,"
-            " request_id, promo_discount_cents)"
-            " VALUES (?, ?, 'completed', ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)",
+            " request_id, promo_discount_cents, gift_tender_cents)"
+            " VALUES (?, ?, 'completed', ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)",
             (
                 receipt,
                 member_id,
@@ -307,6 +330,7 @@ def create_sale(
                 format_instant(moment),
                 request,
                 promo_discount,
+                gift_tender,
             ),
         )
         sale_id = int(cursor.lastrowid or 0)
@@ -335,13 +359,29 @@ def create_sale(
         ]
         for line, share in zip(lines, discounted_shares, strict=True):
             _write_line(store, sale_id, line, share, actor, moment)
-        if on_account and total > 0:
+        for card_id, amount in gift_allocations:
+            record_gift_event(
+                store,
+                card_id,
+                kind="redeem",
+                amount_cents=-amount,
+                actor=actor,
+                source_type="shop_sale",
+                source_id=sale_id,
+                now=moment,
+            )
+            store.execute(
+                "INSERT INTO shop_sale_tenders (sale_id, kind, gift_card_id,"
+                " amount_cents) VALUES (?, 'gift_card', ?, ?)",
+                (sale_id, card_id, amount),
+            )
+        if on_account and remaining_due > 0:
             assert member_id is not None
             charge = create_charge(
                 store,
                 member_id=member_id,
                 kind="shop",
-                amount_cents=total,
+                amount_cents=remaining_due,
                 description=f"Shop sale receipt {receipt}",
                 actor=actor,
                 source_type="shop_sale",
@@ -350,6 +390,17 @@ def create_sale(
             store.execute(
                 "UPDATE shop_sales SET charge_id = ? WHERE id = ?",
                 (charge.id, sale_id),
+            )
+            store.execute(
+                "INSERT INTO shop_sale_tenders (sale_id, kind, amount_cents, charge_id)"
+                " VALUES (?, 'on_account', ?, ?)",
+                (sale_id, remaining_due, charge.id),
+            )
+        elif payment_method is not None and remaining_due > 0:
+            store.execute(
+                "INSERT INTO shop_sale_tenders (sale_id, kind, method, amount_cents)"
+                " VALUES (?, 'paid_now', ?, ?)",
+                (sale_id, payment_method, remaining_due),
             )
         store.audit(
             actor=actor,
