@@ -231,6 +231,8 @@ def _register_sales(sub: SubParsers) -> HandlerMap:
     sell.add_argument("--discount-percent", type=int, default=0)
     sell.add_argument("--discount-reason", default="")
     sell.add_argument("--tax-percent", type=int, default=0)
+    sell.add_argument("--promo", action="append", default=[], help="promo code, repeatable")
+    sell.add_argument("--gift-card", action="append", default=[], metavar="CODE[:AMOUNT]")
     sell.add_argument("--request-id")
     add_actor(sell)
 
@@ -285,6 +287,13 @@ def _shop_sell(store: Store, args: argparse.Namespace) -> object:
         if not separator or not product_id.isdigit() or not quantity.isdigit():
             raise ValidationError(f"--product must be ID:QTY, got {raw!r}")
         items.append((int(product_id), int(quantity)))
+    gift_cards: list[tuple[str, int | None]] = []
+    for raw in args.gift_card:
+        code, separator, amount = raw.rpartition(":")
+        if separator and amount and all(char.isdigit() or char == "." for char in amount):
+            gift_cards.append((code, parse_cents(amount)))
+        else:
+            gift_cards.append((raw, None))
     return create_sale(
         store,
         actor=args.actor,
@@ -296,6 +305,8 @@ def _shop_sell(store: Store, args: argparse.Namespace) -> object:
         discount_percent=args.discount_percent,
         discount_reason=args.discount_reason,
         tax_percent=args.tax_percent,
+        promo_codes=args.promo,
+        gift_cards=gift_cards,
         request_id=args.request_id,
     ).to_dict()
 
