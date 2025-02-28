@@ -23,14 +23,31 @@ from datetime import datetime
 
 from kilnkeeper.billing import PAYMENT_METHODS, create_charge, void_charge
 from kilnkeeper.errors import ConflictError, ValidationError, require_actor
+from kilnkeeper.gift_cards import record_gift_event
 from kilnkeeper.money import format_cents, split_cents
 from kilnkeeper.pieces import transition_piece
+from kilnkeeper.promo_applications import release_applications
 from kilnkeeper.query import get_or_404, page_clause
 from kilnkeeper.shop_listings import get_listing
 from kilnkeeper.shop_products import get_product, restock
 from kilnkeeper.shop_sales import Sale, SaleItem, get_sale
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import format_instant, now_utc, parse_instant
+
+
+def _tenders(store: Store, sale: Sale) -> list[tuple[str, int, int | None]]:
+    rows = store.all(
+        "SELECT kind, amount_cents, gift_card_id FROM shop_sale_tenders"
+        " WHERE sale_id = ? ORDER BY id",
+        (sale.id,),
+    )
+    if rows:
+        return [(str(row["kind"]), int(row["amount_cents"]), row["gift_card_id"]) for row in rows]
+    if sale.total_cents <= 0:
+        return []
+    if sale.charge_id is not None:
+        return [("on_account", sale.total_cents, None)]
+    return [("paid_now", sale.total_cents, None)]
 
 
 def void_sale(
@@ -66,6 +83,22 @@ def void_sale(
             )
         if sale.charge_id is not None:
             void_charge(store, sale.charge_id, actor=actor, reason=reason.strip())
+        for tender in _tenders(store, sale):
+            if tender[0] == "gift_card" and tender[2] is not None:
+                record_gift_event(
+                    store,
+                    tender[2],
+                    kind="reversal",
+                    amount_cents=tender[1],
+                    actor=actor,
+                    note=reason,
+                    source_type="shop_void",
+                    source_id=sale_id,
+                    now=moment,
+                )
+        release_applications(
+            store, source_type="shop_sale", source_id=sale_id, actor=actor, reason=reason
+        )
         store.execute(
             "UPDATE shop_sales SET status = 'voided', voided_at = ?, voided_by = ?,"
             " void_reason = ? WHERE id = ?",
@@ -180,9 +213,22 @@ def return_item(
                 f"only {remaining} of item {item_id} left to return",
                 details={"item_id": item_id, "remaining": remaining},
             )
-        if sale.charge_id is None and sale.total_cents > 0 and refund_method is None:
-            raise ValidationError("paid-now refunds need a refund method")
         refund = _refund_share(sale, item, quantity)
+        tenders = _tenders(store, sale)
+        prior_row = store.one(
+            "SELECT COALESCE(SUM(refund_cents), 0) AS total FROM shop_returns WHERE sale_id = ?",
+            (sale_id,),
+        )
+        prior_refunded = int(prior_row["total"]) if prior_row is not None else 0
+        weights = [tender[1] for tender in tenders]
+        before = split_cents(prior_refunded, weights) if weights else []
+        after = split_cents(prior_refunded + refund, weights) if weights else []
+        tender_shares = [
+            (tender, after[index] - before[index]) for index, tender in enumerate(tenders)
+        ]
+        paid_share = sum(share for tender, share in tender_shares if tender[0] == "paid_now")
+        if paid_share > 0 and refund_method is None:
+            raise ValidationError("paid-now refunds need a refund method")
         cursor = store.execute(
             "INSERT INTO shop_returns (sale_id, sale_item_id, quantity, refund_cents,"
             " refund_method, reason, created_by, created_at)"
@@ -211,20 +257,43 @@ def return_item(
             source_type="shop_return",
             source_id=return_id,
         )
-        if sale.charge_id is not None and refund > 0:
-            assert sale.member_id is not None
-            create_charge(
-                store,
-                member_id=sale.member_id,
-                kind="adjustment",
-                amount_cents=-refund,
-                description=f"Shop return on receipt {sale.receipt_number}",
-                actor=actor,
-                source_type="shop_return",
-                source_id=return_id,
-            )
+        for tender, share in tender_shares:
+            if share <= 0:
+                continue
+            if tender[0] == "gift_card" and tender[2] is not None:
+                record_gift_event(
+                    store,
+                    tender[2],
+                    kind="reversal",
+                    amount_cents=share,
+                    actor=actor,
+                    note=reason or "shop return",
+                    source_type="shop_return",
+                    source_id=return_id,
+                    now=moment,
+                )
+            elif tender[0] == "on_account":
+                assert sale.member_id is not None
+                create_charge(
+                    store,
+                    member_id=sale.member_id,
+                    kind="adjustment",
+                    amount_cents=-share,
+                    description=f"Shop return on receipt {sale.receipt_number}",
+                    actor=actor,
+                    source_type="shop_return",
+                    source_id=return_id,
+                )
         updated = get_sale(store, sale_id)
         fully = all(line.returned_quantity == line.quantity for line in updated.items)
+        if fully:
+            release_applications(
+                store,
+                source_type="shop_sale",
+                source_id=sale_id,
+                actor=actor,
+                reason="sale fully returned",
+            )
         store.execute(
             "UPDATE shop_sales SET status = ? WHERE id = ?",
             ("returned" if fully else "partially_returned", sale_id),
