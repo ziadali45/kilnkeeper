@@ -1574,4 +1574,13 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
         """,
         "CREATE INDEX shop_sale_tenders_sale_idx ON shop_sale_tenders (sale_id, id)",
     ),
+    # 45: booking and membership promo snapshots.
+    (
+        "ALTER TABLE bookings ADD COLUMN promo_discount_cents INTEGER NOT NULL"
+        " DEFAULT 0 CHECK (promo_discount_cents >= 0)",
+        "ALTER TABLE membership_periods ADD COLUMN list_price_cents INTEGER",
+        "UPDATE membership_periods SET list_price_cents = price_cents",
+        "ALTER TABLE membership_periods ADD COLUMN promo_discount_cents INTEGER"
+        " NOT NULL DEFAULT 0 CHECK (promo_discount_cents >= 0)",
+    ),
 )
