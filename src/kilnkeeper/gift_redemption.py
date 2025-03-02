@@ -148,3 +148,45 @@ def reverse_redemption(
         return Redemption(
             card, get_payment(store, payment_id), payment.amount_cents, card_balance(store, card_id)
         )
+
+
+def redeem_card_to_member(
+    store: Store,
+    *,
+    card_id: int,
+    member_id: int,
+    amount_cents: int,
+    actor: str,
+    now: datetime | None = None,
+) -> Redemption:
+    """Redeem by card id for internal flows that already hold the card."""
+    actor = require_actor(actor)
+    if amount_cents <= 0:
+        raise ValidationError("a redemption must be a positive amount")
+    moment = now or now_utc()
+    with store.transaction():
+        get_member(store, member_id)
+        card = get_card(store, card_id)
+        balance = check_redeemable(store, card, now=moment)
+        if amount_cents > balance:
+            raise ConflictError(
+                "redemption exceeds the gift card balance",
+                details={"balance_cents": balance, "amount_cents": amount_cents},
+            )
+        event = record_gift_event(
+            store, card.id, kind="redeem", amount_cents=-amount_cents, actor=actor, now=moment
+        )
+        payment = record_payment(
+            store,
+            member_id=member_id,
+            amount_cents=amount_cents,
+            actor=actor,
+            method="gift_card",
+            reference=f"gift card ••••{card.code_last4}",
+            source_type="gift_card_event",
+            source_id=event.id,
+        )
+        store.execute(
+            "UPDATE gift_card_events SET payment_id = ? WHERE id = ?", (payment.id, event.id)
+        )
+        return Redemption(get_card(store, card.id), payment, amount_cents, balance - amount_cents)
