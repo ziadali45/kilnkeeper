@@ -171,3 +171,25 @@ def test_booking_request_id_replays(memory_store: Store, studio: dict[str, int])
     assert charges == 1
     with pytest.raises(ConflictError):
         book(memory_store, studio, request_id="book-1", quantity=2)
+
+
+def test_booking_promo_and_gift_tender(memory_store: Store, studio: dict[str, int]) -> None:
+    from kilnkeeper.billing import member_balance_cents
+    from kilnkeeper.gift_cards import card_balance
+    from kilnkeeper.gift_issue import issue_gift_card
+    from kilnkeeper.promos import create_rule
+
+    create_rule(
+        memory_store, name="Wheel", actor=ACTOR, code="WHEEL25", percent=25, scope="booking"
+    )
+    issued = issue_gift_card(memory_store, amount_cents=5000, actor=ACTOR, now=NOW)
+    assert issued.code is not None
+    booking = book(memory_store, studio, promo_codes=["WHEEL25"], gift_card=issued.code)
+    assert booking.price_cents == 900  # type: ignore[attr-defined]
+    assert booking.promo_discount_cents == 300  # type: ignore[attr-defined]
+    assert member_balance_cents(memory_store, studio["ada"]) == 0
+    assert card_balance(memory_store, issued.card.id) == 4100
+    cancelled = cancel_booking(memory_store, booking.id, actor=ACTOR, now=NOW)  # type: ignore[attr-defined]
+    assert cancelled.status == "cancelled"
+    assert card_balance(memory_store, issued.card.id) == 5000
+    assert member_balance_cents(memory_store, studio["ada"]) == 0
