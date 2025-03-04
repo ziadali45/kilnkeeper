@@ -20,8 +20,11 @@ from datetime import datetime, timedelta
 from kilnkeeper.allowance import ALLOWANCES, allowance_balance, record_allowance_event
 from kilnkeeper.billing import create_charge
 from kilnkeeper.errors import ConflictError, ValidationError, require_actor
+from kilnkeeper.gift_redemption import redeem_to_member
 from kilnkeeper.members import get_member
 from kilnkeeper.membership_plans import get_plan
+from kilnkeeper.pricing import BasketLine, evaluate_promos
+from kilnkeeper.promos import find_rule_by_code, list_rules
 from kilnkeeper.query import ClauseBuilder, get_or_404, page_clause
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import Window, format_instant, now_utc, parse_instant
@@ -52,6 +55,8 @@ class MembershipPeriod:
     cancelled_at: str | None
     cancel_reason: str | None
     created_by: str
+    list_price_cents: int = 0
+    promo_discount_cents: int = 0
 
     @property
     def grace_end(self) -> datetime:
@@ -84,6 +89,8 @@ class MembershipPeriod:
             "cancelled_at": self.cancelled_at,
             "cancel_reason": self.cancel_reason,
             "created_by": self.created_by,
+            "list_price_cents": self.list_price_cents,
+            "promo_discount_cents": self.promo_discount_cents,
         }
 
 
@@ -133,6 +140,8 @@ def period_from_row(row: sqlite3.Row) -> MembershipPeriod:
         cancelled_at=row["cancelled_at"],
         cancel_reason=row["cancel_reason"],
         created_by=str(row["created_by"]),
+        list_price_cents=int(row["list_price_cents"] or row["price_cents"]),
+        promo_discount_cents=int(row["promo_discount_cents"]),
     )
 
 
@@ -175,6 +184,8 @@ def sell_period(
     plan_id: int,
     actor: str,
     starts_at: datetime | None = None,
+    promo_codes: list[str] | None = None,
+    gift_card: str | None = None,
 ) -> MembershipPeriod:
     """Sell one period: snapshot terms, grant allowance, charge the fee.
 
@@ -203,16 +214,35 @@ def sell_period(
                 "member already holds a membership period overlapping that window",
                 details={"period_id": int(clash["id"])},
             )
+        rules = []
+        for code in promo_codes or []:
+            rule = find_rule_by_code(store, code)
+            if rule is None:
+                raise ValidationError(f"no promo rule with code {code!r}")
+            rules.append(rule)
+        rules += [
+            rule
+            for rule in list_rules(store, status="active", limit=1000)
+            if not rule.code and rule.scope in ("membership", "any")
+        ]
+        priced = evaluate_promos(
+            rules,
+            [BasketLine(key="membership", scope="membership", amount_cents=plan.price_cents)],
+            now=start,
+        )
+        promo_discount = sum(item.discount_cents for item in priced)
+        net_price = plan.price_cents - promo_discount
         stamp = format_instant(now_utc())
         cursor = store.execute(
             "INSERT INTO membership_periods (member_id, plan_id, price_cents, period_days,"
             " included_wheel_minutes, included_firing_units, max_freeze_days, grace_days,"
-            " starts_at, ends_at, status, created_by, created_at, updated_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?)",
+            " starts_at, ends_at, status, created_by, created_at, updated_at,"
+            " list_price_cents, promo_discount_cents)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?)",
             (
                 member_id,
                 plan_id,
-                plan.price_cents,
+                net_price,
                 plan.period_days,
                 plan.included_wheel_minutes,
                 plan.included_firing_units,
@@ -223,9 +253,23 @@ def sell_period(
                 actor,
                 stamp,
                 stamp,
+                plan.price_cents,
+                promo_discount,
             ),
         )
         period_id = int(cursor.lastrowid or 0)
+        if priced:
+            from kilnkeeper.promo_applications import record_applications
+
+            record_applications(
+                store,
+                priced,
+                source_type="membership_period",
+                source_id=period_id,
+                member_id=member_id,
+                actor=actor,
+                now=start,
+            )
         for allowance, grant in (
             ("wheel_minutes", plan.included_wheel_minutes),
             ("firing_units", plan.included_firing_units),
@@ -240,12 +284,12 @@ def sell_period(
                     actor=actor,
                     note=f"plan: {plan.name}",
                 )
-        if plan.price_cents > 0:
+        if net_price > 0:
             create_charge(
                 store,
                 member_id=member_id,
                 kind="membership",
-                amount_cents=plan.price_cents,
+                amount_cents=net_price,
                 description=f"membership plan: {plan.name}",
                 actor=actor,
                 source_type="membership_period",
@@ -256,8 +300,14 @@ def sell_period(
             action="membership.sold",
             entity="membership_period",
             entity_id=period_id,
-            detail={"member_id": member_id, "plan_id": plan_id, "price_cents": plan.price_cents},
+            detail={"member_id": member_id, "plan_id": plan_id, "price_cents": net_price},
         )
+        if gift_card is not None:
+            if net_price <= 0:
+                raise ValidationError("a free membership needs no gift card tender")
+            redeem_to_member(
+                store, code=gift_card, member_id=member_id, amount_cents=net_price, actor=actor
+            )
         return get_period(store, period_id)
 
 

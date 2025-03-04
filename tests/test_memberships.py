@@ -419,3 +419,27 @@ def test_release_redirects_from_ended_period(memory_store: Store, studio: dict[s
     assert event.period_id == current.id
     assert allowance_balance(memory_store, current.id, "wheel_minutes") == 720
     assert allowance_balance(memory_store, old.id, "wheel_minutes") == 480
+
+
+def test_membership_promo_and_gift_tender(memory_store: Store, studio: dict[str, int]) -> None:
+    from kilnkeeper.gift_issue import issue_gift_card
+    from kilnkeeper.promos import create_rule
+
+    create_rule(
+        memory_store, name="Join", actor=ACTOR, code="JOIN10", percent=10, scope="membership"
+    )
+    issued = issue_gift_card(memory_store, amount_cents=8100, actor=ACTOR)
+    assert issued.code is not None
+    period = sell_period(
+        memory_store,
+        member_id=studio["member"],
+        plan_id=studio["plan"],
+        actor=ACTOR,
+        starts_at=START,
+        promo_codes=["JOIN10"],
+        gift_card=issued.code,
+    )
+    assert period.list_price_cents == 9000
+    assert period.promo_discount_cents == 900
+    assert period.price_cents == 8100
+    assert member_balance_cents(memory_store, studio["member"]) == 0
