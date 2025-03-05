@@ -340,6 +340,52 @@ def _commissions(store: Store, today: str, stale_before: str) -> list[Check]:
     ]
 
 
+def _gift_promos(store: Store, moment: str) -> list[Check]:
+    negative = _count(
+        store,
+        "SELECT COUNT(*) FROM (SELECT gift_card_id FROM gift_card_events"
+        " GROUP BY gift_card_id HAVING SUM(amount_cents) < 0)",
+    )
+    expired_value = _count(
+        store,
+        "SELECT COUNT(*) FROM gift_cards gc WHERE gc.status = 'active'"
+        " AND gc.expires_at IS NOT NULL AND gc.expires_at <= ?"
+        " AND (SELECT COALESCE(SUM(amount_cents), 0) FROM gift_card_events e"
+        " WHERE e.gift_card_id = gc.id) > 0",
+        (moment,),
+    )
+    orphan_apps = _count(
+        store,
+        "SELECT COUNT(*) FROM promo_applications pa WHERE pa.released_at IS NULL"
+        " AND pa.source_type = 'shop_sale' AND NOT EXISTS"
+        " (SELECT 1 FROM shop_sales s WHERE s.id = pa.source_id"
+        " AND s.status = 'completed')",
+    )
+    return [
+        Check(
+            "gift_card_balances",
+            "fail" if negative else "ok",
+            f"cards with negative ledger balance: {negative}"
+            if negative
+            else "no negative gift card balances",
+        ),
+        Check(
+            "expired_gift_value",
+            "warn" if expired_value else "ok",
+            f"expired cards still holding value: {expired_value}; run expire-sweep"
+            if expired_value
+            else "no expired gift value awaiting sweep",
+        ),
+        Check(
+            "promo_applications",
+            "warn" if orphan_apps else "ok",
+            f"live promo applications on voided sales: {orphan_apps}"
+            if orphan_apps
+            else "promo applications consistent",
+        ),
+    ]
+
+
 def run_doctor(
     store: Store, *, stale_days: int = 30, now: datetime | None = None
 ) -> dict[str, object]:
@@ -368,6 +414,7 @@ def run_doctor(
             moment.date().isoformat(),
             format_instant(moment - timedelta(days=stale_days)),
         ),
+        *_gift_promos(store, format_instant(moment)),
     ]
     failed = sum(1 for check in checks if check.status == "fail")
     warned = sum(1 for check in checks if check.status == "warn")
