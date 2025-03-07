@@ -49,13 +49,23 @@ def revenue_report(
         bounds,
     )
     charged = [dict(row) for row in charged_rows]
+    # Gift redemptions settle charges but collect no new cash (it was
+    # collected at issuance), so they are reported apart, never in
+    # collected takings.
     collected_rows = store.all(
         "SELECT method, COUNT(*) AS n, SUM(amount_cents) AS total FROM payments"
-        " WHERE voided_at IS NULL AND created_at >= :period_start"
+        " WHERE voided_at IS NULL AND method != 'gift_card'"
+        " AND created_at >= :period_start"
         " AND created_at < :period_end GROUP BY method ORDER BY method",
         bounds,
     )
     collected = [dict(row) for row in collected_rows]
+    gift_redeemed = store.one(
+        "SELECT COUNT(*) AS n, COALESCE(SUM(amount_cents), 0) AS total FROM payments"
+        " WHERE voided_at IS NULL AND method = 'gift_card'"
+        " AND created_at >= :period_start AND created_at < :period_end",
+        bounds,
+    )
     voided_charges = store.one(
         "SELECT COUNT(*) AS n, COALESCE(SUM(amount_cents), 0) AS total FROM charges"
         " WHERE voided_at IS NOT NULL AND voided_at >= :period_start"
@@ -103,6 +113,11 @@ def revenue_report(
                 "rows": collected,
                 "total_cents": sum(int(row["total"]) for row in collected),
                 "count": sum(int(row["n"]) for row in collected),
+            },
+            "gift_redeemed": {
+                "label": "gift card redemptions settling charges (not new cash)",
+                "count": int(gift_redeemed["n"]) if gift_redeemed else 0,
+                "total_cents": int(gift_redeemed["total"]) if gift_redeemed else 0,
             },
             "voided": {
                 "charges_count": int(voided_charges["n"]),
