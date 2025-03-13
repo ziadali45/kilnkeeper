@@ -141,6 +141,8 @@ and load windows are ISO-8601 datetimes with a timezone, for example
 
 ## Documentation
 
+- [Operator guide](docs/operator-guide.md) — a first week at the desk,
+  in workflow order.
 - [Command reference](docs/command-reference.md) — every leaf command,
   its flags, rules and error codes.
 - [Architecture](docs/architecture.md) — layering, transactions,
