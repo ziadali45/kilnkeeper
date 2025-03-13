@@ -145,6 +145,7 @@ and load windows are ISO-8601 datetimes with a timezone, for example
   in workflow order.
 - [Command reference](docs/command-reference.md) — every leaf command,
   its flags, rules and error codes.
+- [Library API](docs/library-api.md) — using Kilnkeeper from Python.
 - [Architecture](docs/architecture.md) — layering, transactions,
   ledgers, and the deliberate no-server/no-telemetry decisions.
 - [Runbook](docs/runbook.md) — backup, restore, upgrade and incident
