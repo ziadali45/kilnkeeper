@@ -24,6 +24,7 @@ Rules, all checked inside one write transaction so two desks cannot race:
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -38,8 +39,12 @@ from kilnkeeper.booking_rules import (
     price_for_minutes,
     validate_booking_request,
 )
-from kilnkeeper.errors import ConflictError, require_actor
+from kilnkeeper.errors import ConflictError, ValidationError, require_actor
+from kilnkeeper.gift_redemption import redeem_card_to_member, redeem_to_member, reverse_redemption
 from kilnkeeper.memberships import coverage
+from kilnkeeper.pricing import BasketLine, evaluate_promos
+from kilnkeeper.promo_applications import record_applications, release_applications
+from kilnkeeper.promos import find_rule_by_code, list_rules
 from kilnkeeper.query import ClauseBuilder, get_or_404, page_clause
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import Window, format_instant, now_utc, parse_instant
@@ -66,6 +71,7 @@ class Booking:
     created_by: str
     series_id: int | None = None
     occurrence_date: str | None = None
+    promo_discount_cents: int = 0
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -84,6 +90,7 @@ class Booking:
             "created_by": self.created_by,
             "series_id": self.series_id,
             "occurrence_date": self.occurrence_date,
+            "promo_discount_cents": self.promo_discount_cents,
         }
 
 
@@ -104,6 +111,7 @@ def _from_row(row: sqlite3.Row) -> Booking:
         created_by=str(row["created_by"]),
         series_id=row["series_id"],
         occurrence_date=row["occurrence_date"],
+        promo_discount_cents=int(row["promo_discount_cents"]),
     )
 
 
@@ -128,10 +136,31 @@ def create_booking(
     exclude_waitlist_entry_id: int | None = None,
     series_id: int | None = None,
     occurrence_date: str | None = None,
+    request_id: str | None = None,
+    promo_codes: list[str] | None = None,
+    gift_card: str | None = None,
 ) -> Booking:
     actor = require_actor(actor)
+    request = request_id.strip() if request_id is not None else None
+    if request_id is not None and not request:
+        raise ValidationError("request_id must not be blank")
     moment = now or now_utc()
     with store.transaction():
+        if request is not None:
+            prior = store.one("SELECT * FROM bookings WHERE request_id = ?", (request,))
+            if prior is not None:
+                booking = _from_row(prior)
+                if (
+                    booking.member_id != member_id
+                    or booking.resource_id != resource_id
+                    or booking.window != window
+                    or booking.quantity != quantity
+                ):
+                    raise ConflictError(
+                        "request_id was already used for a different booking",
+                        details={"request_id": request, "booking_id": booking.id},
+                    )
+                return booking
         # Lazy sweep: an offered hold past its claim deadline must not
         # block direct bookings until someone runs an explicit sweep.
         # Expiring re-offers freed capacity before we measure the peak;
@@ -173,12 +202,38 @@ def create_booking(
         price = price_for_minutes(
             resource.hourly_rate_cents, window.minutes - covered_minutes, quantity
         )
+        rules = []
+        for code in promo_codes or []:
+            rule = find_rule_by_code(store, code)
+            if rule is None:
+                raise ValidationError(f"no promo rule with code {code!r}")
+            rules.append(rule)
+        rules += [
+            rule
+            for rule in list_rules(store, status="active", limit=1000)
+            if not rule.code and rule.scope in ("booking", "any")
+        ]
+        priced = evaluate_promos(
+            rules,
+            [
+                BasketLine(
+                    key="booking",
+                    scope="booking",
+                    amount_cents=price,
+                    resource_kind=resource.kind,
+                )
+            ],
+            now=moment,
+        )
+        promo_discount = sum(item.discount_cents for item in priced)
+        price -= promo_discount
         stamp = format_instant(moment)
         cursor = store.execute(
             "INSERT INTO bookings (member_id, resource_id, starts_at, ends_at, quantity,"
             " status, price_cents, gross_price_cents, covered_minutes, membership_period_id,"
-            " created_by, created_at, updated_at, series_id, occurrence_date)"
-            " VALUES (?, ?, ?, ?, ?, 'confirmed', ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " created_by, created_at, updated_at, series_id, occurrence_date, request_id,"
+            " promo_discount_cents)"
+            " VALUES (?, ?, ?, ?, ?, 'confirmed', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 member_id,
                 resource_id,
@@ -194,9 +249,21 @@ def create_booking(
                 stamp,
                 series_id,
                 occurrence_date,
+                request,
+                promo_discount,
             ),
         )
         booking_id = int(cursor.lastrowid or 0)
+        if priced:
+            record_applications(
+                store,
+                priced,
+                source_type="booking",
+                source_id=booking_id,
+                member_id=member_id,
+                actor=actor,
+                now=moment,
+            )
         if period is not None and covered_minutes > 0:
             consume_allowance(
                 store,
@@ -231,6 +298,28 @@ def create_booking(
                 actor=actor,
                 source_type="booking",
                 source_id=booking_id,
+            )
+        if gift_card is not None:
+            if price <= 0:
+                raise ValidationError("a free booking needs no gift card tender")
+            redemption = redeem_to_member(
+                store,
+                code=gift_card,
+                member_id=member_id,
+                amount_cents=price,
+                actor=actor,
+                now=moment,
+            )
+            store.audit(
+                actor=actor,
+                action="booking.gift_tender",
+                entity="booking",
+                entity_id=booking_id,
+                detail={
+                    "gift_card_id": redemption.card.id,
+                    "payment_id": redemption.payment.id,
+                    "amount_cents": price,
+                },
             )
         return get_booking(store, booking_id)
 
@@ -293,6 +382,36 @@ def cancel_booking(
                 source_type="booking",
                 source_id=booking_id,
             )
+        release_applications(
+            store,
+            source_type="booking",
+            source_id=booking_id,
+            actor=actor,
+            reason="booking cancelled",
+        )
+        gift_audit = store.one(
+            "SELECT detail FROM audit_log WHERE action = 'booking.gift_tender'"
+            " AND entity_id = ? ORDER BY id DESC LIMIT 1",
+            (booking_id,),
+        )
+        if gift_audit is not None:
+            detail = json.loads(str(gift_audit["detail"]))
+            reverse_redemption(
+                store,
+                int(detail["payment_id"]),
+                actor=actor,
+                reason="booking cancelled",
+                now=moment,
+            )
+            if fee > 0:
+                redeem_card_to_member(
+                    store,
+                    card_id=int(detail["gift_card_id"]),
+                    member_id=booking.member_id,
+                    amount_cents=min(fee, int(detail["amount_cents"])),
+                    actor=actor,
+                    now=moment,
+                )
         if record_series_exception and booking.series_id is not None:
             # Cancelling one occurrence directly is a skip of the series.
             store.execute(

@@ -27,6 +27,9 @@ def register(sub: SubParsers) -> HandlerMap:
     create.add_argument("--start", required=True, help="ISO-8601 with timezone")
     create.add_argument("--end", required=True, help="ISO-8601 with timezone")
     create.add_argument("--quantity", type=int, default=1)
+    create.add_argument("--request-id")
+    create.add_argument("--promo", action="append", default=[])
+    create.add_argument("--gift-card")
     add_actor(create)
 
     listing = commands.add_parser("list", help="list bookings")
@@ -64,6 +67,9 @@ def _create(store: Store, args: argparse.Namespace) -> object:
         window=parse_window(args.start, args.end),
         quantity=args.quantity,
         actor=args.actor,
+        request_id=args.request_id,
+        promo_codes=args.promo,
+        gift_card=args.gift_card,
     )
     return booking.to_dict()
 

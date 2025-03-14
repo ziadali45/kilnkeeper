@@ -6,6 +6,27 @@ source of truth and packaging reads it from there.
 
 ## Unreleased
 
+## 0.19.0 — 2026-12-27
+
+- Gift cards: bearer codes stored only as hashes with a check
+  character, signed balance ledger (issue/reload/redeem/reversal/
+  expire/void/adjust), freeze, replace-lost, expiry sweep and
+  liability reporting. Issuance is a liability, never revenue;
+  redemption settles member charges and is reported apart from
+  collected cash. Tender-aware shop sales, voids and returns split
+  refunds across gift, paid-now and on-account tenders cent-exactly.
+- Promotions: coded and automatic rules (percent or fixed, caps,
+  minimum subtotal, scope and targets, stack groups, exclusivity,
+  usage limits, maker/studio bearer) priced before tax, applied to
+  shop, bookings and memberships with snapshot applications that
+  release on void/cancel/full return.
+- Booking request-id idempotency, shop sale request-id idempotency,
+  series replay/move fixes, class proration and waitlist sweeps,
+  import audit summaries and export row cap.
+- Doctor checks for gift/promo consistency; gift liability and promo
+  performance reports; operator guide and library API docs; schema
+  migrations split across three modules with identical content.
+
 ## 0.18.0 — 2026-12-27
 
 - Commissions: custom orders quoted → accepted → in progress →

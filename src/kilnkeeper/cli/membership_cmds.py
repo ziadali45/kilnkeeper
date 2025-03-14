@@ -54,6 +54,8 @@ def register(sub: SubParsers) -> HandlerMap:
     sell.add_argument("--member", type=int, required=True)
     sell.add_argument("--plan", type=int, required=True)
     sell.add_argument("--starts-at", help="ISO-8601 datetime; defaults to now")
+    sell.add_argument("--promo", action="append", default=[])
+    sell.add_argument("--gift-card")
     add_actor(sell)
 
     renew = commands.add_parser("renew", help="renew from the latest period")
@@ -145,6 +147,8 @@ def _sell(store: Store, args: argparse.Namespace) -> object:
         plan_id=args.plan,
         actor=args.actor,
         starts_at=_instant(args.starts_at),
+        promo_codes=args.promo,
+        gift_card=args.gift_card,
     )
     return period.to_dict()
 

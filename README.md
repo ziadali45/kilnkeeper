@@ -127,6 +127,13 @@ documented in the command reference; a healthy run is silent.
   — custom orders: quoted terms freeze at acceptance, deposit and
   milestone charges, idempotent client payments, piece links, and
   cancellation settlement with refund payout.
+- `gift issue|balance|show|list|events|liability|freeze|unfreeze|void|replace|reload|expire-sweep|redeem|reverse`
+  — stored-value gift cards: bearer code shown once and hashed at
+  rest, signed balance ledger, liability reporting, redemption into
+  member billing.
+- `promo add|list|show|pause|resume|retire|check` — coded and
+  automatic promotion rules with stacking groups, caps, usage
+  limits and read-only price checks.
 
 Run `kilnkeeper <command> --help` for the flags of any command. Booking
 and load windows are ISO-8601 datetimes with a timezone, for example
@@ -134,8 +141,11 @@ and load windows are ISO-8601 datetimes with a timezone, for example
 
 ## Documentation
 
+- [Operator guide](docs/operator-guide.md) — a first week at the desk,
+  in workflow order.
 - [Command reference](docs/command-reference.md) — every leaf command,
   its flags, rules and error codes.
+- [Library API](docs/library-api.md) — using Kilnkeeper from Python.
 - [Architecture](docs/architecture.md) — layering, transactions,
   ledgers, and the deliberate no-server/no-telemetry decisions.
 - [Runbook](docs/runbook.md) — backup, restore, upgrade and incident

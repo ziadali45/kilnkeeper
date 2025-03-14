@@ -122,3 +122,35 @@ def test_payout_paid_once_and_survives_return(memory_store: Store) -> None:
     with pytest.raises(ConflictError):
         create_sale(memory_store, actor=ACTOR, listing_ids=[listing_id], payment_method="cash")
     assert not list_payouts(memory_store, status="owed")
+
+
+def test_gift_tender_return_and_void_restore_card(memory_store: Store) -> None:
+    from kilnkeeper.gift_cards import card_balance
+    from kilnkeeper.gift_issue import issue_gift_card
+
+    member_id, tool_id, _listing = seed(memory_store)
+    issued = issue_gift_card(memory_store, amount_cents=1000, actor=ACTOR)
+    assert issued.code is not None
+    sale = create_sale(
+        memory_store,
+        actor=ACTOR,
+        product_items=[(tool_id, 2)],
+        member_id=member_id,
+        on_account=True,
+        gift_cards=[(issued.code, None)],
+    )
+    result = return_item(memory_store, sale.id, sale.items[0].id, 2, actor=ACTOR)
+    assert result["refund_cents"] == 1700
+    assert card_balance(memory_store, issued.card.id) == 1000
+    assert member_balance_cents(memory_store, member_id) == 0
+
+    second = issue_gift_card(memory_store, amount_cents=2000, actor=ACTOR)
+    assert second.code is not None
+    sale2 = create_sale(
+        memory_store,
+        actor=ACTOR,
+        product_items=[(tool_id, 1)],
+        gift_cards=[(second.code, None)],
+    )
+    void_sale(memory_store, sale2.id, actor=ACTOR, reason="wrong item")
+    assert card_balance(memory_store, second.card.id) == 2000

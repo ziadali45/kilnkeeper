@@ -188,3 +188,98 @@ def test_sale_request_id_replays(memory_store: Store) -> None:
             payment_method="cash",
             request_id="sale-1",
         )
+
+
+def test_sale_promo_before_manual_and_tax(memory_store: Store) -> None:
+    from kilnkeeper.promos import create_rule
+
+    _member, tool_id, _listing = seed(memory_store)
+    create_rule(memory_store, name="Spring", actor=ACTOR, code="SPRING10", percent=10, scope="shop")
+    sale = create_sale(
+        memory_store,
+        actor=ACTOR,
+        product_items=[(tool_id, 10)],
+        payment_method="cash",
+        promo_codes=["spring10"],
+        discount_percent=10,
+        discount_reason="staff",
+        tax_percent=10,
+    )
+    # Gross 8500, promo 850, manual 765, tax 689 (10% of 6885, half-up).
+    assert sale.promo_discount_cents == 850
+    assert sale.discount_cents == 765
+    assert sale.tax_cents == 689
+    assert sale.total_cents == 7574
+    with pytest.raises(ValidationError):
+        create_sale(
+            memory_store,
+            actor=ACTOR,
+            product_items=[(tool_id, 1)],
+            payment_method="cash",
+            promo_codes=["NOPE"],
+        )
+
+
+def test_consignment_studio_borne_promo_keeps_payout(memory_store: Store) -> None:
+    from kilnkeeper.promos import create_rule
+
+    _member, _tool, listing_id = seed(memory_store)
+    create_rule(
+        memory_store,
+        name="Gallery",
+        actor=ACTOR,
+        code="GALLERY10",
+        percent=10,
+        scope="shop",
+        includes_consignment=True,
+        discount_bearer="studio",
+    )
+    sale = create_sale(
+        memory_store,
+        actor=ACTOR,
+        listing_ids=[listing_id],
+        payment_method="cash",
+        promo_codes=["GALLERY10"],
+    )
+    assert sale.total_cents == 4050
+    payout = memory_store.one("SELECT * FROM maker_payouts")
+    assert payout is not None
+    assert int(payout["gross_cents"]) == 4500
+    assert int(payout["owed_cents"]) == 3150
+
+
+def test_sale_gift_tender_split(memory_store: Store) -> None:
+    from kilnkeeper.billing import member_balance_cents
+    from kilnkeeper.gift_cards import card_balance
+    from kilnkeeper.gift_issue import issue_gift_card
+
+    member_id, tool_id, _listing = seed(memory_store)
+    issued = issue_gift_card(memory_store, amount_cents=1000, actor=ACTOR)
+    assert issued.code is not None
+    sale = create_sale(
+        memory_store,
+        actor=ACTOR,
+        product_items=[(tool_id, 2)],
+        member_id=member_id,
+        on_account=True,
+        gift_cards=[(issued.code, None)],
+    )
+    assert sale.total_cents == 1700
+    assert sale.gift_tender_cents == 1000
+    assert card_balance(memory_store, issued.card.id) == 0
+    assert member_balance_cents(memory_store, member_id) == 700
+    tenders = memory_store.all("SELECT kind, amount_cents FROM shop_sale_tenders ORDER BY id")
+    assert [(row["kind"], int(row["amount_cents"])) for row in tenders] == [
+        ("gift_card", 1000),
+        ("on_account", 700),
+    ]
+    full = issue_gift_card(memory_store, amount_cents=5000, actor=ACTOR)
+    assert full.code is not None
+    covered = create_sale(
+        memory_store,
+        actor=ACTOR,
+        product_items=[(tool_id, 1)],
+        gift_cards=[(full.code, 850)],
+    )
+    assert covered.gift_tender_cents == 850
+    assert card_balance(memory_store, full.card.id) == 4150
