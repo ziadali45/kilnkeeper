@@ -60,7 +60,10 @@ def utilisation_report(
             FROM bookings b
             WHERE b.resource_id = r.id
               AND b.status IN ('confirmed', 'completed', 'no_show')
-              AND b.starts_at < :period_end AND :period_start < b.ends_at), 0)
+              AND replace(datetime(b.starts_at, '-' || r.setup_minutes
+                    || ' minutes'), ' ', 'T') || 'Z' < :period_end
+              AND :period_start < replace(datetime(b.ends_at, '+'
+                    || r.cleanup_minutes || ' minutes'), ' ', 'T') || 'Z'), 0)
             AS buffer,
           COALESCE((SELECT SUM({maintenance_clip}) FROM maintenance_windows m
             WHERE m.resource_id = r.id
@@ -105,7 +108,7 @@ def utilisation_report(
                 "buffer_unit_minutes": round(float(row["buffer"])),
                 "maintenance_unit_minutes": maintenance,
                 "available_unit_minutes": available,
-                "utilisation_pct": percent(booked, available),
+                "utilisation_pct": percent(booked, available) if available or not booked else 100.0,
                 "loads": int(row["loads"]),
                 "load_minutes": round(float(row["load_minutes"])),
             }
