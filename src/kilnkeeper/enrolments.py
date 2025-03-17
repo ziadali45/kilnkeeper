@@ -179,6 +179,7 @@ def enrol(
     actor: str,
     waitlist: bool = False,
     now: datetime | None = None,
+    gift_card: str | None = None,
 ) -> Enrolment:
     actor = require_actor(actor)
     moment = now or now_utc()
@@ -232,7 +233,22 @@ def enrol(
             detail={"offering_id": offering_id, "member_id": member_id},
         )
         if status == "enrolled":
-            _charge_fee(store, enrolment_id, actor=actor, now=moment)
+            fee = _charge_fee(store, enrolment_id, actor=actor, now=moment)
+            if gift_card is not None:
+                if fee <= 0:
+                    raise ValidationError("a free enrolment needs no gift card tender")
+                from kilnkeeper.gift_redemption import redeem_to_member
+
+                redeem_to_member(
+                    store,
+                    code=gift_card,
+                    member_id=member_id,
+                    amount_cents=fee,
+                    actor=actor,
+                    now=moment,
+                )
+        elif gift_card is not None:
+            raise ValidationError("gift card tender applies when a seat is confirmed")
         return get_enrolment(store, enrolment_id)
 
 
