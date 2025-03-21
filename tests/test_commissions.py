@@ -432,3 +432,23 @@ def test_unlink_refused_after_cancellation(memory_store: Store) -> None:
     cancel_commission(memory_store, commission_id, actor=ACTOR, reason="stop")
     with pytest.raises(ConflictError):
         unlink_piece(memory_store, commission_id, piece.id, actor=ACTOR, reason="rewrite")
+
+
+def test_commission_gift_card_tender(memory_store: Store) -> None:
+    from kilnkeeper.gift_cards import card_balance
+    from kilnkeeper.gift_issue import issue_gift_card
+
+    client = _client(memory_store)
+    commission = create_commission(
+        memory_store, client, title="Vase", total_price_cents=10_000, actor=ACTOR
+    )
+    accept_commission(memory_store, commission.id, actor=ACTOR)
+    issued = issue_gift_card(memory_store, amount_cents=5_000, actor=ACTOR)
+    assert issued.code is not None
+    payment = pay_commission(
+        memory_store, commission.id, amount_cents=5_000, actor=ACTOR, gift_card=issued.code
+    )
+    assert payment.method == "gift_card"
+    assert card_balance(memory_store, issued.card.id) == 0
+    assert member_balance_cents(memory_store, client) == 0
+    assert commission_money(memory_store, commission.id).deposit_paid_cents == 5_000
