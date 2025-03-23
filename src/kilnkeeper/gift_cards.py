@@ -223,7 +223,7 @@ def record_gift_event(
     if (source_type is None) != (source_id is None):
         raise ValidationError("source_type and source_id must be given together")
     with store.transaction():
-        get_card(store, card_id)
+        card = get_card(store, card_id)
         if source_type is not None:
             prior = store.one(
                 "SELECT * FROM gift_card_events WHERE source_type = ?"
@@ -261,6 +261,21 @@ def record_gift_event(
             ),
         )
         event_id = int(cursor.lastrowid or 0)
+        moment = now or now_utc()
+        if (
+            kind == "reversal"
+            and card.status == "active"
+            and card.expires_at is not None
+            and parse_instant(card.expires_at) <= moment
+        ):
+            # Returned value must stay spendable: a reversal onto an
+            # expired card extends expiry 30 days instead of trapping it.
+            from datetime import timedelta
+
+            store.execute(
+                "UPDATE gift_cards SET expires_at = ? WHERE id = ?",
+                (format_instant(moment + timedelta(days=30)), card_id),
+            )
         store.audit(
             actor=actor,
             action=f"gift_card.{kind}",
