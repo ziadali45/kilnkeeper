@@ -86,6 +86,7 @@ def register(sub: SubParsers) -> HandlerMap:
     pay.add_argument("--method", default="cash")
     pay.add_argument("--reference", default="")
     pay.add_argument("--request-id")
+    pay.add_argument("--gift-card")
     add_actor(pay)
 
     money = commands.add_parser("money", help="billed, paid and balance view")
@@ -252,6 +253,7 @@ def _pay(store: Store, args: argparse.Namespace) -> object:
         method=args.method,
         reference=args.reference,
         request_id=args.request_id,
+        gift_card=args.gift_card,
     ).to_dict()
 
 

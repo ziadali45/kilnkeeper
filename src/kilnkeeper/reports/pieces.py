@@ -48,10 +48,15 @@ def pieces_report(
     moment = as_of or now or now_utc()
     rows = store.all(
         """
-        SELECT p.id, p.title, p.state, p.member_id, m.name AS member_name,
+        SELECT p.id, p.title, p.member_id, m.name AS member_name,
                m.email AS member_email,
+               COALESCE((SELECT e.to_state FROM piece_events e
+                         WHERE e.piece_id = p.id AND e.created_at <= :as_of
+                         ORDER BY e.created_at DESC, e.id DESC LIMIT 1),
+                        p.state) AS state,
                COALESCE((SELECT MAX(e.created_at) FROM piece_events e
-                         WHERE e.piece_id = p.id), p.created_at) AS since
+                         WHERE e.piece_id = p.id AND e.created_at <= :as_of),
+                        p.created_at) AS since
         FROM pieces p JOIN members m ON m.id = p.member_id
         WHERE p.created_at <= :as_of
           AND (:member_id IS NULL OR p.member_id = :member_id)

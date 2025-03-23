@@ -98,15 +98,19 @@ have no CLI commands yet.
 ## `booking`
 
 - `booking create --member ID --resource ID --start ISO --end ISO
-  [--quantity N] [--request-id ID] --actor ACTOR` — conflict-checked
+  [--quantity N] [--request-id ID] [--promo CODE ...]
+  [--gift-card CODE] --actor ACTOR` — conflict-checked
   reservation; `--request-id` makes retries replay the same booking. The
   member must be active, the resource in service; setup/cleanup buffers
   widen the window; capacity is peak concurrency, not a sum;
   maintenance blocks the buffered window; a member cannot hold two
   hands-on bookings (wheel/table/room) at once. Price is the hourly
   rate prorated per minute; membership allowance covers first and only
-  the remainder is charged. The payload carries gross price, covered
-  minutes and net price.
+  the remainder is charged; promos then reduce the remainder and a
+  gift card may tender the net price in full. The payload carries
+  gross price, covered minutes, promo discount and net price.
+  Cancelling releases promo applications and reverses gift tender,
+  re-applying it to any late fee.
 - `booking list [--member ID] [--resource ID] [--status STATUS]` —
   list bookings.
 - `booking show BOOKING_ID` — one booking.
@@ -259,8 +263,10 @@ retried operation never bills twice.
   snapshotted into each sold period, so editing plans never rewrites
   what a member bought.
 - `plan list [--status STATUS]` / `plan retire PLAN_ID --actor ACTOR`.
-- `membership sell --member ID --plan ID [--starts-at ISO] --actor
-  ACTOR` — sell a period: fee charged, allowance granted. Overlapping
+- `membership sell --member ID --plan ID [--starts-at ISO]
+  [--promo CODE ...] [--gift-card CODE] --actor ACTOR` — sell a
+  period: net fee charged (list price and promo discount snapshotted),
+  allowance granted unchanged. Overlapping
   periods and members who have left are refused.
 - `membership renew --member ID [--plan ID] [--starts-at ISO] --actor
   ACTOR` — renew from the previous period's end.
@@ -483,6 +489,10 @@ Percentages are one-decimal; a zero denominator renders `null`
   current quote as suggested source.
 - `report commissions` — open commission pipeline with overdue
   flags, balances due and unpaid refunds.
+- `report gift-cards [--expiring-days N]` — outstanding liability,
+  cards by status, ledger totals by kind, expiry horizon value.
+- `report promos` — per-rule applications and discount from
+  snapshots, maker/studio split, released count.
 
 ## `instructor`
 
@@ -529,7 +539,8 @@ Percentages are one-decimal; a zero denominator renders `null`
 - `class roster ID` — students with attendance counts, capacity, sessions.
 - `class cancel ID --reason TEXT --actor ACTOR` — cancel the cohort:
   sessions cancelled, enrolled students refunded, waitlist cleared.
-- `class enrol --offering ID --member ID [--waitlist] --actor ACTOR` —
+- `class enrol --offering ID --member ID [--waitlist]
+  [--gift-card CODE] --actor ACTOR` —
   enrol (fee charged once at enrolment, or at promotion from the
   waitlist); full offerings refuse unless `--waitlist`.
 - `class enrolments [--offering ID] [--member ID]` — list enrolments.
@@ -678,7 +689,8 @@ Percentages are one-decimal; a zero denominator renders `null`
   --actor ACTOR` — start work; the deposit must be paid or waived
   with a reason.
 - `commission pay ID --amount AMOUNT [--method M] [--reference TEXT]
-  [--request-id ID] --actor ACTOR` — record a client payment; the
+  [--request-id ID] [--gift-card CODE] --actor ACTOR` — record a
+  client payment (gift tender replaces method/reference); the
   role (deposit/installment/final) is derived, and `--request-id`
   makes retries replay.
 - `commission money ID` — billed, paid, balance due and any unpaid

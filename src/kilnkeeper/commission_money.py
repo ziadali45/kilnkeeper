@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from kilnkeeper.billing import Payment, create_charge, get_payment, record_payment
 from kilnkeeper.commissions import billed_cents, get_commission, paid_cents
 from kilnkeeper.errors import ConflictError, ValidationError, require_actor
+from kilnkeeper.gift_redemption import redeem_to_member
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import format_instant, now_utc
 
@@ -89,6 +90,7 @@ def pay_commission(
     reference: str = "",
     role: str | None = None,
     request_id: str | None = None,
+    gift_card: str | None = None,
 ) -> Payment:
     """Record a client payment linked to the commission. Role is
     derived: deposit until the deposit is covered, then installment,
@@ -113,7 +115,7 @@ def pay_commission(
                 if (
                     int(prior["commission_id"]) != commission_id
                     or payment.amount_cents != amount_cents
-                    or payment.method != method
+                    or (gift_card is None and payment.method != method)
                 ):
                     raise ConflictError(
                         "request_id was already used for a different payment",
@@ -146,14 +148,25 @@ def pay_commission(
         if role is not None and role != derived:
             raise ValidationError(f"payment role is derived as {derived!r} here, got {role!r}")
         role = derived
-        payment = record_payment(
-            store,
-            member_id=commission.client_member_id,
-            amount_cents=amount_cents,
-            actor=actor,
-            method=method,
-            reference=reference,
-        )
+        if gift_card is not None:
+            if method != "cash" or reference:
+                raise ValidationError("gift card tender replaces method/reference")
+            payment = redeem_to_member(
+                store,
+                code=gift_card,
+                member_id=commission.client_member_id,
+                amount_cents=amount_cents,
+                actor=actor,
+            ).payment
+        else:
+            payment = record_payment(
+                store,
+                member_id=commission.client_member_id,
+                amount_cents=amount_cents,
+                actor=actor,
+                method=method,
+                reference=reference,
+            )
         store.execute(
             "INSERT INTO commission_payment_links (commission_id, payment_id, role,"
             " linked_by, linked_at, request_id) VALUES (?, ?, ?, ?, ?, ?)",

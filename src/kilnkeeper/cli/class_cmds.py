@@ -296,6 +296,7 @@ def _register_classes(sub: SubParsers) -> HandlerMap:
     enrol_cmd.add_argument("--offering", type=int, required=True)
     enrol_cmd.add_argument("--member", type=int, required=True)
     enrol_cmd.add_argument("--waitlist", action="store_true")
+    enrol_cmd.add_argument("--gift-card")
     add_actor(enrol_cmd)
 
     enrolments = commands.add_parser("enrolments", help="list enrolments")
@@ -444,6 +445,7 @@ def _class_enrol(store: Store, args: argparse.Namespace) -> object:
         member_id=args.member,
         actor=args.actor,
         waitlist=args.waitlist,
+        gift_card=args.gift_card,
     ).to_dict()
 
 
