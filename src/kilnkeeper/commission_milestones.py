@@ -175,6 +175,16 @@ def complete_milestone(
                 " milestones complete only once work has started",
                 details={"commission_id": commission_id, "status": commission.status},
             )
+        earlier = store.one(
+            "SELECT id, name FROM commission_milestones WHERE commission_id = ?"
+            " AND sequence < ? AND status = 'pending' ORDER BY sequence LIMIT 1",
+            (commission_id, milestone.sequence),
+        )
+        if earlier is not None:
+            raise ConflictError(
+                "milestones complete in sequence; an earlier one is still pending",
+                details={"milestone_id": int(earlier["id"]), "name": str(earlier["name"])},
+            )
         charge_id = None
         if milestone.amount_cents > 0:
             charge = create_charge(
