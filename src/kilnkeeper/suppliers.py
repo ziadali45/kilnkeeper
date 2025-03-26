@@ -378,11 +378,14 @@ class PricePoint:
 
 
 def price_history(
-    store: Store, material_id: int, *, supplier_id: int | None = None
+    store: Store, material_id: int, *, supplier_id: int | None = None, limit: int = 500
 ) -> list[PricePoint]:
     """Quotes, order expectations and actual receipt costs for one
     material, oldest first, each with its change vs the previous point
-    of the same kind in basis points."""
+    of the same kind from the same supplier, in basis points. At most
+    ``limit`` most recent points are returned."""
+    if not 1 <= limit <= 5000:
+        raise ValidationError("limit must be between 1 and 5000")
     get_material(store, material_id)
     points: list[tuple[str, str, int, int]] = []
     for row in store.all(
@@ -414,14 +417,15 @@ def price_history(
     ):
         points.append(("actual", str(row["on_day"]), int(row["supplier_id"]), int(row["unit"])))
     points.sort(key=lambda point: (point[1], point[0]))
-    previous: dict[str, int] = {}
+    points = points[-limit:]
+    previous: dict[tuple[str, int], int] = {}
     history: list[PricePoint] = []
     for kind, on_day, point_supplier, unit in points:
-        before = previous.get(kind)
+        before = previous.get((kind, point_supplier))
         change = None
         if before:
             change = round((unit - before) * 10_000 / before)
-        previous[kind] = unit
+        previous[(kind, point_supplier)] = unit
         history.append(
             PricePoint(
                 kind=kind,
