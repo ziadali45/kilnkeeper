@@ -13,6 +13,7 @@ from kilnkeeper.gift_cards import (
     generate_code,
     normalise_code,
 )
+from kilnkeeper.store import Store
 
 NOW = datetime(2027, 1, 1, tzinfo=UTC)
 
@@ -204,3 +205,40 @@ def test_redeem_to_member_and_reverse(memory_store) -> None:  # type: ignore[no-
     reverse_redemption(memory_store, redemption.payment.id, actor="desk", reason="mistake", now=NOW)
     assert card_balance(memory_store, issued.card.id) == 5000
     assert member_balance_cents(memory_store, ada.id) == 3000
+
+
+def test_reversal_onto_expired_card_extends_expiry(memory_store: Store) -> None:
+    from datetime import datetime, timedelta, timezone
+
+    from kilnkeeper.gift_cards import get_card, record_gift_event
+    from kilnkeeper.gift_issue import issue_gift_card
+
+    past = datetime(2027, 1, 1, tzinfo=timezone.utc)
+    issued = issue_gift_card(
+        memory_store,
+        amount_cents=1000,
+        actor="front-desk",
+        now=past,
+        expires_at=past + timedelta(days=1),
+    )
+    record_gift_event(
+        memory_store,
+        issued.card.id,
+        kind="redeem",
+        amount_cents=-1000,
+        actor="front-desk",
+        now=past,
+    )
+    later = past + timedelta(days=10)
+    record_gift_event(
+        memory_store,
+        issued.card.id,
+        kind="reversal",
+        amount_cents=1000,
+        actor="front-desk",
+        now=later,
+    )
+    card = get_card(memory_store, issued.card.id)
+    assert card.expires_at is not None and card.expires_at > later.isoformat().replace(
+        "+00:00", "Z"
+    )

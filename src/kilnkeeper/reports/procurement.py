@@ -122,40 +122,53 @@ def reorder_report(store: Store, *, now: datetime | None = None) -> dict[str, ob
         " HAVING on_hand_mg <= m.reorder_threshold_mg"
         " ORDER BY m.name COLLATE NOCASE, m.id"
     )
-    materials = []
-    for row in rows:
-        material_id = int(row["id"])
-        pending = store.one(
-            "SELECT COALESCE(SUM(l.ordered_mg - COALESCE(r.received_mg, 0)), 0)"
-            " AS pending_mg FROM purchase_order_lines l"
+    ids = [int(row["id"]) for row in rows]
+    pending_by: dict[int, int] = {}
+    quotes_by: dict[int, list[object]] = {}
+    if ids:
+        marks = ", ".join("?" for _ in ids)
+        for prow in store.all(
+            "SELECT l.material_id,"
+            " COALESCE(SUM(l.ordered_mg - COALESCE(r.received_mg, 0)), 0) AS pending_mg"
+            " FROM purchase_order_lines l"
             " JOIN purchase_orders o ON o.id = l.purchase_order_id"
             " LEFT JOIN (SELECT purchase_order_line_id,"
             "            SUM(received_mg) AS received_mg"
             "            FROM goods_receipt_lines GROUP BY purchase_order_line_id) r"
             "   ON r.purchase_order_line_id = l.id"
-            " WHERE l.material_id = ? AND l.cancelled_at IS NULL"
+            f" WHERE l.material_id IN ({marks}) AND l.cancelled_at IS NULL"
             "   AND o.status IN ('placed', 'partially_received')"
-            "   AND l.ordered_mg > COALESCE(r.received_mg, 0)",
-            (material_id,),
-        )
-        on_order = int(pending["pending_mg"]) if pending is not None else 0
+            "   AND l.ordered_mg > COALESCE(r.received_mg, 0)"
+            " GROUP BY l.material_id",
+            tuple(ids),
+        ):
+            pending_by[int(prow["material_id"])] = int(prow["pending_mg"])
+        today = moment.date().isoformat()
+        for qrow in store.all(
+            "SELECT q.material_id, q.supplier_id, s.name AS supplier_name,"
+            " q.unit_cost_cents_per_kg, q.min_quantity_mg"
+            " FROM supplier_price_quotes q"
+            " JOIN suppliers s ON s.id = q.supplier_id AND s.status = 'active'"
+            f" WHERE q.material_id IN ({marks}) AND q.quoted_on <= ?"
+            "   AND (q.expires_on IS NULL OR q.expires_on >= ?)"
+            " ORDER BY q.unit_cost_cents_per_kg, q.id DESC",
+            (*ids, today, today),
+        ):
+            quotes_by.setdefault(int(qrow["material_id"]), []).append(qrow)
+    materials = []
+    for row in rows:
+        material_id = int(row["id"])
+        on_order = pending_by.get(material_id, 0)
         on_hand = int(row["on_hand_mg"])
         threshold = int(row["reorder_threshold_mg"])
         shortfall = max(0, threshold - on_hand - on_order)
-        quote = store.one(
-            "SELECT q.supplier_id, s.name AS supplier_name,"
-            " q.unit_cost_cents_per_kg FROM supplier_price_quotes q"
-            " JOIN suppliers s ON s.id = q.supplier_id AND s.status = 'active'"
-            " WHERE q.material_id = ? AND q.quoted_on <= ?"
-            "   AND (q.expires_on IS NULL OR q.expires_on >= ?)"
-            "   AND q.min_quantity_mg <= ?"
-            " ORDER BY q.unit_cost_cents_per_kg, q.id DESC LIMIT 1",
+        quote = next(
             (
-                material_id,
-                moment.date().isoformat(),
-                moment.date().isoformat(),
-                max(shortfall, threshold),
+                q
+                for q in quotes_by.get(material_id, [])
+                if int(q["min_quantity_mg"]) <= max(shortfall, threshold)  # type: ignore[index]
             ),
+            None,
         )
         materials.append(
             {
@@ -165,12 +178,12 @@ def reorder_report(store: Store, *, now: datetime | None = None) -> dict[str, ob
                 "reorder_threshold_mg": threshold,
                 "on_order_mg": on_order,
                 "shortfall_mg": shortfall,
-                "suggested_supplier_id": (int(quote["supplier_id"]) if quote is not None else None),
+                "suggested_supplier_id": (int(quote["supplier_id"]) if quote is not None else None),  # type: ignore[index]
                 "suggested_supplier_name": (
-                    str(quote["supplier_name"]) if quote is not None else None
+                    str(quote["supplier_name"]) if quote is not None else None  # type: ignore[index]
                 ),
                 "suggested_unit_cost_cents_per_kg": (
-                    int(quote["unit_cost_cents_per_kg"]) if quote is not None else None
+                    int(quote["unit_cost_cents_per_kg"]) if quote is not None else None  # type: ignore[index]
                 ),
             }
         )

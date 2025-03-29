@@ -550,13 +550,16 @@ def order_totals(store: Store, order_id: int) -> OrderTotals:
     the expected cost of the quantity actually received."""
     lines = list_lines(store, order_id)
     row = store.one(
-        "SELECT COALESCE(SUM(r.actual_cost_cents), 0) AS received_cents"
+        "SELECT COALESCE(SUM(r.actual_cost_cents), 0) AS received_cents,"
+        " COALESCE(SUM(CASE WHEN l.expected_unit_cost_cents_per_kg IS NOT NULL"
+        " THEN r.actual_cost_cents ELSE 0 END), 0) AS comparable_cents"
         " FROM goods_receipt_lines r"
         " JOIN purchase_order_lines l ON l.id = r.purchase_order_line_id"
         " WHERE l.purchase_order_id = ?",
         (order_id,),
     )
     received_cents = int(row["received_cents"]) if row is not None else 0
+    comparable_cents = int(row["comparable_cents"]) if row is not None else 0
     expected_cents = sum(line.expected_cents or 0 for line in lines)
     missing = sum(1 for line in lines if line.expected_cents is None)
     expected_for_received = sum(
@@ -568,7 +571,7 @@ def order_totals(store: Store, order_id: int) -> OrderTotals:
         expected_cents=expected_cents,
         expected_missing_lines=missing,
         received_cents=received_cents,
-        variance_cents=received_cents - expected_for_received,
+        variance_cents=comparable_cents - expected_for_received,
         ordered_mg=sum(line.ordered_mg for line in lines),
         received_mg=sum(line.received_mg for line in lines),
     )

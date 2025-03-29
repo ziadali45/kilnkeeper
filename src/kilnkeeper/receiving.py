@@ -137,7 +137,7 @@ ReceiptInput = tuple[int, int, int]
 
 
 def _replay(
-    store: Store, order_id: int, request_id: str, inputs: list[ReceiptInput]
+    store: Store, order_id: int, request_id: str, inputs: list[ReceiptInput], note: str
 ) -> GoodsReceipt | None:
     row = store.one(
         "SELECT id, purchase_order_id FROM goods_receipts WHERE request_id = ?",
@@ -150,7 +150,11 @@ def _replay(
         (line.purchase_order_line_id, line.received_mg, line.actual_cost_cents)
         for line in existing.lines
     )
-    if existing.purchase_order_id != order_id or recorded != sorted(inputs):
+    if (
+        existing.purchase_order_id != order_id
+        or recorded != sorted(inputs)
+        or existing.note != note.strip()
+    ):
         raise ConflictError(
             f"request_id {request_id!r} was already used with a different receipt",
             details={"request_id": request_id, "receipt_id": existing.id},
@@ -187,7 +191,7 @@ def receive_goods(
         raise ValidationError("request_id must not be blank")
     with store.transaction():
         if request_id is not None:
-            replayed = _replay(store, order_id, request_id, inputs)
+            replayed = _replay(store, order_id, request_id, inputs, note)
             if replayed is not None:
                 return replayed
         order = get_purchase_order(store, order_id)
