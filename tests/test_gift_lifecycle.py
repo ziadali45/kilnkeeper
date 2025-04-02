@@ -1,0 +1,120 @@
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from kilnkeeper.errors import ConflictError, ValidationError
+from kilnkeeper.gift_cards import card_balance
+from kilnkeeper.gift_issue import issue_gift_card
+from kilnkeeper.gift_lifecycle import (
+    expire_cards,
+    extend_expiry,
+    freeze_card,
+    reload_card,
+    replace_card,
+    unfreeze_card,
+    void_card,
+)
+from kilnkeeper.gift_redemption import redeem_card_to_member, redeem_to_member, reverse_redemption
+from kilnkeeper.members import create_member
+from kilnkeeper.store import Store
+
+ACTOR = "desk"
+NOW = datetime(2027, 1, 1, tzinfo=UTC)
+
+
+def _issue(store: Store, amount: int = 5000):  # type: ignore[no-untyped-def]
+    return issue_gift_card(store, amount_cents=amount, actor=ACTOR, now=NOW)
+
+
+def test_freeze_unfreeze_void(memory_store: Store) -> None:
+    issued = _issue(memory_store)
+    frozen = freeze_card(memory_store, issued.card.id, actor=ACTOR, reason="lost")
+    assert frozen.status == "frozen"
+    with pytest.raises(ConflictError):
+        freeze_card(memory_store, issued.card.id, actor=ACTOR)
+    member = create_member(memory_store, name="Ada", email="ada@example.org", actor=ACTOR)
+    assert issued.code is not None
+    with pytest.raises(ConflictError):
+        redeem_to_member(
+            memory_store, code=issued.code, member_id=member.id, amount_cents=100, actor=ACTOR
+        )
+    assert unfreeze_card(memory_store, issued.card.id, actor=ACTOR).status == "active"
+    with pytest.raises(ConflictError):
+        unfreeze_card(memory_store, issued.card.id, actor=ACTOR)
+    with pytest.raises(ValidationError):
+        void_card(memory_store, issued.card.id, actor=ACTOR, reason=" ")
+    voided = void_card(memory_store, issued.card.id, actor=ACTOR, reason="fraud")
+    assert voided.status == "voided"
+    assert card_balance(memory_store, issued.card.id) == 0
+    with pytest.raises(ConflictError):
+        void_card(memory_store, issued.card.id, actor=ACTOR, reason="again")
+
+
+def test_reload_replace_extend_expire(memory_store: Store) -> None:
+    issued = _issue(memory_store)
+    with pytest.raises(ValidationError):
+        reload_card(memory_store, issued.card.id, amount_cents=0, actor=ACTOR, now=NOW)
+    with pytest.raises(ValidationError):
+        reload_card(
+            memory_store, issued.card.id, amount_cents=100, actor=ACTOR, extend_days=-1, now=NOW
+        )
+    reloaded = reload_card(
+        memory_store, issued.card.id, amount_cents=1000, actor=ACTOR, extend_days=30, now=NOW
+    )
+    assert card_balance(memory_store, reloaded.id) == 6000
+    replacement = replace_card(memory_store, issued.card.id, actor=ACTOR, reason="lost", now=NOW)
+    assert replacement.code is not None and replacement.code != issued.code
+    assert card_balance(memory_store, replacement.card.id) == 6000
+    assert card_balance(memory_store, issued.card.id) == 0
+    with pytest.raises(ConflictError):
+        reload_card(memory_store, issued.card.id, amount_cents=100, actor=ACTOR, now=NOW)
+    extended = extend_expiry(
+        memory_store, replacement.card.id, actor=ACTOR, expires_at=NOW + timedelta(days=10)
+    )
+    assert extended.expires_at is not None
+    expired = expire_cards(memory_store, actor=ACTOR, now=NOW + timedelta(days=11))
+    assert [card.id for card in expired] == [replacement.card.id]
+    assert card_balance(memory_store, replacement.card.id) == 0
+    assert expire_cards(memory_store, actor=ACTOR, now=NOW + timedelta(days=12)) == []
+    with pytest.raises(ConflictError):
+        extend_expiry(memory_store, issued.card.id, actor=ACTOR, expires_at=NOW)
+
+
+def test_redeem_guards_and_reverse(memory_store: Store) -> None:
+    member = create_member(memory_store, name="Ada", email="ada@example.org", actor=ACTOR)
+    issued = _issue(memory_store, 2000)
+    assert issued.code is not None
+    with pytest.raises(ValidationError):
+        redeem_to_member(
+            memory_store, code=issued.code, member_id=member.id, amount_cents=0, actor=ACTOR
+        )
+    with pytest.raises(ConflictError):
+        redeem_to_member(
+            memory_store, code=issued.code, member_id=member.id, amount_cents=2001, actor=ACTOR
+        )
+    with pytest.raises(ValidationError):
+        redeem_card_to_member(
+            memory_store, card_id=issued.card.id, member_id=member.id, amount_cents=0, actor=ACTOR
+        )
+    with pytest.raises(ConflictError):
+        redeem_card_to_member(
+            memory_store,
+            card_id=issued.card.id,
+            member_id=member.id,
+            amount_cents=2001,
+            actor=ACTOR,
+        )
+    redemption = redeem_card_to_member(
+        memory_store, card_id=issued.card.id, member_id=member.id, amount_cents=2000, actor=ACTOR
+    )
+    assert redemption.balance_cents == 0
+    with pytest.raises(ValidationError):
+        reverse_redemption(memory_store, redemption.payment.id, actor=ACTOR, reason=" ")
+    reversed_ = reverse_redemption(
+        memory_store, redemption.payment.id, actor=ACTOR, reason="mistake"
+    )
+    assert reversed_.balance_cents == 2000
+    with pytest.raises(ConflictError):
+        reverse_redemption(memory_store, redemption.payment.id, actor=ACTOR, reason="again")
