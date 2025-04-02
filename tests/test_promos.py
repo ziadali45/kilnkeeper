@@ -146,3 +146,46 @@ def test_application_usage_limits_and_release(memory_store: Store) -> None:
         now=now,
     )
     assert again[0].discount_cents == 1000
+
+
+def test_rule_validation_guards(memory_store: Store) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    bad: list[dict[str, object]] = [
+        {"name": " ", "percent": 10},
+        {"name": "X"},
+        {"name": "X", "percent": 10, "amount_cents": 100},
+        {"name": "X", "percent": 0},
+        {"name": "X", "percent": 101},
+        {"name": "X", "amount_cents": 0},
+        {"name": "X", "percent": 10, "cap_cents": 0},
+        {"name": "X", "percent": 10, "min_subtotal_cents": -1},
+        {"name": "X", "percent": 10, "scope": "nope"},
+        {"name": "X", "percent": 10, "discount_bearer": "nope"},
+        {"name": "X", "percent": 10, "usage_limit": 0},
+        {"name": "X", "percent": 10, "per_member_limit": 0},
+        {
+            "name": "X",
+            "percent": 10,
+            "starts_at": datetime(2027, 1, 2, tzinfo=UTC),
+            "ends_at": datetime(2027, 1, 1, tzinfo=UTC),
+        },
+        {"name": "X", "percent": 10, "targets": [PromoTarget("nope", 1, None)]},
+        {"name": "X", "percent": 10, "targets": [PromoTarget("product", None, None)]},
+        {"name": "X", "percent": 10, "targets": [PromoTarget("product", 1, "k")]},
+    ]
+    for kwargs in bad:
+        with pytest.raises(ValidationError):
+            create_rule(memory_store, actor=ACTOR, **kwargs)  # type: ignore[arg-type]
+    rule = create_rule(memory_store, name="Dup", actor=ACTOR, code="DUP", percent=10)
+    with pytest.raises(ConflictError):
+        create_rule(memory_store, name="Dup2", actor=ACTOR, code="dup", percent=5)
+    with pytest.raises(ValidationError):
+        set_rule_status(memory_store, rule.id, "nope", actor=ACTOR)
+    assert set_rule_status(memory_store, rule.id, "paused", actor=ACTOR).status == "paused"
+    assert set_rule_status(memory_store, rule.id, "active", actor=ACTOR).status == "active"
+    assert set_rule_status(memory_store, rule.id, "retired", actor=ACTOR).status == "retired"
+    with pytest.raises(ConflictError):
+        set_rule_status(memory_store, rule.id, "active", actor=ACTOR)
+    assert find_rule_by_code(memory_store, "missing") is None
+    _ = timedelta(days=1)
