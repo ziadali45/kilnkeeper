@@ -149,7 +149,7 @@ def test_application_usage_limits_and_release(memory_store: Store) -> None:
 
 
 def test_rule_validation_guards(memory_store: Store) -> None:
-    from datetime import UTC, datetime, timedelta
+    from datetime import UTC, datetime
 
     bad: list[dict[str, object]] = [
         {"name": " ", "percent": 10},
@@ -188,4 +188,5 @@ def test_rule_validation_guards(memory_store: Store) -> None:
     with pytest.raises(ConflictError):
         set_rule_status(memory_store, rule.id, "active", actor=ACTOR)
     assert find_rule_by_code(memory_store, "missing") is None
-    _ = timedelta(days=1)
+    found = find_rule_by_code(memory_store, "DUP")
+    assert found is not None and found.id == rule.id
