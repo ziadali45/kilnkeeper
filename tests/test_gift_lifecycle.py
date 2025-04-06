@@ -118,3 +118,14 @@ def test_redeem_guards_and_reverse(memory_store: Store) -> None:
     assert reversed_.balance_cents == 2000
     with pytest.raises(ConflictError):
         reverse_redemption(memory_store, redemption.payment.id, actor=ACTOR, reason="again")
+
+
+def test_issue_replay_returns_no_code(memory_store: Store) -> None:
+    first = issue_gift_card(
+        memory_store, amount_cents=1000, actor=ACTOR, now=NOW, request_id="req-1"
+    )
+    replay = issue_gift_card(
+        memory_store, amount_cents=1000, actor=ACTOR, now=NOW, request_id="req-1"
+    )
+    assert replay.card.id == first.card.id
+    assert replay.code is None
