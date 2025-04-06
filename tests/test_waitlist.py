@@ -4,12 +4,18 @@ import pytest
 
 from kilnkeeper.billing import member_balance_cents
 from kilnkeeper.bookings import cancel_booking, create_booking
-from kilnkeeper.errors import ConflictError, NotFoundError, StateTransitionError
+from kilnkeeper.errors import (
+    ConflictError,
+    NotFoundError,
+    StateTransitionError,
+    ValidationError,
+)
 from kilnkeeper.members import create_member, set_member_status
 from kilnkeeper.resources import add_maintenance, create_resource
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import Window, format_instant
 from kilnkeeper.waitlist import (
+    cancel_entry,
     decline_entry,
     expire_waitlist,
     get_entry,
@@ -356,3 +362,38 @@ def test_cancel_load_promotes_waitlist(memory_store: Store, studio: dict[str, in
     assert get_entry(memory_store, entry.id).status == "waiting"
     cancel_load(memory_store, load.id, actor=ACTOR, now=NOW)
     assert get_entry(memory_store, entry.id).status == "offered"
+
+
+def test_join_refuses_expiry_outside_window(memory_store: Store, studio: dict[str, int]) -> None:
+    book_wheel(memory_store, studio)
+    with pytest.raises(ValidationError, match="in the future"):
+        join_waitlist(
+            memory_store,
+            member_id=studio["grace"],
+            resource_id=studio["wheel"],
+            window=Window(at(2, 10), at(2, 12)),
+            actor=ACTOR,
+            now=NOW,
+            expires_at=NOW,
+        )
+    with pytest.raises(ValidationError, match="after the window starts"):
+        join_waitlist(
+            memory_store,
+            member_id=studio["grace"],
+            resource_id=studio["wheel"],
+            window=Window(at(2, 10), at(2, 12)),
+            actor=ACTOR,
+            now=NOW,
+            expires_at=at(2, 11),
+        )
+
+
+def test_cancel_waiting_entry_and_terminal_refused(
+    memory_store: Store, studio: dict[str, int]
+) -> None:
+    book_wheel(memory_store, studio)
+    entry = join(memory_store, studio)
+    cancelled = cancel_entry(memory_store, entry.id, actor=ACTOR, now=NOW)  # type: ignore[attr-defined]
+    assert cancelled.status == "cancelled"
+    with pytest.raises(StateTransitionError, match="cannot be cancelled"):
+        cancel_entry(memory_store, entry.id, actor=ACTOR, now=NOW)  # type: ignore[attr-defined]
