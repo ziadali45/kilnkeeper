@@ -397,3 +397,31 @@ def test_cancel_waiting_entry_and_terminal_refused(
     assert cancelled.status == "cancelled"
     with pytest.raises(StateTransitionError, match="cannot be cancelled"):
         cancel_entry(memory_store, entry.id, actor=ACTOR, now=NOW)  # type: ignore[attr-defined]
+
+
+def test_promote_validates_offer_hours_and_decline_needs_offer(
+    memory_store: Store, studio: dict[str, int]
+) -> None:
+    from kilnkeeper.waitlist import promote_waitlist
+
+    book_wheel(memory_store, studio)
+    entry = join(memory_store, studio)
+    with pytest.raises(ValidationError, match="offer_hours"):
+        promote_waitlist(memory_store, studio["wheel"], actor=ACTOR, now=NOW, offer_hours=0)
+    with pytest.raises(StateTransitionError, match="cannot be declined"):
+        decline_entry(memory_store, entry.id, actor=ACTOR, now=NOW)  # type: ignore[attr-defined]
+
+
+def test_promote_expires_stale_and_short_claim_entries(
+    memory_store: Store, studio: dict[str, int]
+) -> None:
+    from kilnkeeper.waitlist import promote_waitlist
+
+    with memory_store.transaction():
+        stale = insert_entry(memory_store, studio, "grace")
+    assert promote_waitlist(memory_store, studio["wheel"], actor=ACTOR, now=at(2, 11)) == []
+    assert get_entry(memory_store, stale).status == "expired"
+    with memory_store.transaction():
+        short = insert_entry(memory_store, studio, "hopper")
+    assert promote_waitlist(memory_store, studio["wheel"], actor=ACTOR, now=at(2, 9, 45)) == []
+    assert get_entry(memory_store, short).status == "expired"
