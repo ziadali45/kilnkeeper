@@ -242,3 +242,36 @@ def test_reversal_onto_expired_card_extends_expiry(memory_store: Store) -> None:
     assert card.expires_at is not None and card.expires_at > later.isoformat().replace(
         "+00:00", "Z"
     )
+
+
+def test_card_lookup_and_event_validation(memory_store) -> None:  # type: ignore[no-untyped-def]
+    from kilnkeeper.errors import ValidationError
+    from kilnkeeper.gift_cards import get_card, get_card_by_code, list_cards, list_events
+    from kilnkeeper.gift_issue import issue_gift_card
+
+    issued = issue_gift_card(memory_store, amount_cents=3000, actor="desk", now=NOW)
+    assert issued.code is not None
+    assert get_card_by_code(memory_store, issued.code).id == issued.card.id
+    with pytest.raises(ValidationError, match="no gift card"):
+        get_card(memory_store, 9999)
+    with pytest.raises(NotFoundError):
+        get_card_by_code(memory_store, generate_code())
+    assert [c.id for c in list_cards(memory_store, status="active")] == [issued.card.id]
+    events = list_events(memory_store, issued.card.id)
+    assert events[0].to_dict()["kind"] == "issue"
+    from kilnkeeper.gift_cards import record_gift_event
+
+    for kind, amount in (("bogus", 1), ("issue", 0), ("issue", -1), ("redeem", 1)):
+        with pytest.raises(ValidationError):
+            record_gift_event(
+                memory_store, issued.card.id, kind=kind, amount_cents=amount, actor="desk"
+            )
+    with pytest.raises(ValidationError, match="together"):
+        record_gift_event(
+            memory_store,
+            issued.card.id,
+            kind="adjust",
+            amount_cents=1,
+            actor="desk",
+            source_type="shop_sale",
+        )
