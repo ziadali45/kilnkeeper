@@ -190,3 +190,46 @@ def test_rule_validation_guards(memory_store: Store) -> None:
     assert find_rule_by_code(memory_store, "missing") is None
     found = find_rule_by_code(memory_store, "DUP")
     assert found is not None and found.id == rule.id
+
+
+def test_pricing_targets_consignment_window_and_manual(memory_store: Store) -> None:
+    from datetime import UTC, datetime
+
+    from kilnkeeper.pricing import BasketLine, evaluate_promos
+
+    now = datetime(2027, 1, 1, tzinfo=UTC)
+    targeted = _rule(
+        memory_store,
+        name="Targeted",
+        targets=[
+            PromoTarget("product", 3, None),
+            PromoTarget("plan", 7, None),
+            PromoTarget("resource_kind", None, "wheel"),
+        ],
+    )
+    lines = [
+        BasketLine("p", "shop", 1000, product_id=3),
+        BasketLine("x", "shop", 1000, product_id=4),
+        BasketLine("c", "shop", 1000, product_id=3, consignment=True),
+    ]
+    apps = evaluate_promos([targeted], lines, now=now)
+    assert apps[0].base_cents == 1000  # consignment excluded by default
+    plan_rule = _rule(
+        memory_store, name="Plan", scope="membership", targets=[PromoTarget("plan", 7, None)]
+    )
+    apps = evaluate_promos([plan_rule], [BasketLine("m", "membership", 2000, plan_id=7)], now=now)
+    assert apps[0].discount_cents == 200
+    wheel_rule = _rule(
+        memory_store,
+        name="Wheel",
+        scope="booking",
+        targets=[PromoTarget("resource_kind", None, "wheel")],
+    )
+    apps = evaluate_promos(
+        [wheel_rule], [BasketLine("w", "booking", 2000, resource_kind="wheel")], now=now
+    )
+    assert apps[0].discount_cents == 200
+    ended = _rule(memory_store, name="Ended", ends_at=datetime(2026, 12, 31, tzinfo=UTC))
+    assert evaluate_promos([ended], lines, now=now) == []
+    plain = _rule(memory_store, name="Plain", combinable_with_manual=False)
+    assert evaluate_promos([plain], lines, now=now, manual_discount_cents=100) == []
