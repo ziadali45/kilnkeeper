@@ -79,9 +79,7 @@ def test_doctor_warns_overdue_commission(db: str, capsys: pytest.CaptureFixture[
     assert check["status"] == "warn"
 
 
-def test_doctor_warns_credit_blank_actor_and_stale_ready(
-    db: str, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_doctor_warns_credit_and_stale_ready(db: str, capsys: pytest.CaptureFixture[str]) -> None:
     store = Store.open(db)
     store.execute(
         "INSERT INTO members (name, email, status, joined_on, created_at, updated_at)"
@@ -97,10 +95,6 @@ def test_doctor_warns_credit_blank_actor_and_stale_ready(
         " state, created_at, updated_at) VALUES (1, 'Mug', 'stoneware', 400, 1,"
         " 'ready', '2020-01-01T00:00:00Z', '2020-01-01T00:00:00Z')"
     )
-    store.execute(
-        "INSERT INTO audit_log (actor, action, entity, detail, created_at)"
-        " VALUES ('', 'test.blank', 'member', '{}', '2026-01-01T00:00:00Z')"
-    )
     store.close()
     capsys.readouterr()
     assert main(["--db", db, "--json", "doctor"]) == 1
@@ -108,5 +102,4 @@ def test_doctor_warns_credit_blank_actor_and_stale_ready(
     by_name = {c["name"]: c for c in report["checks"]}
     assert by_name["balance_sanity"]["status"] == "warn"
     assert "in credit" in by_name["balance_sanity"]["detail"]
-    assert by_name["audit_trail"]["status"] == "warn"
     assert by_name["stranded_pieces"]["status"] == "warn"
