@@ -209,3 +209,43 @@ def _mixed_batch(db: str, capsys: pytest.CaptureFixture[str]) -> dict[str, objec
     assert isinstance(batch, dict)
     return batch
 
+
+def test_batch_ledger_cli(db: str, capsys: pytest.CaptureFixture[str]) -> None:
+    batch = _mixed_batch(db, capsys)
+    batch_id = str(batch["id"])
+    listed = run_json(db, capsys, "glaze", "batch-list")
+    assert isinstance(listed, list) and listed[0]["id"] == batch["id"]
+    steps = [
+        (("batch-adjust", "--measured-ml", "1400", "--note", "measured"), 1400),
+        (("batch-waste", "--ml", "100", "--note", "spilled"), 1300),
+    ]
+    for argv, remaining in steps:
+        payload = run_json(db, capsys, "glaze", argv[0], batch_id, *argv[1:], "--actor", "desk")
+        assert isinstance(payload, dict) and payload["remaining_volume_ml"] == remaining
+    extended = run_json(
+        db,
+        capsys,
+        "glaze",
+        "batch-extend-expiry",
+        batch_id,
+        "--expires-on",
+        "2099-01-01",
+        "--note",
+        "good",
+        "--actor",
+        "desk",
+    )
+    assert isinstance(extended, dict) and extended["expires_on"] == "2099-01-01"
+    assert run_json(db, capsys, "glaze", "applications", "--batch", batch_id) == []
+    discarded = run_json(
+        db,
+        capsys,
+        "glaze",
+        "batch-discard",
+        batch_id,
+        "--reason",
+        "contaminated",
+        "--actor",
+        "desk",
+    )
+    assert isinstance(discarded, dict) and discarded["status"] == "discarded"
