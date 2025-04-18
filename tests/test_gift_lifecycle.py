@@ -129,3 +129,26 @@ def test_issue_replay_returns_no_code(memory_store: Store) -> None:
     )
     assert replay.card.id == first.card.id
     assert replay.code is None
+
+
+def test_issue_validation(memory_store: Store) -> None:
+    from datetime import timedelta
+
+    from kilnkeeper.errors import ValidationError
+
+    cases = [
+        {"amount_cents": 0},
+        {"amount_cents": 100, "method": "bogus"},
+        {"amount_cents": 100, "method": "comp"},
+        {"amount_cents": 100, "method": "on_account"},
+        {"amount_cents": 100, "request_id": "  "},
+        {"amount_cents": 100, "expires_at": NOW - timedelta(days=1)},
+    ]
+    for kwargs in cases:
+        with pytest.raises(ValidationError):
+            issue_gift_card(memory_store, actor=ACTOR, now=NOW, **kwargs)  # type: ignore[arg-type]
+    comp = issue_gift_card(
+        memory_store, amount_cents=100, actor=ACTOR, now=NOW, method="comp", note="goodwill"
+    )
+    assert comp.balance_cents == 100
+    assert comp.to_dict()["code"] == comp.code
