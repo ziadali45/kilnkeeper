@@ -174,3 +174,38 @@ def test_glaze_cli_errors(db: str, capsys: pytest.CaptureFixture[str]) -> None:
     capsys.readouterr()
     # Low-stock listing is a valid empty answer.
     assert run(db, "material", "list", "--low-stock") == 0
+
+
+def _mixed_batch(db: str, capsys: pytest.CaptureFixture[str]) -> dict[str, object]:
+    run(db, "material", "add", "--name", "silica", "--actor", "desk")
+    run(db, "material", "purchase", "1", "--grams", "5000", "--cost", "15.00", "--actor", "desk")
+    capsys.readouterr()
+    recipe = run_json(
+        db,
+        capsys,
+        "glaze",
+        "recipe-add",
+        "--name",
+        "Clear",
+        "--ingredient",
+        "1:10000",
+        "--actor",
+        "desk",
+    )
+    assert isinstance(recipe, dict)
+    batch = run_json(
+        db,
+        capsys,
+        "glaze",
+        "mix",
+        str(recipe["id"]),
+        "--dry-grams",
+        "1000",
+        "--volume-ml",
+        "1500",
+        "--actor",
+        "desk",
+    )
+    assert isinstance(batch, dict)
+    return batch
+
