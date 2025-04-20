@@ -452,3 +452,42 @@ def test_commission_gift_card_tender(memory_store: Store) -> None:
     assert card_balance(memory_store, issued.card.id) == 0
     assert member_balance_cents(memory_store, client) == 0
     assert commission_money(memory_store, commission.id).deposit_paid_cents == 5_000
+
+
+def test_milestone_guards(memory_store: Store) -> None:
+    from kilnkeeper.commission_milestones import get_milestone
+    from kilnkeeper.errors import NotFoundError
+
+    client = _client(memory_store)
+    commission = create_commission(
+        memory_store, client, title="Set", total_price_cents=10_000, actor=ACTOR
+    )
+    with pytest.raises(ValidationError, match="blank"):
+        add_milestone(memory_store, commission.id, name=" ", actor=ACTOR)
+    with pytest.raises(ValidationError, match="negative"):
+        add_milestone(memory_store, commission.id, name="X", actor=ACTOR, amount_cents=-1)
+    with pytest.raises(ConflictError, match="exceeds"):
+        add_milestone(memory_store, commission.id, name="X", actor=ACTOR, amount_cents=9_999)
+    with pytest.raises(NotFoundError):
+        get_milestone(memory_store, 9999)
+    first = add_milestone(
+        memory_store, commission.id, name="Thrown", actor=ACTOR, amount_cents=1000
+    )
+    second = add_milestone(
+        memory_store, commission.id, name="Glazed", actor=ACTOR, amount_cents=1000
+    )
+    assert first.to_dict()["sequence"] == 1
+    other = create_commission(
+        memory_store, client, title="Other", total_price_cents=1000, actor=ACTOR
+    )
+    with pytest.raises(NotFoundError, match="does not belong"):
+        complete_milestone(memory_store, other.id, first.id, actor=ACTOR)
+    with pytest.raises(NotFoundError, match="does not belong"):
+        waive_milestone(memory_store, other.id, first.id, actor=ACTOR)
+    with pytest.raises(ConflictError, match="only once work has started"):
+        complete_milestone(memory_store, commission.id, first.id, actor=ACTOR)
+    waived = waive_milestone(memory_store, commission.id, second.id, actor=ACTOR, reason="skip")
+    assert waive_milestone(memory_store, commission.id, second.id, actor=ACTOR) == waived
+    with pytest.raises(ConflictError, match="waived"):
+        complete_milestone(memory_store, commission.id, second.id, actor=ACTOR)
+    assert [m.id for m in list_milestones(memory_store, commission.id)] == [first.id, second.id]

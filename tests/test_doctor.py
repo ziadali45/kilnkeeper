@@ -77,3 +77,29 @@ def test_doctor_warns_overdue_commission(db: str, capsys: pytest.CaptureFixture[
     report = json.loads(capsys.readouterr().out)
     check = next(c for c in report["checks"] if c["name"] == "overdue_commissions")
     assert check["status"] == "warn"
+
+
+def test_doctor_warns_credit_and_stale_ready(db: str, capsys: pytest.CaptureFixture[str]) -> None:
+    store = Store.open(db)
+    store.execute(
+        "INSERT INTO members (name, email, status, joined_on, created_at, updated_at)"
+        " VALUES ('Ada', 'ada@example.org', 'active', '2026-01-01',"
+        " '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')"
+    )
+    store.execute(
+        "INSERT INTO payments (member_id, amount_cents, method, received_by, created_at)"
+        " VALUES (1, 500, 'cash', 'desk', '2026-01-01T00:00:00Z')"
+    )
+    store.execute(
+        "INSERT INTO pieces (member_id, title, clay_body, weight_grams, shelf_units,"
+        " state, created_at, updated_at) VALUES (1, 'Mug', 'stoneware', 400, 1,"
+        " 'ready', '2020-01-01T00:00:00Z', '2020-01-01T00:00:00Z')"
+    )
+    store.close()
+    capsys.readouterr()
+    assert main(["--db", db, "--json", "doctor"]) == 1
+    report = json.loads(capsys.readouterr().out)
+    by_name = {c["name"]: c for c in report["checks"]}
+    assert by_name["balance_sanity"]["status"] == "warn"
+    assert "in credit" in by_name["balance_sanity"]["detail"]
+    assert by_name["stranded_pieces"]["status"] == "warn"

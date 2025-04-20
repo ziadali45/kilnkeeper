@@ -169,3 +169,38 @@ def test_backup_path_with_question_mark(store: Store, tmp_path: Path) -> None:
     payload = create_backup(store, destination, actor=ACTOR)
     assert payload["integrity_check"] == "ok"
     assert verify_backup(destination)["ok"] is True
+
+
+def test_verify_names_each_failed_check(store: Store, tmp_path: Path) -> None:
+    with pytest.raises(EnvironmentError_) as caught:
+        verify_backup(tmp_path / "missing.db")
+    assert caught.value.details["check"] == "exists"
+    destination = tmp_path / "backup.db"
+    create_backup(store, destination, actor=ACTOR)
+    manifest = manifest_path_for(destination)
+    manifest.write_text("[]", encoding="utf-8")
+    with pytest.raises(EnvironmentError_) as caught:
+        verify_backup(destination)
+    assert caught.value.details["check"] == "manifest"
+    manifest.write_text('{"format": "other", "version": 9}', encoding="utf-8")
+    with pytest.raises(EnvironmentError_, match="unrecognised"):
+        verify_backup(destination)
+    good = build_manifest(destination)
+    good["database_bytes"] = 1
+    manifest.write_text(json.dumps(good), encoding="utf-8")
+    with pytest.raises(EnvironmentError_) as caught:
+        verify_backup(destination)
+    assert caught.value.details["check"] == "size"
+
+
+def test_verify_rejects_non_database_and_empty_schema(tmp_path: Path) -> None:
+    junk = tmp_path / "junk.db"
+    junk.write_bytes(b"not a database at all" * 10)
+    with pytest.raises(EnvironmentError_) as caught:
+        verify_backup(junk, no_manifest=True)
+    assert caught.value.details["check"] in {"database", "integrity_check", "schema"}
+    empty = tmp_path / "empty.db"
+    empty.write_bytes(b"")
+    with pytest.raises(EnvironmentError_) as caught:
+        verify_backup(empty, no_manifest=True)
+    assert caught.value.details["check"] == "schema"
