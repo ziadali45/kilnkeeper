@@ -6,6 +6,13 @@ source of truth and packaging reads it from there.
 
 ## Unreleased
 
+## 0.19.1 — 2026-12-27
+
+- Test coverage restored toward the 93% floor: waitlist promotion
+  and cancellation guards, backup verification failure checks, gift
+  card lookup/issuance validation, promo pricing and usage limits,
+  doctor warnings, batch ledger CLI and commission milestone guards.
+
 ## 0.19.0 — 2026-12-27
 
 - Gift cards: bearer codes stored only as hashes with a check
