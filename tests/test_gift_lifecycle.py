@@ -152,3 +152,36 @@ def test_issue_validation(memory_store: Store) -> None:
     )
     assert comp.balance_cents == 100
     assert comp.to_dict()["code"] == comp.code
+
+
+def test_reversal_routes_to_replacement_head(memory_store: Store) -> None:
+    from kilnkeeper.gift_cards import outstanding_liability_cents, record_gift_event
+
+    issued = _issue(memory_store, 5000)
+    record_gift_event(
+        memory_store, issued.card.id, kind="redeem", amount_cents=-1000, actor=ACTOR, now=NOW
+    )
+    replacement = replace_card(memory_store, issued.card.id, actor=ACTOR, reason="lost", now=NOW)
+    assert replacement.balance_cents == 4000
+    event = record_gift_event(
+        memory_store, issued.card.id, kind="reversal", amount_cents=1000, actor=ACTOR, now=NOW
+    )
+    assert event.gift_card_id == replacement.card.id
+    assert card_balance(memory_store, issued.card.id) == 0
+    assert card_balance(memory_store, replacement.card.id) == 5000
+    assert outstanding_liability_cents(memory_store) == 5000
+
+
+def test_reversal_onto_voided_card_refused(memory_store: Store) -> None:
+    from kilnkeeper.gift_cards import record_gift_event
+
+    issued = _issue(memory_store, 5000)
+    record_gift_event(
+        memory_store, issued.card.id, kind="redeem", amount_cents=-2000, actor=ACTOR, now=NOW
+    )
+    void_card(memory_store, issued.card.id, actor=ACTOR, reason="fraud")
+    with pytest.raises(ConflictError, match="voided"):
+        record_gift_event(
+            memory_store, issued.card.id, kind="reversal", amount_cents=2000, actor=ACTOR, now=NOW
+        )
+    assert card_balance(memory_store, issued.card.id) == 0

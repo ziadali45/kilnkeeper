@@ -224,6 +224,19 @@ def record_gift_event(
         raise ValidationError("source_type and source_id must be given together")
     with store.transaction():
         card = get_card(store, card_id)
+        if kind == "reversal":
+            # Returned value must land on a spendable card: follow the
+            # replacement chain to its head instead of trapping the
+            # refund on a replaced card liability cannot see.
+            while card.status == "replaced" and card.replaced_by_card_id is not None:
+                card = get_card(store, card.replaced_by_card_id)
+            card_id = card.id
+            if card.status == "voided":
+                raise ConflictError(
+                    "gift card was voided; reversal cannot credit a dead card, "
+                    "refund the member another way",
+                    details={"gift_card_id": card_id, "status": card.status},
+                )
         if source_type is not None:
             prior = store.one(
                 "SELECT * FROM gift_card_events WHERE source_type = ?"
@@ -264,7 +277,7 @@ def record_gift_event(
         moment = now or now_utc()
         if (
             kind == "reversal"
-            and card.status == "active"
+            and card.status in ("active", "frozen")
             and card.expires_at is not None
             and parse_instant(card.expires_at) <= moment
         ):
