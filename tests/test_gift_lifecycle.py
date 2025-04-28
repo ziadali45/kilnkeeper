@@ -185,3 +185,25 @@ def test_reversal_onto_voided_card_refused(memory_store: Store) -> None:
             memory_store, issued.card.id, kind="reversal", amount_cents=2000, actor=ACTOR, now=NOW
         )
     assert card_balance(memory_store, issued.card.id) == 0
+
+
+def test_void_on_account_card_credits_purchaser(memory_store: Store) -> None:
+    from kilnkeeper.billing import member_balance_cents
+
+    buyer = create_member(memory_store, name="Buyer", email="buyer@example.com", actor=ACTOR)
+    issued = issue_gift_card(
+        memory_store,
+        amount_cents=5000,
+        actor=ACTOR,
+        now=NOW,
+        method="on_account",
+        purchaser_member_id=buyer.id,
+    )
+    assert member_balance_cents(memory_store, buyer.id) == 5000
+    redeem_to_member(
+        memory_store, code=issued.code, member_id=buyer.id, amount_cents=2000, actor=ACTOR, now=NOW
+    )
+    assert member_balance_cents(memory_store, buyer.id) == 3000
+    void_card(memory_store, issued.card.id, actor=ACTOR, reason="issued in error")
+    # Unredeemed 3000 credited back; redeemed 2000 stays settled.
+    assert member_balance_cents(memory_store, buyer.id) == 0

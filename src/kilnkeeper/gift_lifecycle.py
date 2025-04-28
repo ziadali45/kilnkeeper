@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
+from kilnkeeper.billing import create_charge
 from kilnkeeper.errors import ConflictError, ValidationError, require_actor
 from kilnkeeper.gift_cards import (
     GiftCard,
@@ -85,6 +86,20 @@ def void_card(store: Store, card_id: int, *, actor: str, reason: str) -> GiftCar
                 source_type="gift_card_void",
                 source_id=card_id,
                 now=moment,
+            )
+        if balance > 0 and card.issue_charge_id is not None and card.purchaser_member_id:
+            # The issuance charge follows the card: credit back the
+            # unredeemed remainder so the purchaser stops owing for
+            # value that no longer exists.
+            create_charge(
+                store,
+                member_id=card.purchaser_member_id,
+                kind="adjustment",
+                amount_cents=-balance,
+                description=f"Gift card voided (••••{card.code_last4}): {reason.strip()}",
+                actor=actor,
+                source_type="gift_card_void",
+                source_id=card_id,
             )
         return _set_status(store, card, "voided", actor=actor, moment=moment, reason=reason.strip())
 
