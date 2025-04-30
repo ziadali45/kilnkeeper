@@ -40,7 +40,7 @@ from kilnkeeper.booking_rules import (
     validate_booking_request,
 )
 from kilnkeeper.errors import ConflictError, ValidationError, require_actor
-from kilnkeeper.gift_redemption import redeem_card_to_member, redeem_to_member, reverse_redemption
+from kilnkeeper.gift_redemption import redeem_to_member, reverse_redemption
 from kilnkeeper.memberships import coverage
 from kilnkeeper.pricing import BasketLine, evaluate_promos
 from kilnkeeper.promo_applications import record_applications, release_applications
@@ -396,22 +396,17 @@ def cancel_booking(
         )
         if gift_audit is not None:
             detail = json.loads(str(gift_audit["detail"]))
+            # Net the fee against the reversal: re-debiting the card
+            # would fail outright if it was frozen, expired or
+            # replaced since the booking was paid.
             reverse_redemption(
                 store,
                 int(detail["payment_id"]),
                 actor=actor,
                 reason="booking cancelled",
                 now=moment,
+                keep_cents=min(fee, int(detail["amount_cents"])),
             )
-            if fee > 0:
-                redeem_card_to_member(
-                    store,
-                    card_id=int(detail["gift_card_id"]),
-                    member_id=booking.member_id,
-                    amount_cents=min(fee, int(detail["amount_cents"])),
-                    actor=actor,
-                    now=moment,
-                )
         if record_series_exception and booking.series_id is not None:
             # Cancelling one occurrence directly is a skip of the series.
             store.execute(
