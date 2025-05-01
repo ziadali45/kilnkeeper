@@ -30,6 +30,9 @@ ISSUE_METHODS = (
     "refund",
     "replacement",
 )
+# Methods a desk may issue directly; refund/replacement cards are
+# minted only by their own flows, never by direct issuance.
+DIRECT_ISSUE_METHODS = ISSUE_METHODS[:6]
 EVENT_KINDS = ("issue", "reload", "redeem", "reversal", "expire", "void", "adjust")
 # Crockford-style alphabet: no 0/O/1/I/L lookalikes.
 _ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
