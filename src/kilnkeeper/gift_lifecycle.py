@@ -155,6 +155,8 @@ def replace_card(
         card = get_card(store, card_id)
         if card.status in ("voided", "replaced"):
             raise ConflictError(f"a {card.status} gift card cannot be replaced")
+        if card.expires_at is not None and parse_instant(card.expires_at) <= moment:
+            raise ConflictError("an expired gift card cannot be replaced; extend it first")
         balance = card_balance(store, card_id)
         if balance <= 0:
             raise ConflictError("a depleted gift card has nothing to replace")
@@ -205,6 +207,13 @@ def replace_card(
             "UPDATE gift_cards SET status = 'replaced', replaced_by_card_id = ? WHERE id = ?",
             (new_id, card_id),
         )
+        if card.status == "frozen":
+            # Replacement must not silently unfreeze a card frozen
+            # for loss or fraud.
+            store.execute(
+                "UPDATE gift_cards SET status = 'frozen', frozen_at = ? WHERE id = ?",
+                (format_instant(moment), new_id),
+            )
         store.audit(
             actor=actor,
             action="gift_card.replaced",
@@ -251,6 +260,10 @@ def extend_expiry(store: Store, card_id: int, *, actor: str, expires_at: datetim
         card = get_card(store, card_id)
         if card.status in ("voided", "replaced"):
             raise ConflictError(f"a {card.status} gift card cannot be extended")
+        if expires_at <= now_utc():
+            raise ValidationError("new expiry must be in the future")
+        if card.expires_at is not None and expires_at <= parse_instant(card.expires_at):
+            raise ValidationError("extension must move expiry later, not shorten it")
         store.execute(
             "UPDATE gift_cards SET expires_at = ? WHERE id = ?",
             (format_instant(expires_at), card_id),

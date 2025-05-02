@@ -71,7 +71,7 @@ def test_reload_replace_extend_expire(memory_store: Store) -> None:
     with pytest.raises(ConflictError):
         reload_card(memory_store, issued.card.id, amount_cents=100, actor=ACTOR, now=NOW)
     extended = extend_expiry(
-        memory_store, replacement.card.id, actor=ACTOR, expires_at=NOW + timedelta(days=10)
+        memory_store, replacement.card.id, actor=ACTOR, expires_at=NOW + timedelta(days=800)
     )
     assert extended.expires_at is not None
     expired = expire_cards(memory_store, actor=ACTOR, now=NOW + timedelta(days=11))
@@ -207,3 +207,26 @@ def test_void_on_account_card_credits_purchaser(memory_store: Store) -> None:
     void_card(memory_store, issued.card.id, actor=ACTOR, reason="issued in error")
     # Unredeemed 3000 credited back; redeemed 2000 stays settled.
     assert member_balance_cents(memory_store, buyer.id) == 0
+
+
+def test_replace_expired_refused_and_frozen_stays_frozen(memory_store: Store) -> None:
+    expired = issue_gift_card(
+        memory_store, amount_cents=1000, actor=ACTOR, now=NOW, expires_at=NOW + timedelta(days=1)
+    )
+    with pytest.raises(ConflictError, match="expired"):
+        replace_card(
+            memory_store, expired.card.id, actor=ACTOR, reason="lost", now=NOW + timedelta(days=2)
+        )
+    issued = _issue(memory_store)
+    freeze_card(memory_store, issued.card.id, actor=ACTOR, reason="lost")
+    replacement = replace_card(memory_store, issued.card.id, actor=ACTOR, reason="lost", now=NOW)
+    assert replacement.card.status == "frozen"
+
+
+def test_extend_expiry_must_extend(memory_store: Store) -> None:
+    issued = _issue(memory_store)
+    assert issued.card.expires_at is not None
+    with pytest.raises(ValidationError, match="later"):
+        extend_expiry(
+            memory_store, issued.card.id, actor=ACTOR, expires_at=NOW + timedelta(days=30)
+        )
