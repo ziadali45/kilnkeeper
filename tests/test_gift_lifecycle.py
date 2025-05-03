@@ -74,7 +74,7 @@ def test_reload_replace_extend_expire(memory_store: Store) -> None:
         memory_store, replacement.card.id, actor=ACTOR, expires_at=NOW + timedelta(days=800)
     )
     assert extended.expires_at is not None
-    expired = expire_cards(memory_store, actor=ACTOR, now=NOW + timedelta(days=11))
+    expired = expire_cards(memory_store, actor=ACTOR, now=NOW + timedelta(days=801))
     assert [card.id for card in expired] == [replacement.card.id]
     assert card_balance(memory_store, replacement.card.id) == 0
     assert expire_cards(memory_store, actor=ACTOR, now=NOW + timedelta(days=12)) == []
