@@ -57,8 +57,13 @@ def eligible_lines(rule: PromoRule, lines: list[BasketLine]) -> list[BasketLine]
     return [line for line in lines if _line_matches(rule, line)]
 
 
-def rule_discount(rule: PromoRule, base_cents: int) -> int:
-    if base_cents < rule.min_subtotal_cents or base_cents <= 0:
+def rule_discount(
+    rule: PromoRule, base_cents: int, *, min_check_base_cents: int | None = None
+) -> int:
+    # The minimum subtotal is judged on the original eligible base,
+    # not on what earlier stacked discounts left behind.
+    judged = base_cents if min_check_base_cents is None else min_check_base_cents
+    if judged < rule.min_subtotal_cents or base_cents <= 0:
         return 0
     if rule.kind == "percent":
         assert rule.percent is not None
@@ -114,7 +119,8 @@ def evaluate_promos(
     applications: list[PricedApplication] = []
     for rule, matched, _initial in candidates:
         base = sum(remaining[line.key] for line in matched)
-        discount = rule_discount(rule, base)
+        original_base = sum(line.amount_cents for line in matched)
+        discount = rule_discount(rule, base, min_check_base_cents=original_base)
         if discount <= 0:
             continue
         shares = split_cents(discount, [remaining[line.key] for line in matched])
