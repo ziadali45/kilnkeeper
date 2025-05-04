@@ -44,7 +44,7 @@ from kilnkeeper.gift_redemption import redeem_to_member, reverse_redemption
 from kilnkeeper.memberships import coverage
 from kilnkeeper.pricing import BasketLine, evaluate_promos
 from kilnkeeper.promo_applications import record_applications, release_applications
-from kilnkeeper.promos import find_rule_by_code, list_rules
+from kilnkeeper.promos import automatic_rules, find_rule_by_code
 from kilnkeeper.query import ClauseBuilder, get_or_404, page_clause
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import Window, format_instant, now_utc, parse_instant
@@ -208,11 +208,7 @@ def create_booking(
             if rule is None:
                 raise ValidationError(f"no promo rule with code {code!r}")
             rules.append(rule)
-        rules += [
-            rule
-            for rule in list_rules(store, status="active", limit=1000)
-            if not rule.code and rule.scope in ("booking", "any")
-        ]
+        rules += automatic_rules(store, scope="booking")
         priced = evaluate_promos(
             rules,
             [

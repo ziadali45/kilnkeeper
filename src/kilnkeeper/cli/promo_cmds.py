@@ -13,6 +13,7 @@ from kilnkeeper.promos import (
     SCOPES,
     STATUSES,
     PromoTarget,
+    automatic_rules,
     create_rule,
     find_rule_by_code,
     get_rule,
@@ -151,7 +152,7 @@ def _check(store: Store, args: argparse.Namespace) -> object:
             raise ValidationError(f"no promo rule with code {code!r}")
         rules.append(rule)
     if not rules:
-        rules = [rule for rule in list_rules(store, status="active", limit=1000) if not rule.code]
+        rules = automatic_rules(store)
     subtotal = parse_cents(args.subtotal)
     priced = evaluate_promos(rules, [BasketLine("basket", args.scope, subtotal)], now=now_utc())
     discount = sum(item.discount_cents for item in priced)
