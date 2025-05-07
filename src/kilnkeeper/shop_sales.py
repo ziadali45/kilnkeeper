@@ -25,7 +25,7 @@ from kilnkeeper.gift_redemption import check_redeemable
 from kilnkeeper.members import get_member
 from kilnkeeper.money import apply_percent, split_cents
 from kilnkeeper.pieces import get_piece, transition_piece
-from kilnkeeper.pricing import BasketLine, evaluate_promos
+from kilnkeeper.pricing import BasketLine, evaluate_promos, require_coded_applied
 from kilnkeeper.promo_applications import record_applications
 from kilnkeeper.promos import automatic_rules, find_rule_by_code
 from kilnkeeper.shop_listings import ShopListing, get_listing
@@ -143,15 +143,20 @@ def create_sale(
             )
             for index, line in enumerate(lines)
         ]
+        coded = []
         rules = []
         for code in promo_codes or []:
             rule = find_rule_by_code(store, code)
             if rule is None:
                 raise ValidationError(f"no promo rule with code {code!r}")
+            coded.append(rule)
             rules.append(rule)
         rules += automatic_rules(store, scope="shop")
         manual_estimate = apply_percent(gross, discount_percent)
         priced = evaluate_promos(rules, basket, now=moment, manual_discount_cents=manual_estimate)
+        require_coded_applied(
+            coded, priced, basket, now=moment, manual_discount_cents=manual_estimate
+        )
         promo_discount = sum(item.discount_cents for item in priced)
         discount = apply_percent(gross - promo_discount, discount_percent)
         tax = apply_percent(gross - promo_discount - discount, tax_percent)

@@ -210,3 +210,21 @@ def test_late_cancel_nets_fee_when_card_frozen(memory_store: Store, studio: dict
     assert cancelled.cancellation_fee_cents == 600
     assert card_balance(memory_store, issued.card.id) == 4400
     assert member_balance_cents(memory_store, studio["ada"]) == 0
+
+
+def test_expired_promo_code_raises_instead_of_full_price(
+    memory_store: Store, studio: dict[str, int]
+) -> None:
+    from kilnkeeper.promos import create_rule
+
+    create_rule(
+        memory_store,
+        name="Old",
+        actor=ACTOR,
+        code="OLD10",
+        percent=10,
+        scope="booking",
+        ends_at=NOW,
+    )
+    with pytest.raises(ValidationError, match="not currently valid"):
+        book(memory_store, studio, promo_codes=["OLD10"])

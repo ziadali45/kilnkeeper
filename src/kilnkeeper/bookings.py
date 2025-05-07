@@ -42,7 +42,7 @@ from kilnkeeper.booking_rules import (
 from kilnkeeper.errors import ConflictError, ValidationError, require_actor
 from kilnkeeper.gift_redemption import redeem_to_member, reverse_redemption
 from kilnkeeper.memberships import coverage
-from kilnkeeper.pricing import BasketLine, evaluate_promos
+from kilnkeeper.pricing import BasketLine, evaluate_promos, require_coded_applied
 from kilnkeeper.promo_applications import record_applications, release_applications
 from kilnkeeper.promos import automatic_rules, find_rule_by_code
 from kilnkeeper.query import ClauseBuilder, get_or_404, page_clause
@@ -202,11 +202,13 @@ def create_booking(
         price = price_for_minutes(
             resource.hourly_rate_cents, window.minutes - covered_minutes, quantity
         )
+        coded = []
         rules = []
         for code in promo_codes or []:
             rule = find_rule_by_code(store, code)
             if rule is None:
                 raise ValidationError(f"no promo rule with code {code!r}")
+            coded.append(rule)
             rules.append(rule)
         rules += automatic_rules(store, scope="booking")
         priced = evaluate_promos(
@@ -217,6 +219,16 @@ def create_booking(
                     scope="booking",
                     amount_cents=price,
                     resource_kind=resource.kind,
+                )
+            ],
+            now=moment,
+        )
+        require_coded_applied(
+            coded,
+            priced,
+            [
+                BasketLine(
+                    key="booking", scope="booking", amount_cents=price, resource_kind=resource.kind
                 )
             ],
             now=moment,
