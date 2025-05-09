@@ -202,3 +202,42 @@ def test_freeze_over_completed_covered_booking_refused(
             at=at(3),
         )
     assert caught.value.details["booking_ids"] == [booking_id]
+
+
+def test_cancel_releases_promo_usage(memory_store: Store) -> None:
+    from kilnkeeper.promo_applications import list_applications
+    from kilnkeeper.promos import create_rule
+
+    member = create_member(memory_store, name="Bea", email="bea@example.org", actor=ACTOR)
+    plan = create_plan(memory_store, name="Basic", price_cents=3000, period_days=30, actor=ACTOR)
+    create_rule(
+        memory_store,
+        name="Once",
+        actor=ACTOR,
+        code="ONCE10",
+        percent=10,
+        scope="membership",
+        usage_limit=1,
+    )
+    period = sell_period(
+        memory_store,
+        member_id=member.id,
+        plan_id=plan.id,
+        actor=ACTOR,
+        starts_at=START,
+        promo_codes=["ONCE10"],
+    )
+    cancel_period(memory_store, period.id, reason="leaving", actor=ACTOR, at=at(3))
+    applications = list_applications(
+        memory_store, source_type="membership_period", source_id=period.id
+    )
+    assert [app.status for app in applications] == ["released"]
+    again = sell_period(
+        memory_store,
+        member_id=member.id,
+        plan_id=plan.id,
+        actor=ACTOR,
+        starts_at=at(4),
+        promo_codes=["ONCE10"],
+    )
+    assert again.promo_discount_cents == 300
