@@ -297,3 +297,38 @@ def test_stacked_min_subtotal_judged_on_original_base(memory_store: Store) -> No
     # Remaining base after 50% is 5000 (< 8000 minimum), but the
     # original eligible base was 10000, so both rules apply.
     assert [app.discount_cents for app in applications] == [5000, 500]
+
+
+def test_first_purchase_only_counts_real_purchases(memory_store: Store) -> None:
+    from datetime import UTC, datetime
+
+    from kilnkeeper.billing import create_charge
+    from kilnkeeper.members import create_member
+    from kilnkeeper.pricing import BasketLine, evaluate_promos
+    from kilnkeeper.promo_applications import record_applications
+
+    now = datetime(2027, 1, 1, tzinfo=UTC)
+    member = create_member(memory_store, name="Cy", email="cy@example.org", actor=ACTOR)
+    # A prior purchase with no promo at all still ends "first".
+    create_charge(
+        memory_store,
+        member_id=member.id,
+        kind="manual",
+        amount_cents=500,
+        description="clay",
+        actor=ACTOR,
+    )
+    rule = _rule(memory_store, name="Welcome", first_purchase_only=True)
+    priced = evaluate_promos(
+        [rule], [BasketLine(key="x", scope="shop", amount_cents=1000)], now=now
+    )
+    with pytest.raises(ConflictError, match="first purchase"):
+        record_applications(
+            memory_store,
+            priced,
+            source_type="shop_sale",
+            source_id=99,
+            member_id=member.id,
+            actor=ACTOR,
+            now=now,
+        )

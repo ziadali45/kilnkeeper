@@ -70,12 +70,43 @@ def _count(store: Store, sql: str, params: tuple[object, ...]) -> int:
     return int(row["n"]) if row is not None else 0
 
 
+def _prior_purchases(store: Store, member_id: int, *, source_type: str, source_id: int) -> int:
+    """Purchases before this one: charges and member shop sales.
+
+    The current purchase is excluded by source identity so the
+    charge or sale being priced does not disqualify itself.
+    """
+    charges = _count(
+        store,
+        "SELECT COUNT(*) AS n FROM charges WHERE member_id = ?"
+        " AND voided_at IS NULL AND amount_cents > 0"
+        " AND NOT (COALESCE(source_type, '') = ? AND COALESCE(source_id, 0) = ?)",
+        (member_id, source_type, source_id),
+    )
+    sales = _count(
+        store,
+        "SELECT COUNT(*) AS n FROM shop_sales WHERE member_id = ?"
+        " AND status != 'voided' AND NOT (? = 'shop_sale' AND id = ?)",
+        (member_id, source_type, source_id),
+    )
+    promos = _count(
+        store,
+        "SELECT COUNT(*) AS n FROM promo_applications"
+        " WHERE member_id = ? AND status = 'applied'"
+        " AND NOT (source_type = ? AND source_id = ?)",
+        (member_id, source_type, source_id),
+    )
+    return charges + sales + promos
+
+
 def check_usage(
     store: Store,
     priced: PricedApplication,
     *,
     member_id: int | None,
     now: datetime,
+    source_type: str = "",
+    source_id: int = 0,
 ) -> None:
     rule = priced.rule
     if rule.usage_limit is not None:
@@ -108,12 +139,8 @@ def check_usage(
                 details={"promo_rule_id": rule.id, "per_member_limit": rule.per_member_limit},
             )
     if rule.first_purchase_only:
-        prior = _count(
-            store,
-            "SELECT COUNT(*) AS n FROM promo_applications"
-            " WHERE member_id = ? AND status = 'applied'",
-            (member_id,),
-        )
+        assert member_id is not None
+        prior = _prior_purchases(store, member_id, source_type=source_type, source_id=source_id)
         if prior > 0:
             raise ConflictError(
                 f"promo {rule.name} is for a first purchase only",
@@ -157,7 +184,14 @@ def record_applications(
                     )
                 recorded.append(existing)
                 continue
-            check_usage(store, item, member_id=member_id, now=moment)
+            check_usage(
+                store,
+                item,
+                member_id=member_id,
+                now=moment,
+                source_type=source_type,
+                source_id=source_id,
+            )
             cursor = store.execute(
                 "INSERT INTO promo_applications (promo_rule_id, code, name, kind,"
                 " percent, amount_cents, cap_cents, discount_bearer, source_type,"
