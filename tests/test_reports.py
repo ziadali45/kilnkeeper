@@ -257,3 +257,20 @@ def test_revenue_outstanding_separates_credit(memory_store: Store) -> None:
     assert outstanding["owing_cents"] == 3000  # type: ignore[index]
     assert outstanding["credit_cents"] == 5000  # type: ignore[index]
     assert outstanding["members_owing"] == 1  # type: ignore[index]
+
+
+def test_revenue_excludes_on_account_gift_issuance(memory_store: Store) -> None:
+    from kilnkeeper.gift_issue import issue_gift_card
+    from kilnkeeper.members import create_member
+
+    member = create_member(memory_store, name="Dee", email="dee@example.org", actor=ACTOR)
+    issue_gift_card(
+        memory_store,
+        amount_cents=5000,
+        actor=ACTOR,
+        method="on_account",
+        purchaser_member_id=member.id,
+    )
+    payload = revenue_report(memory_store, resolve_period("2020-01-01", "2100-01-01"))
+    assert payload["charged"]["total_cents"] == 0  # type: ignore[index]
+    assert payload["gift_issued_on_account"]["total_cents"] == 5000  # type: ignore[index]
