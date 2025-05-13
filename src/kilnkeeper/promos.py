@@ -101,14 +101,17 @@ def normalise_promo_code(code: str | None) -> str | None:
     return cleaned
 
 
-def _from_row(store: Store, row: sqlite3.Row) -> PromoRule:
-    targets = tuple(
-        PromoTarget(str(item["target_type"]), item["target_id"], item["target_key"])
-        for item in store.all(
-            "SELECT * FROM promo_rule_targets WHERE rule_id = ? ORDER BY id",
-            (int(row["id"]),),
+def _from_row(
+    store: Store, row: sqlite3.Row, targets: tuple[PromoTarget, ...] | None = None
+) -> PromoRule:
+    if targets is None:
+        targets = tuple(
+            PromoTarget(str(item["target_type"]), item["target_id"], item["target_key"])
+            for item in store.all(
+                "SELECT * FROM promo_rule_targets WHERE rule_id = ? ORDER BY id",
+                (int(row["id"]),),
+            )
         )
-    )
     return PromoRule(
         id=int(row["id"]),
         name=str(row["name"]),
@@ -166,7 +169,35 @@ def list_rules(
         f"SELECT * FROM promo_rules{builder.where()} ORDER BY priority, id{page}",
         [*builder.params, *page_params],
     )
-    return [_from_row(store, row) for row in rows]
+    return _from_rows(store, rows)
+
+
+def _from_rows(store: Store, rows: list[sqlite3.Row]) -> list[PromoRule]:
+    if not rows:
+        return []
+    ids = [int(row["id"]) for row in rows]
+    placeholders = ", ".join("?" for _ in ids)
+    grouped: dict[int, list[PromoTarget]] = {rule_id: [] for rule_id in ids}
+    for item in store.all(
+        f"SELECT * FROM promo_rule_targets WHERE rule_id IN ({placeholders}) ORDER BY id",
+        ids,
+    ):
+        grouped[int(item["rule_id"])].append(
+            PromoTarget(str(item["target_type"]), item["target_id"], item["target_key"])
+        )
+    return [_from_row(store, row, tuple(grouped[int(row["id"])])) for row in rows]
+
+
+def automatic_rules(store: Store, *, scope: str | None = None) -> list[PromoRule]:
+    """All live automatic (code-less) rules for a scope, uncapped."""
+    if scope is not None and scope not in SCOPES:
+        raise ValidationError(f"scope must be one of {SCOPES}, got {scope!r}")
+    rows = store.all(
+        "SELECT * FROM promo_rules WHERE status = 'active' AND code IS NULL"
+        " AND (? IS NULL OR scope IN (?, 'any')) ORDER BY priority, id",
+        (scope, scope),
+    )
+    return _from_rows(store, rows)
 
 
 def create_rule(

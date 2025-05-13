@@ -44,7 +44,10 @@ def revenue_report(
         group = "kind, month"
     charged_rows = store.all(
         f"SELECT {select}, COUNT(*) AS n, SUM(amount_cents) AS total FROM charges"
-        " WHERE voided_at IS NULL AND created_at >= :period_start"
+        # On-account gift issuance is a liability sale, not revenue;
+        # counting it here and again at redemption double-counts.
+        " WHERE voided_at IS NULL AND kind != 'gift_card'"
+        " AND created_at >= :period_start"
         f" AND created_at < :period_end GROUP BY {group} ORDER BY {group}",
         bounds,
     )
@@ -63,6 +66,12 @@ def revenue_report(
     gift_redeemed = store.one(
         "SELECT COUNT(*) AS n, COALESCE(SUM(amount_cents), 0) AS total FROM payments"
         " WHERE voided_at IS NULL AND method = 'gift_card'"
+        " AND created_at >= :period_start AND created_at < :period_end",
+        bounds,
+    )
+    gift_issued = store.one(
+        "SELECT COUNT(*) AS n, COALESCE(SUM(amount_cents), 0) AS total FROM charges"
+        " WHERE voided_at IS NULL AND kind = 'gift_card'"
         " AND created_at >= :period_start AND created_at < :period_end",
         bounds,
     )
@@ -118,6 +127,11 @@ def revenue_report(
                 "label": "gift card redemptions settling charges (not new cash)",
                 "count": int(gift_redeemed["n"]) if gift_redeemed else 0,
                 "total_cents": int(gift_redeemed["total"]) if gift_redeemed else 0,
+            },
+            "gift_issued_on_account": {
+                "label": "gift cards issued on account (liability, not revenue)",
+                "count": int(gift_issued["n"]) if gift_issued else 0,
+                "total_cents": int(gift_issued["total"]) if gift_issued else 0,
             },
             "voided": {
                 "charges_count": int(voided_charges["n"]),

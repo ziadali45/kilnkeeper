@@ -71,10 +71,10 @@ def test_reload_replace_extend_expire(memory_store: Store) -> None:
     with pytest.raises(ConflictError):
         reload_card(memory_store, issued.card.id, amount_cents=100, actor=ACTOR, now=NOW)
     extended = extend_expiry(
-        memory_store, replacement.card.id, actor=ACTOR, expires_at=NOW + timedelta(days=10)
+        memory_store, replacement.card.id, actor=ACTOR, expires_at=NOW + timedelta(days=800)
     )
     assert extended.expires_at is not None
-    expired = expire_cards(memory_store, actor=ACTOR, now=NOW + timedelta(days=11))
+    expired = expire_cards(memory_store, actor=ACTOR, now=NOW + timedelta(days=801))
     assert [card.id for card in expired] == [replacement.card.id]
     assert card_balance(memory_store, replacement.card.id) == 0
     assert expire_cards(memory_store, actor=ACTOR, now=NOW + timedelta(days=12)) == []
@@ -152,3 +152,81 @@ def test_issue_validation(memory_store: Store) -> None:
     )
     assert comp.balance_cents == 100
     assert comp.to_dict()["code"] == comp.code
+
+
+def test_reversal_routes_to_replacement_head(memory_store: Store) -> None:
+    from kilnkeeper.gift_cards import outstanding_liability_cents, record_gift_event
+
+    issued = _issue(memory_store, 5000)
+    record_gift_event(
+        memory_store, issued.card.id, kind="redeem", amount_cents=-1000, actor=ACTOR, now=NOW
+    )
+    replacement = replace_card(memory_store, issued.card.id, actor=ACTOR, reason="lost", now=NOW)
+    assert replacement.balance_cents == 4000
+    event = record_gift_event(
+        memory_store, issued.card.id, kind="reversal", amount_cents=1000, actor=ACTOR, now=NOW
+    )
+    assert event.gift_card_id == replacement.card.id
+    assert card_balance(memory_store, issued.card.id) == 0
+    assert card_balance(memory_store, replacement.card.id) == 5000
+    assert outstanding_liability_cents(memory_store) == 5000
+
+
+def test_reversal_onto_voided_card_refused(memory_store: Store) -> None:
+    from kilnkeeper.gift_cards import record_gift_event
+
+    issued = _issue(memory_store, 5000)
+    record_gift_event(
+        memory_store, issued.card.id, kind="redeem", amount_cents=-2000, actor=ACTOR, now=NOW
+    )
+    void_card(memory_store, issued.card.id, actor=ACTOR, reason="fraud")
+    with pytest.raises(ConflictError, match="voided"):
+        record_gift_event(
+            memory_store, issued.card.id, kind="reversal", amount_cents=2000, actor=ACTOR, now=NOW
+        )
+    assert card_balance(memory_store, issued.card.id) == 0
+
+
+def test_void_on_account_card_credits_purchaser(memory_store: Store) -> None:
+    from kilnkeeper.billing import member_balance_cents
+
+    buyer = create_member(memory_store, name="Buyer", email="buyer@example.com", actor=ACTOR)
+    issued = issue_gift_card(
+        memory_store,
+        amount_cents=5000,
+        actor=ACTOR,
+        now=NOW,
+        method="on_account",
+        purchaser_member_id=buyer.id,
+    )
+    assert member_balance_cents(memory_store, buyer.id) == 5000
+    redeem_to_member(
+        memory_store, code=issued.code, member_id=buyer.id, amount_cents=2000, actor=ACTOR, now=NOW
+    )
+    assert member_balance_cents(memory_store, buyer.id) == 3000
+    void_card(memory_store, issued.card.id, actor=ACTOR, reason="issued in error")
+    # Unredeemed 3000 credited back; redeemed 2000 stays settled.
+    assert member_balance_cents(memory_store, buyer.id) == 0
+
+
+def test_replace_expired_refused_and_frozen_stays_frozen(memory_store: Store) -> None:
+    expired = issue_gift_card(
+        memory_store, amount_cents=1000, actor=ACTOR, now=NOW, expires_at=NOW + timedelta(days=1)
+    )
+    with pytest.raises(ConflictError, match="expired"):
+        replace_card(
+            memory_store, expired.card.id, actor=ACTOR, reason="lost", now=NOW + timedelta(days=2)
+        )
+    issued = _issue(memory_store)
+    freeze_card(memory_store, issued.card.id, actor=ACTOR, reason="lost")
+    replacement = replace_card(memory_store, issued.card.id, actor=ACTOR, reason="lost", now=NOW)
+    assert replacement.card.status == "frozen"
+
+
+def test_extend_expiry_must_extend(memory_store: Store) -> None:
+    issued = _issue(memory_store)
+    assert issued.card.expires_at is not None
+    with pytest.raises(ValidationError, match="later"):
+        extend_expiry(
+            memory_store, issued.card.id, actor=ACTOR, expires_at=NOW + timedelta(days=30)
+        )

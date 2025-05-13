@@ -31,6 +31,7 @@ from kilnkeeper.memberships import (
     second_precision,
     sell_period,
 )
+from kilnkeeper.promo_applications import release_applications
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import Window, format_instant, now_utc
 
@@ -356,6 +357,13 @@ def change_plan(
                 source_type="membership_period",
                 source_id=period_id,
             )
+        release_applications(
+            store,
+            source_type="membership_period",
+            source_id=period_id,
+            actor=actor,
+            reason="plan changed",
+        )
         store.audit(
             actor=actor,
             action="membership.plan_changed",
@@ -426,6 +434,13 @@ def cancel_period(
                 source_type="membership_period",
                 source_id=period_id,
             )
+        release_applications(
+            store,
+            source_type="membership_period",
+            source_id=period_id,
+            actor=actor,
+            reason="membership cancelled",
+        )
         store.audit(
             actor=actor,
             action="membership.cancelled",

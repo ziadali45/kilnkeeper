@@ -354,6 +354,12 @@ def _gift_promos(store: Store, moment: str) -> list[Check]:
         " WHERE e.gift_card_id = gc.id) > 0",
         (moment,),
     )
+    dead_value = _count(
+        store,
+        "SELECT COUNT(*) FROM gift_cards gc WHERE gc.status IN ('voided', 'replaced')"
+        " AND (SELECT COALESCE(SUM(amount_cents), 0) FROM gift_card_events e"
+        " WHERE e.gift_card_id = gc.id) != 0",
+    )
     orphan_apps = _count(
         store,
         "SELECT COUNT(*) FROM promo_applications pa WHERE pa.released_at IS NULL"
@@ -375,6 +381,13 @@ def _gift_promos(store: Store, moment: str) -> list[Check]:
             f"expired cards still holding value: {expired_value}; run expire-sweep"
             if expired_value
             else "no expired gift value awaiting sweep",
+        ),
+        Check(
+            "dead_gift_value",
+            "warn" if dead_value else "ok",
+            f"voided/replaced cards holding trapped value: {dead_value}"
+            if dead_value
+            else "no value trapped on voided or replaced cards",
         ),
         Check(
             "promo_applications",

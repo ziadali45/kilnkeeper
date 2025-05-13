@@ -15,7 +15,7 @@ from datetime import datetime, timedelta
 from kilnkeeper.billing import create_charge
 from kilnkeeper.errors import ConflictError, ValidationError, require_actor
 from kilnkeeper.gift_cards import (
-    ISSUE_METHODS,
+    DIRECT_ISSUE_METHODS,
     GiftCard,
     card_balance,
     code_hash,
@@ -63,8 +63,11 @@ def issue_gift_card(
     actor = require_actor(actor)
     if amount_cents <= 0:
         raise ValidationError("a gift card must be issued for a positive amount")
-    if method not in ISSUE_METHODS:
-        raise ValidationError(f"method must be one of {ISSUE_METHODS}, got {method!r}")
+    if method not in DIRECT_ISSUE_METHODS:
+        raise ValidationError(
+            f"method must be one of {DIRECT_ISSUE_METHODS}, got {method!r}; "
+            "refund and replacement cards come from their own flows"
+        )
     if method == "comp" and not note.strip():
         raise ValidationError("a comp gift card needs a reason in the note")
     if method == "on_account" and purchaser_member_id is None:
@@ -81,7 +84,12 @@ def issue_gift_card(
             prior = store.one("SELECT id FROM gift_cards WHERE request_id = ?", (request,))
             if prior is not None:
                 card = get_card(store, int(prior["id"]))
-                if card.face_cents != amount_cents or card.issue_method != method:
+                if (
+                    card.face_cents != amount_cents
+                    or card.issue_method != method
+                    or card.purchaser_member_id != purchaser_member_id
+                    or card.recipient_member_id != recipient_member_id
+                ):
                     raise ConflictError(
                         "request_id was already used for a different gift card",
                         details={"request_id": request, "gift_card_id": card.id},

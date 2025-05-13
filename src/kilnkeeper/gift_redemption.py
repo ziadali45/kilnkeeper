@@ -103,8 +103,23 @@ def redeem_to_member(
 
 
 def reverse_redemption(
-    store: Store, payment_id: int, *, actor: str, reason: str, now: datetime | None = None
+    store: Store,
+    payment_id: int,
+    *,
+    actor: str,
+    reason: str,
+    now: datetime | None = None,
+    keep_cents: int = 0,
 ) -> Redemption:
+    """Reverse a redemption, optionally keeping part as payment.
+
+    ``keep_cents`` stays settled (e.g. a late-cancellation fee) by
+    netting against the reversal instead of re-debiting the card, so
+    a card frozen or expired since the original redemption cannot
+    block the cancellation.
+    """
+    if keep_cents < 0:
+        raise ValidationError("keep_cents must not be negative")
     actor = require_actor(actor)
     if not reason.strip():
         raise ValidationError("reversing a redemption needs a reason")
@@ -125,18 +140,32 @@ def reverse_redemption(
             "UPDATE payments SET voided_at = ?, voided_by = ?, void_reason = ? WHERE id = ?",
             (format_instant(moment), actor, reason.strip(), payment_id),
         )
-        record_gift_event(
-            store,
-            card_id,
-            kind="reversal",
-            amount_cents=payment.amount_cents,
-            actor=actor,
-            note=reason,
-            source_type="gift_redemption_reversal",
-            source_id=payment_id,
-            payment_id=payment_id,
-            now=moment,
-        )
+        keep = min(keep_cents, payment.amount_cents)
+        reversal_cents = payment.amount_cents - keep
+        if reversal_cents > 0:
+            record_gift_event(
+                store,
+                card_id,
+                kind="reversal",
+                amount_cents=reversal_cents,
+                actor=actor,
+                note=reason,
+                source_type="gift_redemption_reversal",
+                source_id=payment_id,
+                payment_id=payment_id,
+                now=moment,
+            )
+        if keep > 0:
+            record_payment(
+                store,
+                member_id=payment.member_id,
+                amount_cents=keep,
+                actor=actor,
+                method="gift_card",
+                reference=f"gift card kept on reversal of payment {payment_id}",
+                source_type="gift_redemption_reversal",
+                source_id=payment_id,
+            )
         store.audit(
             actor=actor,
             action="gift_card.redemption_reversed",

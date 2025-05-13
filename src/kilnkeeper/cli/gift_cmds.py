@@ -7,7 +7,7 @@ from datetime import date, datetime, time, timezone
 
 from kilnkeeper.cli.common import HandlerMap, SubParsers, add_actor, add_page_args
 from kilnkeeper.gift_cards import (
-    ISSUE_METHODS,
+    DIRECT_ISSUE_METHODS,
     STATUSES,
     card_balance,
     effective_status,
@@ -47,7 +47,7 @@ def register(sub: SubParsers) -> HandlerMap:
 
     issue = commands.add_parser("issue", help="issue a gift card; code shown once")
     issue.add_argument("--amount", required=True, help="decimal amount, e.g. 50.00")
-    issue.add_argument("--method", choices=ISSUE_METHODS, default="cash")
+    issue.add_argument("--method", choices=DIRECT_ISSUE_METHODS, default="cash")
     issue.add_argument("--reference", default="")
     issue.add_argument("--purchaser", type=int)
     issue.add_argument("--recipient", type=int)

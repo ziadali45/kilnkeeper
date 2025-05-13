@@ -40,11 +40,11 @@ from kilnkeeper.booking_rules import (
     validate_booking_request,
 )
 from kilnkeeper.errors import ConflictError, ValidationError, require_actor
-from kilnkeeper.gift_redemption import redeem_card_to_member, redeem_to_member, reverse_redemption
+from kilnkeeper.gift_redemption import redeem_to_member, reverse_redemption
 from kilnkeeper.memberships import coverage
-from kilnkeeper.pricing import BasketLine, evaluate_promos
+from kilnkeeper.pricing import BasketLine, evaluate_promos, require_coded_applied
 from kilnkeeper.promo_applications import record_applications, release_applications
-from kilnkeeper.promos import find_rule_by_code, list_rules
+from kilnkeeper.promos import automatic_rules, find_rule_by_code
 from kilnkeeper.query import ClauseBuilder, get_or_404, page_clause
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import Window, format_instant, now_utc, parse_instant
@@ -202,17 +202,15 @@ def create_booking(
         price = price_for_minutes(
             resource.hourly_rate_cents, window.minutes - covered_minutes, quantity
         )
+        coded = []
         rules = []
         for code in promo_codes or []:
             rule = find_rule_by_code(store, code)
             if rule is None:
                 raise ValidationError(f"no promo rule with code {code!r}")
+            coded.append(rule)
             rules.append(rule)
-        rules += [
-            rule
-            for rule in list_rules(store, status="active", limit=1000)
-            if not rule.code and rule.scope in ("booking", "any")
-        ]
+        rules += automatic_rules(store, scope="booking")
         priced = evaluate_promos(
             rules,
             [
@@ -221,6 +219,16 @@ def create_booking(
                     scope="booking",
                     amount_cents=price,
                     resource_kind=resource.kind,
+                )
+            ],
+            now=moment,
+        )
+        require_coded_applied(
+            coded,
+            priced,
+            [
+                BasketLine(
+                    key="booking", scope="booking", amount_cents=price, resource_kind=resource.kind
                 )
             ],
             now=moment,
@@ -396,22 +404,17 @@ def cancel_booking(
         )
         if gift_audit is not None:
             detail = json.loads(str(gift_audit["detail"]))
+            # Net the fee against the reversal: re-debiting the card
+            # would fail outright if it was frozen, expired or
+            # replaced since the booking was paid.
             reverse_redemption(
                 store,
                 int(detail["payment_id"]),
                 actor=actor,
                 reason="booking cancelled",
                 now=moment,
+                keep_cents=min(fee, int(detail["amount_cents"])),
             )
-            if fee > 0:
-                redeem_card_to_member(
-                    store,
-                    card_id=int(detail["gift_card_id"]),
-                    member_id=booking.member_id,
-                    amount_cents=min(fee, int(detail["amount_cents"])),
-                    actor=actor,
-                    now=moment,
-                )
         if record_series_exception and booking.series_id is not None:
             # Cancelling one occurrence directly is a skip of the series.
             store.execute(

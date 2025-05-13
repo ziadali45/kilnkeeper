@@ -23,8 +23,8 @@ from kilnkeeper.errors import ConflictError, ValidationError, require_actor
 from kilnkeeper.gift_redemption import redeem_to_member
 from kilnkeeper.members import get_member
 from kilnkeeper.membership_plans import get_plan
-from kilnkeeper.pricing import BasketLine, evaluate_promos
-from kilnkeeper.promos import find_rule_by_code, list_rules
+from kilnkeeper.pricing import BasketLine, evaluate_promos, require_coded_applied
+from kilnkeeper.promos import automatic_rules, find_rule_by_code
 from kilnkeeper.query import ClauseBuilder, get_or_404, page_clause
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import Window, format_instant, now_utc, parse_instant
@@ -214,19 +214,23 @@ def sell_period(
                 "member already holds a membership period overlapping that window",
                 details={"period_id": int(clash["id"])},
             )
+        coded = []
         rules = []
         for code in promo_codes or []:
             rule = find_rule_by_code(store, code)
             if rule is None:
                 raise ValidationError(f"no promo rule with code {code!r}")
+            coded.append(rule)
             rules.append(rule)
-        rules += [
-            rule
-            for rule in list_rules(store, status="active", limit=1000)
-            if not rule.code and rule.scope in ("membership", "any")
-        ]
+        rules += automatic_rules(store, scope="membership")
         priced = evaluate_promos(
             rules,
+            [BasketLine(key="membership", scope="membership", amount_cents=plan.price_cents)],
+            now=start,
+        )
+        require_coded_applied(
+            coded,
+            priced,
             [BasketLine(key="membership", scope="membership", amount_cents=plan.price_cents)],
             now=start,
         )

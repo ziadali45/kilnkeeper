@@ -275,3 +275,12 @@ def test_card_lookup_and_event_validation(memory_store) -> None:  # type: ignore
             actor="desk",
             source_type="shop_sale",
         )
+
+
+def test_direct_issue_refuses_refund_and_replacement_methods(memory_store: Store) -> None:
+    from kilnkeeper.errors import ValidationError
+    from kilnkeeper.gift_issue import issue_gift_card
+
+    for method in ("refund", "replacement"):
+        with pytest.raises(ValidationError, match="own flows"):
+            issue_gift_card(memory_store, amount_cents=1000, actor="desk", method=method, now=NOW)

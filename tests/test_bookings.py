@@ -193,3 +193,38 @@ def test_booking_promo_and_gift_tender(memory_store: Store, studio: dict[str, in
     assert cancelled.status == "cancelled"
     assert card_balance(memory_store, issued.card.id) == 5000
     assert member_balance_cents(memory_store, studio["ada"]) == 0
+
+
+def test_late_cancel_nets_fee_when_card_frozen(memory_store: Store, studio: dict[str, int]) -> None:
+    from kilnkeeper.billing import member_balance_cents
+    from kilnkeeper.gift_cards import card_balance
+    from kilnkeeper.gift_issue import issue_gift_card
+    from kilnkeeper.gift_lifecycle import freeze_card
+
+    issued = issue_gift_card(memory_store, amount_cents=5000, actor=ACTOR, now=NOW)
+    booking = book(memory_store, studio, gift_card=issued.code)
+    assert card_balance(memory_store, issued.card.id) == 3800
+    freeze_card(memory_store, issued.card.id, actor=ACTOR, reason="lost")
+    cancelled = cancel_booking(memory_store, booking.id, actor=ACTOR, now=at(2, 9))  # type: ignore[attr-defined]
+    assert cancelled.status == "cancelled"
+    assert cancelled.cancellation_fee_cents == 600
+    assert card_balance(memory_store, issued.card.id) == 4400
+    assert member_balance_cents(memory_store, studio["ada"]) == 0
+
+
+def test_expired_promo_code_raises_instead_of_full_price(
+    memory_store: Store, studio: dict[str, int]
+) -> None:
+    from kilnkeeper.promos import create_rule
+
+    create_rule(
+        memory_store,
+        name="Old",
+        actor=ACTOR,
+        code="OLD10",
+        percent=10,
+        scope="booking",
+        ends_at=NOW,
+    )
+    with pytest.raises(ValidationError, match="not currently valid"):
+        book(memory_store, studio, promo_codes=["OLD10"])

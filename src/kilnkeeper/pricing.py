@@ -57,8 +57,13 @@ def eligible_lines(rule: PromoRule, lines: list[BasketLine]) -> list[BasketLine]
     return [line for line in lines if _line_matches(rule, line)]
 
 
-def rule_discount(rule: PromoRule, base_cents: int) -> int:
-    if base_cents < rule.min_subtotal_cents or base_cents <= 0:
+def rule_discount(
+    rule: PromoRule, base_cents: int, *, min_check_base_cents: int | None = None
+) -> int:
+    # The minimum subtotal is judged on the original eligible base,
+    # not on what earlier stacked discounts left behind.
+    judged = base_cents if min_check_base_cents is None else min_check_base_cents
+    if judged < rule.min_subtotal_cents or base_cents <= 0:
         return 0
     if rule.kind == "percent":
         assert rule.percent is not None
@@ -114,7 +119,8 @@ def evaluate_promos(
     applications: list[PricedApplication] = []
     for rule, matched, _initial in candidates:
         base = sum(remaining[line.key] for line in matched)
-        discount = rule_discount(rule, base)
+        original_base = sum(line.amount_cents for line in matched)
+        discount = rule_discount(rule, base, min_check_base_cents=original_base)
         if discount <= 0:
             continue
         shares = split_cents(discount, [remaining[line.key] for line in matched])
@@ -123,3 +129,41 @@ def evaluate_promos(
             remaining[key] -= share
         applications.append(PricedApplication(rule, base, discount, line_shares))
     return applications
+
+
+def require_coded_applied(
+    coded: list[PromoRule],
+    applications: list[PricedApplication],
+    lines: list[BasketLine],
+    *,
+    now: datetime,
+    manual_discount_cents: int = 0,
+) -> None:
+    """A code the customer handed over must apply or explain itself.
+
+    Automatic rules may silently not match; a coded rule that is
+    expired, paused, out of scope, below its minimum, suppressed by
+    stacking, or blocked by a manual discount raises instead of
+    quietly charging full price.
+    """
+    from kilnkeeper.errors import ValidationError
+
+    applied = {item.rule.id for item in applications}
+    for rule in coded:
+        if rule.id in applied:
+            continue
+        if rule.status != "active":
+            reason = f"promo code {rule.code} is {rule.status}"
+        elif not rule_is_live(rule, now=now):
+            reason = f"promo code {rule.code} is not currently valid"
+        elif manual_discount_cents > 0 and not rule.combinable_with_manual:
+            reason = f"promo code {rule.code} cannot combine with a manual discount"
+        elif not eligible_lines(rule, lines):
+            reason = f"promo code {rule.code} does not apply to this purchase"
+        elif sum(line.amount_cents for line in eligible_lines(rule, lines)) < (
+            rule.min_subtotal_cents
+        ):
+            reason = f"promo code {rule.code} needs a larger subtotal"
+        else:
+            reason = f"promo code {rule.code} was superseded by a better promotion"
+        raise ValidationError(reason, details={"promo_rule_id": rule.id, "code": rule.code})
