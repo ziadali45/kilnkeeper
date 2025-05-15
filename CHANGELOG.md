@@ -6,6 +6,18 @@ source of truth and packaging reads it from there.
 
 ## Unreleased
 
+## 0.19.2 — 2026-12-27
+
+- Gift/promo audit fixes: reversals route to the replacement-chain
+  head and refuse voided cards; voiding an on-account card credits
+  the purchaser; late cancellation nets the fee against the gift
+  reversal; coded promos must apply or explain; min-subtotal judged
+  on the original base; first-purchase means first purchase;
+  membership cancel/plan-change releases promo usage; automatic
+  promos load uncapped; on-account issuance is liability in revenue.
+- Large modules split at record-layer seams (purchase orders, shop
+  sales, class commands); doctor warns on trapped dead-card value.
+
 ## 0.19.1 — 2026-12-27
 
 - Test coverage restored toward the 93% floor: waitlist promotion
