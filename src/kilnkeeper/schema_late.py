@@ -443,4 +443,27 @@ LATE_MIGRATIONS: tuple[tuple[str, ...], ...] = (
         "ALTER TABLE membership_periods ADD COLUMN promo_discount_cents INTEGER"
         " NOT NULL DEFAULT 0 CHECK (promo_discount_cents >= 0)",
     ),
+    # 46: exhibitions reserve a room window for a show.
+    (
+        """
+        CREATE TABLE exhibitions (
+            id INTEGER PRIMARY KEY,
+            name TEXT NOT NULL,
+            room_resource_id INTEGER NOT NULL REFERENCES resources(id),
+            starts_at TEXT NOT NULL,
+            ends_at TEXT NOT NULL CHECK (ends_at > starts_at),
+            entry_fee_cents INTEGER NOT NULL DEFAULT 0 CHECK (entry_fee_cents >= 0),
+            commission_percent INTEGER NOT NULL DEFAULT 0
+                CHECK (commission_percent BETWEEN 0 AND 100),
+            status TEXT NOT NULL DEFAULT 'draft'
+                CHECK (status IN ('draft', 'open', 'closed', 'cancelled')),
+            cancel_reason TEXT NOT NULL DEFAULT '',
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """,
+        "CREATE INDEX exhibitions_room_idx"
+        " ON exhibitions (room_resource_id, status, starts_at, ends_at)",
+    ),
 )
