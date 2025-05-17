@@ -10,7 +10,7 @@ from __future__ import annotations
 import sqlite3
 from dataclasses import dataclass
 
-from kilnkeeper.query import get_or_404
+from kilnkeeper.query import ClauseBuilder, get_or_404, page_clause
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import Window, format_instant, parse_instant
 
@@ -57,3 +57,21 @@ def _from_row(row: sqlite3.Row) -> Exhibition:
 
 def get_exhibition(store: Store, exhibition_id: int) -> Exhibition:
     return _from_row(get_or_404(store, "exhibition", exhibition_id))
+
+
+def list_exhibitions(
+    store: Store,
+    *,
+    status: str | None = None,
+    room_resource_id: int | None = None,
+    limit: int | None = None,
+    offset: int = 0,
+) -> list[Exhibition]:
+    builder = ClauseBuilder().choice("status", status, STATUSES)
+    builder.eq("room_resource_id", room_resource_id)
+    page, page_params = page_clause(limit, offset)
+    rows = store.all(
+        f"SELECT * FROM exhibitions{builder.where()} ORDER BY starts_at, id{page}",
+        [*builder.params, *page_params],
+    )
+    return [_from_row(row) for row in rows]
