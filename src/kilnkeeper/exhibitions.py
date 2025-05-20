@@ -127,3 +127,36 @@ def create_exhibition(
             detail={"name": cleaned, "room_resource_id": room_resource_id},
         )
         return get_exhibition(store, exhibition_id)
+
+
+def room_conflicts(
+    store: Store,
+    *,
+    room_resource_id: int,
+    window: Window,
+    exclude_exhibition_id: int | None = None,
+) -> list[str]:
+    """What already commits this room in the window, in plain words."""
+    start, end = format_instant(window.start), format_instant(window.end)
+    conflicts: list[str] = []
+    for row in store.all(
+        "SELECT id FROM bookings WHERE resource_id = ? AND status = 'confirmed'"
+        " AND starts_at < ? AND ? < ends_at ORDER BY id",
+        (room_resource_id, end, start),
+    ):
+        conflicts.append(f"booking {int(row['id'])}")
+    for row in store.all(
+        "SELECT cs.id AS id FROM class_sessions cs"
+        " JOIN class_session_resources csr ON csr.session_id = cs.id"
+        " WHERE csr.resource_id = ? AND cs.status = 'scheduled'"
+        " AND cs.starts_at < ? AND ? < cs.ends_at ORDER BY cs.id",
+        (room_resource_id, end, start),
+    ):
+        conflicts.append(f"class session {int(row['id'])}")
+    for row in store.all(
+        "SELECT id FROM exhibitions WHERE room_resource_id = ? AND status = 'open'"
+        " AND starts_at < ? AND ? < ends_at AND id != ? ORDER BY id",
+        (room_resource_id, end, start, exclude_exhibition_id or 0),
+    ):
+        conflicts.append(f"exhibition {int(row['id'])}")
+    return conflicts
