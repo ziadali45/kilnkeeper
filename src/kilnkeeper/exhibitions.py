@@ -10,9 +10,11 @@ from __future__ import annotations
 import sqlite3
 from dataclasses import dataclass
 
+from kilnkeeper.errors import ValidationError, require_actor
 from kilnkeeper.query import ClauseBuilder, get_or_404, page_clause
+from kilnkeeper.resources import get_resource
 from kilnkeeper.store import Store
-from kilnkeeper.timewin import Window, format_instant, parse_instant
+from kilnkeeper.timewin import Window, format_instant, now_utc, parse_instant
 
 STATUSES = ("draft", "open", "closed", "cancelled")
 
@@ -75,3 +77,53 @@ def list_exhibitions(
         [*builder.params, *page_params],
     )
     return [_from_row(row) for row in rows]
+
+
+def create_exhibition(
+    store: Store,
+    *,
+    name: str,
+    room_resource_id: int,
+    window: Window,
+    actor: str,
+    entry_fee_cents: int = 0,
+    commission_percent: int = 0,
+) -> Exhibition:
+    actor = require_actor(actor)
+    cleaned = name.strip()
+    if not cleaned:
+        raise ValidationError("an exhibition needs a name")
+    if entry_fee_cents < 0:
+        raise ValidationError("entry fee must not be negative")
+    if not 0 <= commission_percent <= 100:
+        raise ValidationError("commission percent must be between 0 and 100")
+    with store.transaction():
+        room = get_resource(store, room_resource_id)
+        if room.kind != "room":
+            raise ValidationError(f"resource {room_resource_id} is a {room.kind}, not a room")
+        stamp = format_instant(now_utc())
+        cursor = store.execute(
+            "INSERT INTO exhibitions (name, room_resource_id, starts_at, ends_at,"
+            " entry_fee_cents, commission_percent, created_by, created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                cleaned,
+                room_resource_id,
+                format_instant(window.start),
+                format_instant(window.end),
+                entry_fee_cents,
+                commission_percent,
+                actor,
+                stamp,
+                stamp,
+            ),
+        )
+        exhibition_id = int(cursor.lastrowid or 0)
+        store.audit(
+            actor=actor,
+            action="exhibition.created",
+            entity="exhibition",
+            entity_id=exhibition_id,
+            detail={"name": cleaned, "room_resource_id": room_resource_id},
+        )
+        return get_exhibition(store, exhibition_id)
