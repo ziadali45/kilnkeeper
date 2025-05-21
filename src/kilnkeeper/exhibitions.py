@@ -10,7 +10,12 @@ from __future__ import annotations
 import sqlite3
 from dataclasses import dataclass
 
-from kilnkeeper.errors import ValidationError, require_actor
+from kilnkeeper.errors import (
+    ConflictError,
+    StateTransitionError,
+    ValidationError,
+    require_actor,
+)
 from kilnkeeper.query import ClauseBuilder, get_or_404, page_clause
 from kilnkeeper.resources import get_resource
 from kilnkeeper.store import Store
@@ -160,3 +165,51 @@ def room_conflicts(
     ):
         conflicts.append(f"exhibition {int(row['id'])}")
     return conflicts
+
+
+def _transition(
+    store: Store, exhibition_id: int, *, actor: str, verb: str, reason: str = ""
+) -> Exhibition:
+    actor = require_actor(actor)
+    allowed = {
+        "open": ("draft", "open"),
+        "close": ("open", "closed"),
+        "cancel": (None, "cancelled"),
+    }
+    source, target = allowed[verb]
+    with store.transaction():
+        show = get_exhibition(store, exhibition_id)
+        if verb == "cancel":
+            if show.status in ("closed", "cancelled"):
+                raise StateTransitionError(f"a {show.status} exhibition cannot cancel")
+            if not reason.strip():
+                raise ValidationError("cancelling an exhibition needs a reason")
+        elif show.status != source:
+            raise StateTransitionError(
+                f"a {show.status} exhibition cannot {verb}",
+                details={"exhibition_id": exhibition_id, "from": show.status},
+            )
+        if verb == "open":
+            conflicts = room_conflicts(
+                store,
+                room_resource_id=show.room_resource_id,
+                window=show.window,
+                exclude_exhibition_id=show.id,
+            )
+            if conflicts:
+                raise ConflictError(
+                    "room is already committed: " + ", ".join(conflicts),
+                    details={"exhibition_id": exhibition_id, "conflicts": conflicts},
+                )
+        store.execute(
+            "UPDATE exhibitions SET status = ?, cancel_reason = ?, updated_at = ? WHERE id = ?",
+            (target, reason.strip(), format_instant(now_utc()), exhibition_id),
+        )
+        store.audit(
+            actor=actor,
+            action=f"exhibition.{target}",
+            entity="exhibition",
+            entity_id=exhibition_id,
+            detail={"reason": reason.strip()},
+        )
+        return get_exhibition(store, exhibition_id)
