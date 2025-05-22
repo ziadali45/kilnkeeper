@@ -44,3 +44,32 @@ def test_exhibition_needs_a_room(memory_store: Store) -> None:
         _show(memory_store, wheel.id)
     with pytest.raises(ValidationError, match="commission"):
         _show(memory_store, _room(memory_store), commission_percent=101)
+
+
+def test_open_commits_room_and_close_releases(memory_store: Store) -> None:
+    from kilnkeeper.bookings import create_booking
+    from kilnkeeper.errors import ConflictError
+    from kilnkeeper.exhibitions import cancel_exhibition, close_exhibition, open_exhibition
+    from kilnkeeper.members import create_member
+
+    room_id = _room(memory_store)
+    show = _show(memory_store, room_id)
+    opened = open_exhibition(memory_store, show.id, actor=ACTOR)
+    assert opened.status == "open"
+    other = _show(memory_store, room_id, name="Clash")
+    with pytest.raises(ConflictError, match="already committed"):
+        open_exhibition(memory_store, other.id, actor=ACTOR)
+    member = create_member(memory_store, name="Ada", email="ada@example.org", actor=ACTOR)
+    with pytest.raises(ConflictError):
+        create_booking(
+            memory_store,
+            member_id=member.id,
+            resource_id=room_id,
+            window=Window(START + timedelta(hours=1), START + timedelta(hours=2)),
+            actor=ACTOR,
+            now=START - timedelta(days=1),
+        )
+    assert close_exhibition(memory_store, show.id, actor=ACTOR).status == "closed"
+    assert cancel_exhibition(memory_store, other.id, actor=ACTOR, reason="dropped").status == (
+        "cancelled"
+    )

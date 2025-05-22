@@ -159,7 +159,22 @@ def resource_commitments(
     spans = confirmed_spans(store, resource, window)
     spans += offered_hold_spans(store, resource, window, exclude_entry_id=exclude_entry_id)
     spans += session_spans(store, resource, window, exclude_session_id=exclude_session_id)
+    spans += exhibition_spans(store, resource, window)
     return spans
+
+
+def exhibition_spans(store: Store, resource: Resource, window: Window) -> list[Span]:
+    """An open exhibition holds its whole room for its window."""
+    if resource.kind != "room":
+        return []
+    end_bound, start_bound = _overlap_bounds(resource, window)
+    rows = store.all(
+        "SELECT starts_at, ends_at, ? AS quantity FROM exhibitions"
+        " WHERE room_resource_id = ? AND status = 'open'"
+        " AND starts_at < ? AND ? < ends_at ORDER BY starts_at, id",
+        (resource.capacity, resource.id, end_bound, start_bound),
+    )
+    return _spans(list(rows), resource, window, "exhibition")
 
 
 def capacity_peak(

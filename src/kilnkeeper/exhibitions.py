@@ -213,3 +213,15 @@ def _transition(
             detail={"reason": reason.strip()},
         )
         return get_exhibition(store, exhibition_id)
+
+
+def open_exhibition(store: Store, exhibition_id: int, *, actor: str) -> Exhibition:
+    return _transition(store, exhibition_id, actor=actor, verb="open")
+
+
+def close_exhibition(store: Store, exhibition_id: int, *, actor: str) -> Exhibition:
+    return _transition(store, exhibition_id, actor=actor, verb="close")
+
+
+def cancel_exhibition(store: Store, exhibition_id: int, *, actor: str, reason: str) -> Exhibition:
+    return _transition(store, exhibition_id, actor=actor, verb="cancel", reason=reason)
