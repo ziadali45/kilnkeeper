@@ -466,4 +466,31 @@ LATE_MIGRATIONS: tuple[tuple[str, ...], ...] = (
         "CREATE INDEX exhibitions_room_idx"
         " ON exhibitions (room_resource_id, status, starts_at, ends_at)",
     ),
+    # 47: exhibition entries and awards.
+    (
+        """
+        CREATE TABLE exhibition_entries (
+            id INTEGER PRIMARY KEY,
+            exhibition_id INTEGER NOT NULL REFERENCES exhibitions(id),
+            piece_id INTEGER NOT NULL REFERENCES pieces(id),
+            member_id INTEGER NOT NULL REFERENCES members(id),
+            asking_price_cents INTEGER NOT NULL CHECK (asking_price_cents > 0),
+            status TEXT NOT NULL DEFAULT 'entered'
+                CHECK (status IN ('entered', 'accepted', 'rejected',
+                    'withdrawn', 'sold', 'returned')),
+            fee_charge_id INTEGER REFERENCES charges(id),
+            award_label TEXT NOT NULL DEFAULT '',
+            award_rank INTEGER CHECK (award_rank IS NULL OR award_rank >= 1),
+            judge_name TEXT NOT NULL DEFAULT '',
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """,
+        "CREATE INDEX exhibition_entries_show_idx"
+        " ON exhibition_entries (exhibition_id, status, id)",
+        "CREATE UNIQUE INDEX exhibition_entries_live_piece_idx"
+        " ON exhibition_entries (piece_id)"
+        " WHERE status IN ('entered', 'accepted')",
+    ),
 )
