@@ -10,8 +10,12 @@ from __future__ import annotations
 import sqlite3
 from dataclasses import dataclass
 
+from kilnkeeper.errors import ConflictError, ValidationError, require_actor
+from kilnkeeper.exhibitions import get_exhibition
+from kilnkeeper.pieces import get_piece
 from kilnkeeper.query import ClauseBuilder, get_or_404, page_clause
 from kilnkeeper.store import Store
+from kilnkeeper.timewin import format_instant, now_utc
 
 STATUSES = ("entered", "accepted", "rejected", "withdrawn", "sold", "returned")
 SHOWABLE_STATES = ("glaze_fired", "ready", "picked_up")
@@ -80,3 +84,52 @@ def list_entries(
         [*builder.params, *page_params],
     )
     return [_from_row(row) for row in rows]
+
+
+def add_entry(
+    store: Store,
+    *,
+    exhibition_id: int,
+    piece_id: int,
+    asking_price_cents: int,
+    actor: str,
+) -> ExhibitionEntry:
+    actor = require_actor(actor)
+    if asking_price_cents <= 0:
+        raise ValidationError("asking price must be positive")
+    with store.transaction():
+        show = get_exhibition(store, exhibition_id)
+        if show.status not in ("draft", "open"):
+            raise ConflictError(f"a {show.status} exhibition takes no entries")
+        piece = get_piece(store, piece_id)
+        if piece.state not in SHOWABLE_STATES:
+            raise ConflictError(
+                f"piece {piece_id} is {piece.state}; only finished pieces can be entered",
+                details={"piece_id": piece_id, "state": piece.state},
+            )
+        live = store.one(
+            "SELECT id FROM exhibition_entries WHERE piece_id = ?"
+            " AND status IN ('entered', 'accepted')",
+            (piece_id,),
+        )
+        if live is not None:
+            raise ConflictError(
+                f"piece {piece_id} already has live entry {int(live['id'])}",
+                details={"piece_id": piece_id, "entry_id": int(live["id"])},
+            )
+        stamp = format_instant(now_utc())
+        cursor = store.execute(
+            "INSERT INTO exhibition_entries (exhibition_id, piece_id, member_id,"
+            " asking_price_cents, created_by, created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (exhibition_id, piece_id, piece.member_id, asking_price_cents, actor, stamp, stamp),
+        )
+        entry_id = int(cursor.lastrowid or 0)
+        store.audit(
+            actor=actor,
+            action="exhibition_entry.added",
+            entity="exhibition_entry",
+            entity_id=entry_id,
+            detail={"exhibition_id": exhibition_id, "piece_id": piece_id},
+        )
+        return get_entry(store, entry_id)
