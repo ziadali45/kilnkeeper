@@ -133,3 +133,44 @@ def add_entry(
             detail={"exhibition_id": exhibition_id, "piece_id": piece_id},
         )
         return get_entry(store, entry_id)
+
+
+def _set_entry_status(
+    store: Store, entry_id: int, *, actor: str, status: str, allowed: tuple[str, ...]
+) -> ExhibitionEntry:
+    from kilnkeeper.errors import StateTransitionError
+
+    actor = require_actor(actor)
+    with store.transaction():
+        entry = get_entry(store, entry_id)
+        if entry.status not in allowed:
+            raise StateTransitionError(
+                f"a {entry.status} entry cannot become {status}",
+                details={"entry_id": entry_id, "from": entry.status},
+            )
+        store.execute(
+            "UPDATE exhibition_entries SET status = ?, updated_at = ? WHERE id = ?",
+            (status, format_instant(now_utc()), entry_id),
+        )
+        store.audit(
+            actor=actor,
+            action=f"exhibition_entry.{status}",
+            entity="exhibition_entry",
+            entity_id=entry_id,
+            detail={"exhibition_id": entry.exhibition_id},
+        )
+        return get_entry(store, entry_id)
+
+
+def reject_entry(store: Store, entry_id: int, *, actor: str) -> ExhibitionEntry:
+    return _set_entry_status(store, entry_id, actor=actor, status="rejected", allowed=("entered",))
+
+
+def withdraw_entry(store: Store, entry_id: int, *, actor: str) -> ExhibitionEntry:
+    return _set_entry_status(
+        store, entry_id, actor=actor, status="withdrawn", allowed=("entered", "accepted")
+    )
+
+
+def return_entry(store: Store, entry_id: int, *, actor: str) -> ExhibitionEntry:
+    return _set_entry_status(store, entry_id, actor=actor, status="returned", allowed=("accepted",))
