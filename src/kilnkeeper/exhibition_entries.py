@@ -174,3 +174,47 @@ def withdraw_entry(store: Store, entry_id: int, *, actor: str) -> ExhibitionEntr
 
 def return_entry(store: Store, entry_id: int, *, actor: str) -> ExhibitionEntry:
     return _set_entry_status(store, entry_id, actor=actor, status="returned", allowed=("accepted",))
+
+
+def accept_entry(store: Store, entry_id: int, *, actor: str) -> ExhibitionEntry:
+    """Accept an entry and charge the show's entry fee once."""
+    from kilnkeeper.billing import create_charge
+    from kilnkeeper.errors import StateTransitionError
+
+    actor = require_actor(actor)
+    with store.transaction():
+        entry = get_entry(store, entry_id)
+        if entry.status != "entered":
+            raise StateTransitionError(
+                f"a {entry.status} entry cannot be accepted",
+                details={"entry_id": entry_id, "from": entry.status},
+            )
+        show = get_exhibition(store, entry.exhibition_id)
+        if show.status not in ("draft", "open"):
+            raise ConflictError(f"a {show.status} exhibition accepts no entries")
+        fee_charge_id = entry.fee_charge_id
+        if show.entry_fee_cents > 0:
+            charge = create_charge(
+                store,
+                member_id=entry.member_id,
+                kind="exhibition",
+                amount_cents=show.entry_fee_cents,
+                description=f"Entry fee for {show.name}",
+                actor=actor,
+                source_type="exhibition_entry",
+                source_id=entry_id,
+            )
+            fee_charge_id = charge.id
+        store.execute(
+            "UPDATE exhibition_entries SET status = 'accepted', fee_charge_id = ?,"
+            " updated_at = ? WHERE id = ?",
+            (fee_charge_id, format_instant(now_utc()), entry_id),
+        )
+        store.audit(
+            actor=actor,
+            action="exhibition_entry.accepted",
+            entity="exhibition_entry",
+            entity_id=entry_id,
+            detail={"exhibition_id": entry.exhibition_id, "fee_cents": show.entry_fee_cents},
+        )
+        return get_entry(store, entry_id)
