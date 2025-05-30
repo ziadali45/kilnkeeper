@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from kilnkeeper.errors import ValidationError
+from kilnkeeper.errors import ConflictError, ValidationError
 from kilnkeeper.exhibitions import create_exhibition, get_exhibition, list_exhibitions
 from kilnkeeper.resources import create_resource
 from kilnkeeper.store import Store
@@ -73,3 +73,71 @@ def test_open_commits_room_and_close_releases(memory_store: Store) -> None:
     assert cancel_exhibition(memory_store, other.id, actor=ACTOR, reason="dropped").status == (
         "cancelled"
     )
+
+
+def _piece(store: Store, member_id: int, state: str = "ready") -> int:
+    from kilnkeeper.pieces import create_piece
+
+    return create_piece(
+        store,
+        member_id=member_id,
+        title="Vase",
+        clay_body="stoneware",
+        weight_grams=800,
+        actor=ACTOR,
+        initial_state=state,
+    ).id
+
+
+def test_entry_accept_charges_fee_withdraw_refunds(memory_store: Store) -> None:
+    from kilnkeeper.billing import member_balance_cents
+    from kilnkeeper.exhibition_entries import accept_entry, add_entry, withdraw_entry
+    from kilnkeeper.members import create_member
+
+    member = create_member(memory_store, name="Ada", email="ada@example.org", actor=ACTOR)
+    show = _show(memory_store, _room(memory_store), entry_fee_cents=500)
+    entry = add_entry(
+        memory_store,
+        exhibition_id=show.id,
+        piece_id=_piece(memory_store, member.id),
+        asking_price_cents=9000,
+        actor=ACTOR,
+    )
+    assert member_balance_cents(memory_store, member.id) == 0
+    accepted = accept_entry(memory_store, entry.id, actor=ACTOR)
+    assert accepted.fee_charge_id is not None
+    assert member_balance_cents(memory_store, member.id) == 500
+    withdraw_entry(memory_store, entry.id, actor=ACTOR)
+    assert member_balance_cents(memory_store, member.id) == 0
+
+
+def test_entry_needs_finished_piece_and_one_live_entry(memory_store: Store) -> None:
+    from kilnkeeper.exhibition_entries import add_entry
+    from kilnkeeper.members import create_member
+
+    member = create_member(memory_store, name="Ada", email="ada@example.org", actor=ACTOR)
+    show = _show(memory_store, _room(memory_store))
+    with pytest.raises(ConflictError, match="finished"):
+        add_entry(
+            memory_store,
+            exhibition_id=show.id,
+            piece_id=_piece(memory_store, member.id, state="thrown"),
+            asking_price_cents=100,
+            actor=ACTOR,
+        )
+    piece_id = _piece(memory_store, member.id)
+    add_entry(
+        memory_store,
+        exhibition_id=show.id,
+        piece_id=piece_id,
+        asking_price_cents=100,
+        actor=ACTOR,
+    )
+    with pytest.raises(ConflictError, match="live entry"):
+        add_entry(
+            memory_store,
+            exhibition_id=show.id,
+            piece_id=piece_id,
+            asking_price_cents=100,
+            actor=ACTOR,
+        )

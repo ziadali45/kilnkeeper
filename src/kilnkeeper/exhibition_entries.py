@@ -167,9 +167,14 @@ def reject_entry(store: Store, entry_id: int, *, actor: str) -> ExhibitionEntry:
 
 
 def withdraw_entry(store: Store, entry_id: int, *, actor: str) -> ExhibitionEntry:
-    return _set_entry_status(
-        store, entry_id, actor=actor, status="withdrawn", allowed=("entered", "accepted")
-    )
+    with store.transaction():
+        entry = get_entry(store, entry_id)
+        withdrawn = _set_entry_status(
+            store, entry_id, actor=actor, status="withdrawn", allowed=("entered", "accepted")
+        )
+        if entry.status == "accepted":
+            refund_entry_fee(store, entry, actor=actor, reason="entry withdrawn")
+        return withdrawn
 
 
 def return_entry(store: Store, entry_id: int, *, actor: str) -> ExhibitionEntry:
@@ -218,3 +223,25 @@ def accept_entry(store: Store, entry_id: int, *, actor: str) -> ExhibitionEntry:
             detail={"exhibition_id": entry.exhibition_id, "fee_cents": show.entry_fee_cents},
         )
         return get_entry(store, entry_id)
+
+
+def refund_entry_fee(store: Store, entry: ExhibitionEntry, *, actor: str, reason: str) -> int:
+    """Credit back a charged entry fee; idempotent per entry."""
+    from kilnkeeper.billing import create_charge, get_charge
+
+    if entry.fee_charge_id is None:
+        return 0
+    charge = get_charge(store, entry.fee_charge_id)
+    if charge.is_voided:
+        return 0
+    create_charge(
+        store,
+        member_id=entry.member_id,
+        kind="adjustment",
+        amount_cents=-charge.amount_cents,
+        description=f"Entry fee refund: {reason}",
+        actor=actor,
+        source_type="exhibition_entry_refund",
+        source_id=entry.id,
+    )
+    return charge.amount_cents
