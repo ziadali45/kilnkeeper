@@ -245,3 +245,57 @@ def refund_entry_fee(store: Store, entry: ExhibitionEntry, *, actor: str, reason
         source_id=entry.id,
     )
     return charge.amount_cents
+
+
+def judge_entry(
+    store: Store,
+    entry_id: int,
+    *,
+    actor: str,
+    judge_name: str,
+    award_label: str,
+    award_rank: int | None = None,
+) -> ExhibitionEntry:
+    """Record an award on an accepted entry while the show is open."""
+    actor = require_actor(actor)
+    if not judge_name.strip() or not award_label.strip():
+        raise ValidationError("judging needs a judge name and an award label")
+    if award_rank is not None and award_rank < 1:
+        raise ValidationError("award rank must be at least 1")
+    with store.transaction():
+        entry = get_entry(store, entry_id)
+        if entry.status != "accepted":
+            raise ConflictError(f"a {entry.status} entry cannot be judged")
+        show = get_exhibition(store, entry.exhibition_id)
+        if show.status != "open":
+            raise ConflictError(f"judging needs an open exhibition, not {show.status}")
+        if award_rank is not None:
+            clash = store.one(
+                "SELECT id FROM exhibition_entries WHERE exhibition_id = ?"
+                " AND award_rank = ? AND id != ? AND status = 'accepted'",
+                (entry.exhibition_id, award_rank, entry_id),
+            )
+            if clash is not None:
+                raise ConflictError(
+                    f"rank {award_rank} already awarded to entry {int(clash['id'])}",
+                    details={"entry_id": int(clash["id"]), "award_rank": award_rank},
+                )
+        store.execute(
+            "UPDATE exhibition_entries SET judge_name = ?, award_label = ?,"
+            " award_rank = ?, updated_at = ? WHERE id = ?",
+            (
+                judge_name.strip(),
+                award_label.strip(),
+                award_rank,
+                format_instant(now_utc()),
+                entry_id,
+            ),
+        )
+        store.audit(
+            actor=actor,
+            action="exhibition_entry.judged",
+            entity="exhibition_entry",
+            entity_id=entry_id,
+            detail={"award_label": award_label.strip(), "award_rank": award_rank},
+        )
+        return get_entry(store, entry_id)
