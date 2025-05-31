@@ -528,4 +528,30 @@ LATE_MIGRATIONS: tuple[tuple[str, ...], ...] = (
         "CREATE INDEX charges_member_idx ON charges (member_id, created_at, id)",
         "CREATE INDEX charges_created_kind_idx ON charges (created_at, kind)",
     ),
+    # 49: exhibition sales with maker payout owed.
+    (
+        """
+        CREATE TABLE exhibition_sales (
+            id INTEGER PRIMARY KEY,
+            entry_id INTEGER NOT NULL UNIQUE REFERENCES exhibition_entries(id),
+            buyer_member_id INTEGER REFERENCES members(id),
+            price_cents INTEGER NOT NULL CHECK (price_cents > 0),
+            commission_cents INTEGER NOT NULL CHECK (commission_cents >= 0),
+            owed_cents INTEGER NOT NULL CHECK (owed_cents >= 0),
+            payment_method TEXT NOT NULL CHECK (payment_method IN
+                ('cash', 'card', 'transfer', 'other', 'on_account')),
+            charge_id INTEGER REFERENCES charges(id),
+            payout_status TEXT NOT NULL DEFAULT 'owed'
+                CHECK (payout_status IN ('owed', 'paid')),
+            paid_method TEXT CHECK (paid_method IN
+                ('cash', 'card', 'transfer', 'other')),
+            paid_reference TEXT NOT NULL DEFAULT '',
+            sold_by TEXT NOT NULL,
+            sold_at TEXT NOT NULL,
+            paid_at TEXT,
+            paid_by TEXT
+        )
+        """,
+        "CREATE INDEX exhibition_sales_payout_idx ON exhibition_sales (payout_status, id)",
+    ),
 )
