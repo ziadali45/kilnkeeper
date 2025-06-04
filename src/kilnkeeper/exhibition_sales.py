@@ -11,8 +11,16 @@ from __future__ import annotations
 import sqlite3
 from dataclasses import dataclass
 
+from kilnkeeper.billing import PAYMENT_METHODS, create_charge
+from kilnkeeper.errors import ConflictError, ValidationError, require_actor
+from kilnkeeper.exhibition_entries import get_entry
+from kilnkeeper.exhibitions import get_exhibition
+from kilnkeeper.members import get_member
+from kilnkeeper.money import apply_percent
+from kilnkeeper.pieces import transition_piece
 from kilnkeeper.query import get_or_404
 from kilnkeeper.store import Store
+from kilnkeeper.timewin import format_instant, now_utc
 
 
 @dataclass(frozen=True)
@@ -57,3 +65,69 @@ def _from_row(row: sqlite3.Row) -> ExhibitionSale:
 
 def get_sale(store: Store, sale_id: int) -> ExhibitionSale:
     return _from_row(get_or_404(store, "exhibition sale", sale_id))
+
+
+def sell_entry(
+    store: Store,
+    entry_id: int,
+    *,
+    actor: str,
+    payment_method: str = "cash",
+    buyer_member_id: int | None = None,
+    price_cents: int | None = None,
+) -> ExhibitionSale:
+    actor = require_actor(actor)
+    if payment_method not in (*PAYMENT_METHODS, "on_account"):
+        raise ValidationError(f"payment method must be one of {PAYMENT_METHODS} or on_account")
+    if payment_method == "on_account" and buyer_member_id is None:
+        raise ValidationError("an on-account exhibition sale needs a buyer member")
+    with store.transaction():
+        entry = get_entry(store, entry_id)
+        if entry.status != "accepted":
+            raise ConflictError(f"a {entry.status} entry cannot sell")
+        show = get_exhibition(store, entry.exhibition_id)
+        if show.status != "open":
+            raise ConflictError(f"sales need an open exhibition, not {show.status}")
+        price = entry.asking_price_cents if price_cents is None else price_cents
+        if price <= 0:
+            raise ValidationError("sale price must be positive")
+        if buyer_member_id is not None:
+            get_member(store, buyer_member_id)
+        commission = apply_percent(price, show.commission_percent)
+        owed = price - commission
+        stamp = format_instant(now_utc())
+        cursor = store.execute(
+            "INSERT INTO exhibition_sales (entry_id, buyer_member_id, price_cents,"
+            " commission_cents, owed_cents, payment_method, sold_by, sold_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (entry_id, buyer_member_id, price, commission, owed, payment_method, actor, stamp),
+        )
+        sale_id = int(cursor.lastrowid or 0)
+        if payment_method == "on_account":
+            assert buyer_member_id is not None
+            charge = create_charge(
+                store,
+                member_id=buyer_member_id,
+                kind="exhibition",
+                amount_cents=price,
+                description=f"Exhibition purchase from {show.name}",
+                actor=actor,
+                source_type="exhibition_sale",
+                source_id=sale_id,
+            )
+            store.execute(
+                "UPDATE exhibition_sales SET charge_id = ? WHERE id = ?", (charge.id, sale_id)
+            )
+        store.execute(
+            "UPDATE exhibition_entries SET status = 'sold', updated_at = ? WHERE id = ?",
+            (stamp, entry_id),
+        )
+        transition_piece(store, entry.piece_id, "sold", actor=actor, note=f"sold at {show.name}")
+        store.audit(
+            actor=actor,
+            action="exhibition_sale.completed",
+            entity="exhibition_sale",
+            entity_id=sale_id,
+            detail={"entry_id": entry_id, "price_cents": price, "owed_cents": owed},
+        )
+        return get_sale(store, sale_id)
