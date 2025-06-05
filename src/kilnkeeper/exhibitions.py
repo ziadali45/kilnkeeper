@@ -201,6 +201,18 @@ def _transition(
                     "room is already committed: " + ", ".join(conflicts),
                     details={"exhibition_id": exhibition_id, "conflicts": conflicts},
                 )
+        if verb == "cancel":
+            from kilnkeeper.exhibition_entries import list_entries, refund_entry_fee
+
+            for entry in list_entries(store, exhibition_id=exhibition_id, limit=1000):
+                if entry.status in ("entered", "accepted"):
+                    if entry.status == "accepted":
+                        refund_entry_fee(store, entry, actor=actor, reason="exhibition cancelled")
+                    store.execute(
+                        "UPDATE exhibition_entries SET status = 'withdrawn',"
+                        " updated_at = ? WHERE id = ?",
+                        (format_instant(now_utc()), entry.id),
+                    )
         store.execute(
             "UPDATE exhibitions SET status = ?, cancel_reason = ?, updated_at = ? WHERE id = ?",
             (target, reason.strip(), format_instant(now_utc()), exhibition_id),

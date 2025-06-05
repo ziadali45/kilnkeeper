@@ -122,7 +122,9 @@ def sell_entry(
             "UPDATE exhibition_entries SET status = 'sold', updated_at = ? WHERE id = ?",
             (stamp, entry_id),
         )
-        transition_piece(store, entry.piece_id, "sold", actor=actor, note=f"sold at {show.name}")
+        transition_piece(
+            store, entry.piece_id, "sold", actor=actor, note=f"sold at {show.name}", via_shop=True
+        )
         store.audit(
             actor=actor,
             action="exhibition_sale.completed",

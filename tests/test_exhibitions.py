@@ -141,3 +141,39 @@ def test_entry_needs_finished_piece_and_one_live_entry(memory_store: Store) -> N
             asking_price_cents=100,
             actor=ACTOR,
         )
+
+
+def test_judge_sell_and_pay_maker(memory_store: Store) -> None:
+    from kilnkeeper.exhibition_entries import accept_entry, add_entry, judge_entry
+    from kilnkeeper.exhibition_sales import pay_maker, sell_entry
+    from kilnkeeper.exhibitions import open_exhibition
+    from kilnkeeper.members import create_member
+    from kilnkeeper.pieces import get_piece
+
+    member = create_member(memory_store, name="Ada", email="ada@example.org", actor=ACTOR)
+    show = _show(memory_store, _room(memory_store), commission_percent=20)
+    piece_id = _piece(memory_store, member.id)
+    entry = add_entry(
+        memory_store,
+        exhibition_id=show.id,
+        piece_id=piece_id,
+        asking_price_cents=10000,
+        actor=ACTOR,
+    )
+    accept_entry(memory_store, entry.id, actor=ACTOR)
+    open_exhibition(memory_store, show.id, actor=ACTOR)
+    judged = judge_entry(
+        memory_store,
+        entry.id,
+        actor=ACTOR,
+        judge_name="Jo",
+        award_label="Best in Show",
+        award_rank=1,
+    )
+    assert judged.award_rank == 1
+    sale = sell_entry(memory_store, entry.id, actor=ACTOR, payment_method="card")
+    assert (sale.commission_cents, sale.owed_cents) == (2000, 8000)
+    assert get_piece(memory_store, piece_id).state == "sold"
+    assert pay_maker(memory_store, sale.id, actor=ACTOR).payout_status == "paid"
+    with pytest.raises(ConflictError, match="already paid"):
+        pay_maker(memory_store, sale.id, actor=ACTOR)
