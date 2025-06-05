@@ -79,6 +79,7 @@ _COLUMNS = frozenset(
         "maker_member_id",
         "room_resource_id",
         "exhibition_id",
+        "payout_status",
     }
 )
 

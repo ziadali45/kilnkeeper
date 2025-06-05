@@ -131,3 +131,42 @@ def sell_entry(
             detail={"entry_id": entry_id, "price_cents": price, "owed_cents": owed},
         )
         return get_sale(store, sale_id)
+
+
+def list_sales(
+    store: Store, *, payout_status: str | None = None, limit: int | None = None, offset: int = 0
+) -> list[ExhibitionSale]:
+    from kilnkeeper.query import ClauseBuilder, page_clause
+
+    builder = ClauseBuilder().choice("payout_status", payout_status, ("owed", "paid"))
+    page, page_params = page_clause(limit, offset)
+    rows = store.all(
+        f"SELECT * FROM exhibition_sales{builder.where()} ORDER BY id{page}",
+        [*builder.params, *page_params],
+    )
+    return [_from_row(row) for row in rows]
+
+
+def pay_maker(
+    store: Store, sale_id: int, *, actor: str, method: str = "cash", reference: str = ""
+) -> ExhibitionSale:
+    actor = require_actor(actor)
+    if method not in PAYMENT_METHODS:
+        raise ValidationError(f"payout method must be one of {PAYMENT_METHODS}")
+    with store.transaction():
+        sale = get_sale(store, sale_id)
+        if sale.payout_status == "paid":
+            raise ConflictError(f"exhibition sale {sale_id} maker already paid")
+        store.execute(
+            "UPDATE exhibition_sales SET payout_status = 'paid', paid_method = ?,"
+            " paid_reference = ?, paid_at = ?, paid_by = ? WHERE id = ?",
+            (method, reference.strip(), format_instant(now_utc()), actor, sale_id),
+        )
+        store.audit(
+            actor=actor,
+            action="exhibition_sale.maker_paid",
+            entity="exhibition_sale",
+            entity_id=sale_id,
+            detail={"owed_cents": sale.owed_cents, "method": method},
+        )
+        return get_sale(store, sale_id)
