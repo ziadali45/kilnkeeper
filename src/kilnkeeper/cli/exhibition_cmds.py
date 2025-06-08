@@ -56,7 +56,29 @@ def _register_shows(sub: SubParsers) -> HandlerMap:
     cancel.add_argument("--reason", required=True)
     add_actor(cancel)
 
+    entry_add = commands.add_parser("entry-add", help="enter a finished piece")
+    entry_add.add_argument("exhibition_id", type=int)
+    entry_add.add_argument("--piece", type=int, required=True)
+    entry_add.add_argument("--asking-price", required=True, help="e.g. 90.00")
+    add_actor(entry_add)
+
+    entry_list = commands.add_parser("entry-list", help="list entries")
+    entry_list.add_argument("exhibition_id", type=int)
+    entry_list.add_argument("--status")
+    add_page_args(entry_list)
+
+    for verb in ("entry-accept", "entry-reject", "entry-withdraw", "entry-return"):
+        parser = commands.add_parser(verb, help=f"{verb} an entry")
+        parser.add_argument("entry_id", type=int)
+        add_actor(parser)
+
     return {
+        ("exhibition", "entry-add"): _entry_add,
+        ("exhibition", "entry-list"): _entry_list,
+        ("exhibition", "entry-accept"): _entry_accept,
+        ("exhibition", "entry-reject"): _entry_reject,
+        ("exhibition", "entry-withdraw"): _entry_withdraw,
+        ("exhibition", "entry-return"): _entry_return,
         ("exhibition", "create"): _create,
         ("exhibition", "list"): _list,
         ("exhibition", "show"): _show,
@@ -107,3 +129,54 @@ def _cancel(store: Store, args: argparse.Namespace) -> object:
     return cancel_exhibition(
         store, args.exhibition_id, actor=args.actor, reason=args.reason
     ).to_dict()
+
+
+def _entry_add(store: Store, args: argparse.Namespace) -> object:
+    from kilnkeeper.exhibition_entries import add_entry
+
+    return add_entry(
+        store,
+        exhibition_id=args.exhibition_id,
+        piece_id=args.piece,
+        asking_price_cents=parse_cents(args.asking_price),
+        actor=args.actor,
+    ).to_dict()
+
+
+def _entry_list(store: Store, args: argparse.Namespace) -> object:
+    from kilnkeeper.exhibition_entries import list_entries
+
+    return [
+        entry.to_dict()
+        for entry in list_entries(
+            store,
+            exhibition_id=args.exhibition_id,
+            status=args.status,
+            limit=args.limit,
+            offset=args.offset,
+        )
+    ]
+
+
+def _entry_accept(store: Store, args: argparse.Namespace) -> object:
+    from kilnkeeper.exhibition_entries import accept_entry
+
+    return accept_entry(store, args.entry_id, actor=args.actor).to_dict()
+
+
+def _entry_reject(store: Store, args: argparse.Namespace) -> object:
+    from kilnkeeper.exhibition_entries import reject_entry
+
+    return reject_entry(store, args.entry_id, actor=args.actor).to_dict()
+
+
+def _entry_withdraw(store: Store, args: argparse.Namespace) -> object:
+    from kilnkeeper.exhibition_entries import withdraw_entry
+
+    return withdraw_entry(store, args.entry_id, actor=args.actor).to_dict()
+
+
+def _entry_return(store: Store, args: argparse.Namespace) -> object:
+    from kilnkeeper.exhibition_entries import return_entry
+
+    return return_entry(store, args.entry_id, actor=args.actor).to_dict()
