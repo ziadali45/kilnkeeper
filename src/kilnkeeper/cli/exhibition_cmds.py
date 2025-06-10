@@ -72,6 +72,30 @@ def _register_shows(sub: SubParsers) -> HandlerMap:
         parser.add_argument("entry_id", type=int)
         add_actor(parser)
 
+    judge = commands.add_parser("entry-judge", help="record an award")
+    judge.add_argument("entry_id", type=int)
+    judge.add_argument("--judge", required=True)
+    judge.add_argument("--award", required=True)
+    judge.add_argument("--rank", type=int)
+    add_actor(judge)
+
+    sell = commands.add_parser("entry-sell", help="sell an accepted entry")
+    sell.add_argument("entry_id", type=int)
+    sell.add_argument("--method", default="cash")
+    sell.add_argument("--buyer", type=int)
+    sell.add_argument("--price", help="override asking price, e.g. 85.00")
+    add_actor(sell)
+
+    sales = commands.add_parser("sales", help="list exhibition sales")
+    sales.add_argument("--payout-status", choices=("owed", "paid"))
+    add_page_args(sales)
+
+    pay = commands.add_parser("pay-maker", help="pay the maker for a sale")
+    pay.add_argument("sale_id", type=int)
+    pay.add_argument("--method", default="cash")
+    pay.add_argument("--reference", default="")
+    add_actor(pay)
+
     return {
         ("exhibition", "entry-add"): _entry_add,
         ("exhibition", "entry-list"): _entry_list,
@@ -79,6 +103,10 @@ def _register_shows(sub: SubParsers) -> HandlerMap:
         ("exhibition", "entry-reject"): _entry_reject,
         ("exhibition", "entry-withdraw"): _entry_withdraw,
         ("exhibition", "entry-return"): _entry_return,
+        ("exhibition", "entry-judge"): _entry_judge,
+        ("exhibition", "entry-sell"): _entry_sell,
+        ("exhibition", "sales"): _sales,
+        ("exhibition", "pay-maker"): _pay_maker,
         ("exhibition", "create"): _create,
         ("exhibition", "list"): _list,
         ("exhibition", "show"): _show,
@@ -180,3 +208,48 @@ def _entry_return(store: Store, args: argparse.Namespace) -> object:
     from kilnkeeper.exhibition_entries import return_entry
 
     return return_entry(store, args.entry_id, actor=args.actor).to_dict()
+
+
+def _entry_judge(store: Store, args: argparse.Namespace) -> object:
+    from kilnkeeper.exhibition_entries import judge_entry
+
+    return judge_entry(
+        store,
+        args.entry_id,
+        actor=args.actor,
+        judge_name=args.judge,
+        award_label=args.award,
+        award_rank=args.rank,
+    ).to_dict()
+
+
+def _entry_sell(store: Store, args: argparse.Namespace) -> object:
+    from kilnkeeper.exhibition_sales import sell_entry
+
+    return sell_entry(
+        store,
+        args.entry_id,
+        actor=args.actor,
+        payment_method=args.method,
+        buyer_member_id=args.buyer,
+        price_cents=parse_cents(args.price) if args.price else None,
+    ).to_dict()
+
+
+def _sales(store: Store, args: argparse.Namespace) -> object:
+    from kilnkeeper.exhibition_sales import list_sales
+
+    return [
+        sale.to_dict()
+        for sale in list_sales(
+            store, payout_status=args.payout_status, limit=args.limit, offset=args.offset
+        )
+    ]
+
+
+def _pay_maker(store: Store, args: argparse.Namespace) -> object:
+    from kilnkeeper.exhibition_sales import pay_maker
+
+    return pay_maker(
+        store, args.sale_id, actor=args.actor, method=args.method, reference=args.reference
+    ).to_dict()
