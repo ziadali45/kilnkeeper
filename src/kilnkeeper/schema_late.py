@@ -443,4 +443,115 @@ LATE_MIGRATIONS: tuple[tuple[str, ...], ...] = (
         "ALTER TABLE membership_periods ADD COLUMN promo_discount_cents INTEGER"
         " NOT NULL DEFAULT 0 CHECK (promo_discount_cents >= 0)",
     ),
+    # 46: exhibitions reserve a room window for a show.
+    (
+        """
+        CREATE TABLE exhibitions (
+            id INTEGER PRIMARY KEY,
+            name TEXT NOT NULL,
+            room_resource_id INTEGER NOT NULL REFERENCES resources(id),
+            starts_at TEXT NOT NULL,
+            ends_at TEXT NOT NULL CHECK (ends_at > starts_at),
+            entry_fee_cents INTEGER NOT NULL DEFAULT 0 CHECK (entry_fee_cents >= 0),
+            commission_percent INTEGER NOT NULL DEFAULT 0
+                CHECK (commission_percent BETWEEN 0 AND 100),
+            status TEXT NOT NULL DEFAULT 'draft'
+                CHECK (status IN ('draft', 'open', 'closed', 'cancelled')),
+            cancel_reason TEXT NOT NULL DEFAULT '',
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """,
+        "CREATE INDEX exhibitions_room_idx"
+        " ON exhibitions (room_resource_id, status, starts_at, ends_at)",
+    ),
+    # 47: exhibition entries and awards.
+    (
+        """
+        CREATE TABLE exhibition_entries (
+            id INTEGER PRIMARY KEY,
+            exhibition_id INTEGER NOT NULL REFERENCES exhibitions(id),
+            piece_id INTEGER NOT NULL REFERENCES pieces(id),
+            member_id INTEGER NOT NULL REFERENCES members(id),
+            asking_price_cents INTEGER NOT NULL CHECK (asking_price_cents > 0),
+            status TEXT NOT NULL DEFAULT 'entered'
+                CHECK (status IN ('entered', 'accepted', 'rejected',
+                    'withdrawn', 'sold', 'returned')),
+            fee_charge_id INTEGER REFERENCES charges(id),
+            award_label TEXT NOT NULL DEFAULT '',
+            award_rank INTEGER CHECK (award_rank IS NULL OR award_rank >= 1),
+            judge_name TEXT NOT NULL DEFAULT '',
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """,
+        "CREATE INDEX exhibition_entries_show_idx"
+        " ON exhibition_entries (exhibition_id, status, id)",
+        "CREATE UNIQUE INDEX exhibition_entries_live_piece_idx"
+        " ON exhibition_entries (piece_id)"
+        " WHERE status IN ('entered', 'accepted')",
+    ),
+    # 48: widen charge kinds for exhibition entry fees.
+    (
+        """
+        CREATE TABLE charges_new (
+            id INTEGER PRIMARY KEY,
+            member_id INTEGER NOT NULL REFERENCES members(id),
+            kind TEXT NOT NULL CHECK (kind IN (
+                'booking', 'cancellation', 'firing', 'manual', 'adjustment',
+                'membership', 'glaze', 'class', 'shop', 'commission', 'gift_card',
+                'exhibition'
+            )),
+            amount_cents INTEGER NOT NULL CHECK (amount_cents != 0),
+            description TEXT NOT NULL CHECK (length(trim(description)) > 0),
+            source_type TEXT,
+            source_id INTEGER,
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            voided_at TEXT,
+            voided_by TEXT,
+            void_reason TEXT,
+            CHECK ((source_type IS NULL) = (source_id IS NULL))
+        )
+        """,
+        "INSERT INTO charges_new (id, member_id, kind, amount_cents, description,"
+        " source_type, source_id, created_by, created_at, voided_at, voided_by,"
+        " void_reason) SELECT id, member_id, kind, amount_cents, description,"
+        " source_type, source_id, created_by, created_at, voided_at, voided_by,"
+        " void_reason FROM charges",
+        "DROP TABLE charges",
+        "ALTER TABLE charges_new RENAME TO charges",
+        "CREATE UNIQUE INDEX charges_source_idx ON charges (source_type, source_id, kind)"
+        " WHERE source_type IS NOT NULL",
+        "CREATE INDEX charges_member_idx ON charges (member_id, created_at, id)",
+        "CREATE INDEX charges_created_kind_idx ON charges (created_at, kind)",
+    ),
+    # 49: exhibition sales with maker payout owed.
+    (
+        """
+        CREATE TABLE exhibition_sales (
+            id INTEGER PRIMARY KEY,
+            entry_id INTEGER NOT NULL UNIQUE REFERENCES exhibition_entries(id),
+            buyer_member_id INTEGER REFERENCES members(id),
+            price_cents INTEGER NOT NULL CHECK (price_cents > 0),
+            commission_cents INTEGER NOT NULL CHECK (commission_cents >= 0),
+            owed_cents INTEGER NOT NULL CHECK (owed_cents >= 0),
+            payment_method TEXT NOT NULL CHECK (payment_method IN
+                ('cash', 'card', 'transfer', 'other', 'on_account')),
+            charge_id INTEGER REFERENCES charges(id),
+            payout_status TEXT NOT NULL DEFAULT 'owed'
+                CHECK (payout_status IN ('owed', 'paid')),
+            paid_method TEXT CHECK (paid_method IN
+                ('cash', 'card', 'transfer', 'other')),
+            paid_reference TEXT NOT NULL DEFAULT '',
+            sold_by TEXT NOT NULL,
+            sold_at TEXT NOT NULL,
+            paid_at TEXT,
+            paid_by TEXT
+        )
+        """,
+        "CREATE INDEX exhibition_sales_payout_idx ON exhibition_sales (payout_status, id)",
+    ),
 )

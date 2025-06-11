@@ -399,6 +399,34 @@ def _gift_promos(store: Store, moment: str) -> list[Check]:
     ]
 
 
+def _exhibitions(store: Store, moment: str) -> list[Check]:
+    stale_open = _count(
+        store,
+        "SELECT COUNT(*) FROM exhibitions WHERE status = 'open' AND ends_at <= ?",
+        (moment,),
+    )
+    unpaid = _count(
+        store,
+        "SELECT COUNT(*) FROM exhibition_sales WHERE payout_status = 'owed'",
+    )
+    return [
+        Check(
+            "stale_exhibitions",
+            "warn" if stale_open else "ok",
+            f"open exhibitions past their window: {stale_open}; close them"
+            if stale_open
+            else "no stale open exhibitions",
+        ),
+        Check(
+            "exhibition_payouts",
+            "warn" if unpaid else "ok",
+            f"exhibition sales with maker unpaid: {unpaid}"
+            if unpaid
+            else "exhibition makers paid up",
+        ),
+    ]
+
+
 def run_doctor(
     store: Store, *, stale_days: int = 30, now: datetime | None = None
 ) -> dict[str, object]:
@@ -428,6 +456,7 @@ def run_doctor(
             format_instant(moment - timedelta(days=stale_days)),
         ),
         *_gift_promos(store, format_instant(moment)),
+        *_exhibitions(store, format_instant(moment)),
     ]
     failed = sum(1 for check in checks if check.status == "fail")
     warned = sum(1 for check in checks if check.status == "warn")

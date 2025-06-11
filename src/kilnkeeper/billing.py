@@ -43,6 +43,7 @@ CHARGE_KINDS = (
     "shop",
     "commission",
     "gift_card",
+    "exhibition",
 )
 PAYMENT_METHODS = ("cash", "card", "transfer", "other")
 ALL_PAYMENT_METHODS = (*PAYMENT_METHODS, "gift_card")

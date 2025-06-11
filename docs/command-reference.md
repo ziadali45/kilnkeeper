@@ -487,6 +487,7 @@ Percentages are one-decimal; a zero denominator renders `null`
 - `report reorder` — materials at/below their reorder threshold,
   shortfall net of stock already on order, with the cheapest
   current quote as suggested source.
+- `report exhibitions` — entries, sales, commission, fees.
 - `report commissions` — open commission pipeline with overdue
   flags, balances due and unpaid refunds.
 - `report gift-cards [--expiring-days N]` — outstanding liability,
@@ -763,3 +764,28 @@ Percentages are one-decimal; a zero denominator renders `null`
   `promo pause|resume|retire ID --actor ACTOR`.
 - `promo check [--code CODE ...] [--scope S] --subtotal AMOUNT` —
   read-only quote; consumes no usage and reserves nothing.
+
+## `exhibition`
+
+- `exhibition create --name TEXT --room ID --starts ISO --ends ISO
+  [--entry-fee AMOUNT] [--commission-percent N] --actor ACTOR` — a
+  draft show; opening commits the room window against bookings,
+  class sessions and other open shows.
+- `exhibition list [--status S] [--room ID]`, `exhibition show ID`.
+- `exhibition open|close ID --actor ACTOR`,
+  `exhibition cancel ID --reason TEXT --actor ACTOR` — cancelling
+  withdraws live entries and refunds accepted entry fees.
+- `exhibition entry-add ID --piece ID --asking-price AMOUNT
+  --actor ACTOR` — enter a finished piece (one live entry per piece).
+- `exhibition entry-list ID [--status S]`.
+- `exhibition entry-accept|entry-reject|entry-withdraw|entry-return
+  ENTRY_ID --actor ACTOR` — acceptance charges the entry fee;
+  withdrawing an accepted entry refunds it.
+- `exhibition entry-judge ENTRY_ID --judge NAME --award TEXT
+  [--rank N] --actor ACTOR` — awards while the show is open.
+- `exhibition entry-sell ENTRY_ID [--method M] [--buyer ID]
+  [--price AMOUNT] --actor ACTOR` — sell off the wall; the studio
+  keeps its commission and owes the maker the rest.
+- `exhibition sales [--payout-status owed|paid]`,
+  `exhibition pay-maker SALE_ID [--method M] [--reference TEXT]
+  --actor ACTOR`.

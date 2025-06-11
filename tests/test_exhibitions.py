@@ -1,0 +1,179 @@
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from kilnkeeper.errors import ConflictError, ValidationError
+from kilnkeeper.exhibitions import create_exhibition, get_exhibition, list_exhibitions
+from kilnkeeper.resources import create_resource
+from kilnkeeper.store import Store
+from kilnkeeper.timewin import Window
+
+ACTOR = "desk"
+START = datetime(2027, 5, 1, 10, tzinfo=UTC)
+
+
+def _room(store: Store) -> int:
+    return create_resource(store, kind="room", name="Gallery", actor=ACTOR).id
+
+
+def _show(store: Store, room_id: int, **overrides: object):  # type: ignore[no-untyped-def]
+    kwargs: dict[str, object] = {
+        "name": "Spring Show",
+        "room_resource_id": room_id,
+        "window": Window(START, START + timedelta(days=3)),
+        "actor": ACTOR,
+    }
+    kwargs.update(overrides)
+    return create_exhibition(store, **kwargs)  # type: ignore[arg-type]
+
+
+def test_create_draft_exhibition(memory_store: Store) -> None:
+    room_id = _room(memory_store)
+    show = _show(memory_store, room_id, entry_fee_cents=500, commission_percent=20)
+    assert show.status == "draft"
+    assert get_exhibition(memory_store, show.id).entry_fee_cents == 500
+    assert [item.id for item in list_exhibitions(memory_store)] == [show.id]
+    assert list_exhibitions(memory_store, status="open") == []
+
+
+def test_exhibition_needs_a_room(memory_store: Store) -> None:
+    wheel = create_resource(memory_store, kind="wheel", name="Wheel 1", actor=ACTOR)
+    with pytest.raises(ValidationError, match="not a room"):
+        _show(memory_store, wheel.id)
+    with pytest.raises(ValidationError, match="commission"):
+        _show(memory_store, _room(memory_store), commission_percent=101)
+
+
+def test_open_commits_room_and_close_releases(memory_store: Store) -> None:
+    from kilnkeeper.bookings import create_booking
+    from kilnkeeper.errors import ConflictError
+    from kilnkeeper.exhibitions import cancel_exhibition, close_exhibition, open_exhibition
+    from kilnkeeper.members import create_member
+
+    room_id = _room(memory_store)
+    show = _show(memory_store, room_id)
+    opened = open_exhibition(memory_store, show.id, actor=ACTOR)
+    assert opened.status == "open"
+    other = _show(memory_store, room_id, name="Clash")
+    with pytest.raises(ConflictError, match="already committed"):
+        open_exhibition(memory_store, other.id, actor=ACTOR)
+    member = create_member(memory_store, name="Ada", email="ada@example.org", actor=ACTOR)
+    with pytest.raises(ConflictError):
+        create_booking(
+            memory_store,
+            member_id=member.id,
+            resource_id=room_id,
+            window=Window(START + timedelta(hours=1), START + timedelta(hours=2)),
+            actor=ACTOR,
+            now=START - timedelta(days=1),
+        )
+    assert close_exhibition(memory_store, show.id, actor=ACTOR).status == "closed"
+    assert cancel_exhibition(memory_store, other.id, actor=ACTOR, reason="dropped").status == (
+        "cancelled"
+    )
+
+
+def _piece(store: Store, member_id: int, state: str = "ready") -> int:
+    from kilnkeeper.pieces import create_piece
+
+    return create_piece(
+        store,
+        member_id=member_id,
+        title="Vase",
+        clay_body="stoneware",
+        weight_grams=800,
+        actor=ACTOR,
+        initial_state=state,
+    ).id
+
+
+def test_entry_accept_charges_fee_withdraw_refunds(memory_store: Store) -> None:
+    from kilnkeeper.billing import member_balance_cents
+    from kilnkeeper.exhibition_entries import accept_entry, add_entry, withdraw_entry
+    from kilnkeeper.members import create_member
+
+    member = create_member(memory_store, name="Ada", email="ada@example.org", actor=ACTOR)
+    show = _show(memory_store, _room(memory_store), entry_fee_cents=500)
+    entry = add_entry(
+        memory_store,
+        exhibition_id=show.id,
+        piece_id=_piece(memory_store, member.id),
+        asking_price_cents=9000,
+        actor=ACTOR,
+    )
+    assert member_balance_cents(memory_store, member.id) == 0
+    accepted = accept_entry(memory_store, entry.id, actor=ACTOR)
+    assert accepted.fee_charge_id is not None
+    assert member_balance_cents(memory_store, member.id) == 500
+    withdraw_entry(memory_store, entry.id, actor=ACTOR)
+    assert member_balance_cents(memory_store, member.id) == 0
+
+
+def test_entry_needs_finished_piece_and_one_live_entry(memory_store: Store) -> None:
+    from kilnkeeper.exhibition_entries import add_entry
+    from kilnkeeper.members import create_member
+
+    member = create_member(memory_store, name="Ada", email="ada@example.org", actor=ACTOR)
+    show = _show(memory_store, _room(memory_store))
+    with pytest.raises(ConflictError, match="finished"):
+        add_entry(
+            memory_store,
+            exhibition_id=show.id,
+            piece_id=_piece(memory_store, member.id, state="thrown"),
+            asking_price_cents=100,
+            actor=ACTOR,
+        )
+    piece_id = _piece(memory_store, member.id)
+    add_entry(
+        memory_store,
+        exhibition_id=show.id,
+        piece_id=piece_id,
+        asking_price_cents=100,
+        actor=ACTOR,
+    )
+    with pytest.raises(ConflictError, match="live entry"):
+        add_entry(
+            memory_store,
+            exhibition_id=show.id,
+            piece_id=piece_id,
+            asking_price_cents=100,
+            actor=ACTOR,
+        )
+
+
+def test_judge_sell_and_pay_maker(memory_store: Store) -> None:
+    from kilnkeeper.exhibition_entries import accept_entry, add_entry, judge_entry
+    from kilnkeeper.exhibition_sales import pay_maker, sell_entry
+    from kilnkeeper.exhibitions import open_exhibition
+    from kilnkeeper.members import create_member
+    from kilnkeeper.pieces import get_piece
+
+    member = create_member(memory_store, name="Ada", email="ada@example.org", actor=ACTOR)
+    show = _show(memory_store, _room(memory_store), commission_percent=20)
+    piece_id = _piece(memory_store, member.id)
+    entry = add_entry(
+        memory_store,
+        exhibition_id=show.id,
+        piece_id=piece_id,
+        asking_price_cents=10000,
+        actor=ACTOR,
+    )
+    accept_entry(memory_store, entry.id, actor=ACTOR)
+    open_exhibition(memory_store, show.id, actor=ACTOR)
+    judged = judge_entry(
+        memory_store,
+        entry.id,
+        actor=ACTOR,
+        judge_name="Jo",
+        award_label="Best in Show",
+        award_rank=1,
+    )
+    assert judged.award_rank == 1
+    sale = sell_entry(memory_store, entry.id, actor=ACTOR, payment_method="card")
+    assert (sale.commission_cents, sale.owed_cents) == (2000, 8000)
+    assert get_piece(memory_store, piece_id).state == "sold"
+    assert pay_maker(memory_store, sale.id, actor=ACTOR).payout_status == "paid"
+    with pytest.raises(ConflictError, match="already paid"):
+        pay_maker(memory_store, sale.id, actor=ACTOR)
