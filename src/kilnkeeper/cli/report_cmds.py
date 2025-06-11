@@ -6,6 +6,7 @@ import argparse
 
 from kilnkeeper.cli.common import HandlerMap, SubParsers
 from kilnkeeper.reports.commissions import commissions_report
+from kilnkeeper.reports.exhibitions import exhibitions_report
 from kilnkeeper.reports.gift_promo import gift_cards_report, promo_report
 from kilnkeeper.reports.kilns import kilns_report
 from kilnkeeper.reports.members import members_report
@@ -66,6 +67,7 @@ def register(sub: SubParsers) -> HandlerMap:
     gift = commands.add_parser("gift-cards", help="gift liability and expiry horizon")
     gift.add_argument("--expiring-days", type=int, default=30)
     commands.add_parser("promos", help="promotion performance from snapshots")
+    commands.add_parser("exhibitions", help="exhibition entries, sales and commission")
 
     return {
         ("report", "utilisation"): _utilisation,
@@ -79,6 +81,7 @@ def register(sub: SubParsers) -> HandlerMap:
         ("report", "commissions"): _commissions,
         ("report", "gift-cards"): _gift_cards,
         ("report", "promos"): _promos,
+        ("report", "exhibitions"): _exhibitions,
     }
 
 
@@ -146,3 +149,7 @@ def _gift_cards(store: Store, args: argparse.Namespace) -> object:
 
 def _promos(store: Store, args: argparse.Namespace) -> object:
     return promo_report(store)
+
+
+def _exhibitions(store: Store, args: argparse.Namespace) -> object:
+    return exhibitions_report(store)
