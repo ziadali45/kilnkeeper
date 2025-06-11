@@ -6,6 +6,15 @@ source of truth and packaging reads it from there.
 
 ## Unreleased
 
+## 0.20.0 — 2026-12-27
+
+- Exhibitions: a show reserves a room window against bookings,
+  class sessions and other open shows; finished pieces are entered
+  (one live entry per piece), accepted with an entry-fee charge,
+  judged with ranked awards, and sold off the wall with the studio
+  commission split and maker payout owed. Cancelling refunds fees.
+  Exhibition summary report and doctor checks included.
+
 ## 0.19.2 — 2026-12-27
 
 - Gift/promo audit fixes: reversals route to the replacement-chain
