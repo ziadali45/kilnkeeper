@@ -554,4 +554,42 @@ LATE_MIGRATIONS: tuple[tuple[str, ...], ...] = (
         """,
         "CREATE INDEX exhibition_sales_payout_idx ON exhibition_sales (payout_status, id)",
     ),
+    # 50: staff and their shifts.
+    (
+        """
+        CREATE TABLE staff (
+            id INTEGER PRIMARY KEY,
+            name TEXT NOT NULL,
+            member_id INTEGER REFERENCES members(id),
+            role TEXT NOT NULL CHECK (role IN
+                ('desk', 'technician', 'instructor', 'manager')),
+            hourly_rate_cents INTEGER NOT NULL CHECK (hourly_rate_cents >= 0),
+            status TEXT NOT NULL DEFAULT 'active'
+                CHECK (status IN ('active', 'inactive')),
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """,
+        """
+        CREATE TABLE staff_shifts (
+            id INTEGER PRIMARY KEY,
+            staff_id INTEGER NOT NULL REFERENCES staff(id),
+            role TEXT NOT NULL CHECK (role IN
+                ('desk', 'technician', 'instructor', 'manager')),
+            starts_at TEXT NOT NULL,
+            ends_at TEXT NOT NULL CHECK (ends_at > starts_at),
+            status TEXT NOT NULL DEFAULT 'scheduled'
+                CHECK (status IN ('scheduled', 'completed', 'cancelled', 'no_show')),
+            hourly_rate_cents INTEGER NOT NULL CHECK (hourly_rate_cents >= 0),
+            notes TEXT NOT NULL DEFAULT '',
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """,
+        "CREATE INDEX staff_shifts_staff_idx"
+        " ON staff_shifts (staff_id, status, starts_at, ends_at)",
+        "CREATE INDEX staff_shifts_window_idx ON staff_shifts (status, starts_at, ends_at)",
+    ),
 )
