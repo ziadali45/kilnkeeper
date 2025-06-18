@@ -45,3 +45,23 @@ def _from_row(row: sqlite3.Row) -> StaffMember:
 
 def get_staff(store: Store, staff_id: int) -> StaffMember:
     return _from_row(get_or_404(store, "staff", staff_id))
+
+
+def list_staff(
+    store: Store,
+    *,
+    status: str | None = None,
+    role: str | None = None,
+    limit: int | None = None,
+    offset: int = 0,
+) -> list[StaffMember]:
+    from kilnkeeper.query import ClauseBuilder, page_clause
+
+    builder = ClauseBuilder().choice("status", status, STATUSES).choice("role", role, ROLES)
+    page, page_params = page_clause(limit, offset)
+    rows = store.all(
+        f"SELECT * FROM staff{builder.where()} ORDER BY name, id{page}",
+        [*builder.params, *page_params],
+    )
+    return [_from_row(row) for row in rows]
+
