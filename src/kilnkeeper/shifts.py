@@ -65,3 +65,26 @@ def _from_row(row: sqlite3.Row) -> Shift:
 
 def get_shift(store: Store, shift_id: int) -> Shift:
     return _from_row(get_or_404(store, "staff shift", shift_id))
+
+
+def list_shifts(
+    store: Store,
+    *,
+    staff_id: int | None = None,
+    status: str | None = None,
+    role: str | None = None,
+    limit: int | None = None,
+    offset: int = 0,
+) -> list[Shift]:
+    from kilnkeeper.query import ClauseBuilder, page_clause
+    from kilnkeeper.staff import ROLES
+
+    builder = ClauseBuilder().choice("status", status, STATUSES)
+    builder.choice("role", role, ROLES).eq("staff_id", staff_id)
+    page, page_params = page_clause(limit, offset)
+    rows = store.all(
+        f"SELECT * FROM staff_shifts{builder.where()} ORDER BY starts_at, id{page}",
+        [*builder.params, *page_params],
+    )
+    return [_from_row(row) for row in rows]
+
