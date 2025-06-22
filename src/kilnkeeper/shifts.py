@@ -88,3 +88,62 @@ def list_shifts(
     )
     return [_from_row(row) for row in rows]
 
+
+def schedule_shift(
+    store: Store,
+    *,
+    staff_id: int,
+    window: Window,
+    actor: str,
+    role: str | None = None,
+    notes: str = "",
+) -> Shift:
+    from kilnkeeper.errors import ConflictError, ValidationError, require_actor
+    from kilnkeeper.staff import ROLES, get_staff
+    from kilnkeeper.timewin import now_utc
+
+    actor = require_actor(actor)
+    with store.transaction():
+        member = get_staff(store, staff_id)
+        if member.status != "active":
+            raise ConflictError(f"staff {staff_id} is {member.status} and cannot be scheduled")
+        shift_role = role or member.role
+        if shift_role not in ROLES:
+            raise ValidationError(f"role must be one of {ROLES}, got {shift_role!r}")
+        clash = store.one(
+            "SELECT id FROM staff_shifts WHERE staff_id = ?"
+            " AND status IN ('scheduled', 'completed')"
+            " AND starts_at < ? AND ? < ends_at ORDER BY id LIMIT 1",
+            (staff_id, format_instant(window.end), format_instant(window.start)),
+        )
+        if clash is not None:
+            raise ConflictError(
+                f"staff {staff_id} already has shift {int(clash['id'])} in that window",
+                details={"staff_id": staff_id, "shift_id": int(clash["id"])},
+            )
+        stamp = format_instant(now_utc())
+        cursor = store.execute(
+            "INSERT INTO staff_shifts (staff_id, role, starts_at, ends_at,"
+            " hourly_rate_cents, notes, created_by, created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                staff_id,
+                shift_role,
+                format_instant(window.start),
+                format_instant(window.end),
+                member.hourly_rate_cents,
+                notes.strip(),
+                actor,
+                stamp,
+                stamp,
+            ),
+        )
+        shift_id = int(cursor.lastrowid or 0)
+        store.audit(
+            actor=actor,
+            action="staff_shift.scheduled",
+            entity="staff_shift",
+            entity_id=shift_id,
+            detail={"staff_id": staff_id, "role": shift_role},
+        )
+        return get_shift(store, shift_id)
