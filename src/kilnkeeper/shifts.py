@@ -147,3 +147,41 @@ def schedule_shift(
             detail={"staff_id": staff_id, "role": shift_role},
         )
         return get_shift(store, shift_id)
+
+
+def _set_shift_status(store: Store, shift_id: int, *, actor: str, status: str) -> Shift:
+    from kilnkeeper.errors import StateTransitionError, require_actor
+    from kilnkeeper.timewin import now_utc
+
+    actor = require_actor(actor)
+    with store.transaction():
+        shift = get_shift(store, shift_id)
+        if shift.status != "scheduled":
+            raise StateTransitionError(
+                f"a {shift.status} shift cannot become {status}",
+                details={"shift_id": shift_id, "from": shift.status},
+            )
+        store.execute(
+            "UPDATE staff_shifts SET status = ?, updated_at = ? WHERE id = ?",
+            (status, format_instant(now_utc()), shift_id),
+        )
+        store.audit(
+            actor=actor,
+            action=f"staff_shift.{status}",
+            entity="staff_shift",
+            entity_id=shift_id,
+            detail={"staff_id": shift.staff_id},
+        )
+        return get_shift(store, shift_id)
+
+
+def complete_shift(store: Store, shift_id: int, *, actor: str) -> Shift:
+    return _set_shift_status(store, shift_id, actor=actor, status="completed")
+
+
+def cancel_shift(store: Store, shift_id: int, *, actor: str) -> Shift:
+    return _set_shift_status(store, shift_id, actor=actor, status="cancelled")
+
+
+def no_show_shift(store: Store, shift_id: int, *, actor: str) -> Shift:
+    return _set_shift_status(store, shift_id, actor=actor, status="no_show")
