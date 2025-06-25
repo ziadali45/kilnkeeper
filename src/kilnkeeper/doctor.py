@@ -427,6 +427,19 @@ def _exhibitions(store: Store, moment: str) -> list[Check]:
     ]
 
 
+def _kiln_duty(store: Store, moment: datetime) -> Check:
+    from kilnkeeper.shift_coverage import uncovered_loads
+
+    gaps = uncovered_loads(store, now=moment, days=7)
+    return Check(
+        "kiln_duty_coverage",
+        "warn" if gaps else "ok",
+        f"kiln loads without technician cover in 7 days: {len(gaps)}"
+        if gaps
+        else "kiln loads have technician cover",
+    )
+
+
 def run_doctor(
     store: Store, *, stale_days: int = 30, now: datetime | None = None
 ) -> dict[str, object]:
@@ -457,6 +470,7 @@ def run_doctor(
         ),
         *_gift_promos(store, format_instant(moment)),
         *_exhibitions(store, format_instant(moment)),
+        _kiln_duty(store, moment),
     ]
     failed = sum(1 for check in checks if check.status == "fail")
     warned = sum(1 for check in checks if check.status == "warn")
