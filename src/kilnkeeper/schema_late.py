@@ -592,4 +592,24 @@ LATE_MIGRATIONS: tuple[tuple[str, ...], ...] = (
         " ON staff_shifts (staff_id, status, starts_at, ends_at)",
         "CREATE INDEX staff_shifts_window_idx ON staff_shifts (status, starts_at, ends_at)",
     ),
+    # 51: timesheet payments, one row per paid shift.
+    (
+        """
+        CREATE TABLE shift_payments (
+            id INTEGER PRIMARY KEY,
+            shift_id INTEGER NOT NULL UNIQUE REFERENCES staff_shifts(id),
+            staff_id INTEGER NOT NULL REFERENCES staff(id),
+            amount_cents INTEGER NOT NULL CHECK (amount_cents >= 0),
+            method TEXT NOT NULL CHECK (method IN
+                ('cash', 'card', 'transfer', 'other')),
+            reference TEXT NOT NULL DEFAULT '',
+            paid_by TEXT NOT NULL,
+            paid_at TEXT NOT NULL,
+            voided_at TEXT,
+            voided_by TEXT,
+            void_reason TEXT NOT NULL DEFAULT ''
+        )
+        """,
+        "CREATE INDEX shift_payments_staff_idx ON shift_payments (staff_id, paid_at)",
+    ),
 )
