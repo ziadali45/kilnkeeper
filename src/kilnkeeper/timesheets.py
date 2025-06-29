@@ -139,3 +139,49 @@ def pay_shift(
         row = store.one("SELECT * FROM shift_payments WHERE id = ?", (payment_id,))
         assert row is not None
         return _payment_from_row(row)
+
+
+def pay_timesheet(
+    store: Store,
+    staff_id: int,
+    *,
+    actor: str,
+    method: str = "transfer",
+    reference: str = "",
+) -> list[ShiftPayment]:
+    """Pay every unpaid completed shift for one person atomically."""
+    actor = require_actor(actor)
+    with store.transaction():
+        sheet = timesheet(store, staff_id)
+        unpaid = sheet["unpaid_shift_ids"]
+        assert isinstance(unpaid, list)
+        return [
+            pay_shift(store, int(str(shift_id)), actor=actor, method=method, reference=reference)
+            for shift_id in unpaid
+        ]
+
+
+def void_shift_payment(store: Store, payment_id: int, *, actor: str, reason: str) -> ShiftPayment:
+    actor = require_actor(actor)
+    if not reason.strip():
+        raise ValidationError("voiding a shift payment needs a reason")
+    with store.transaction():
+        row = store.one("SELECT * FROM shift_payments WHERE id = ?", (payment_id,))
+        if row is None:
+            raise ValidationError(f"no shift payment with id {payment_id}")
+        if row["voided_at"] is not None:
+            raise ConflictError(f"shift payment {payment_id} already voided")
+        store.execute(
+            "UPDATE shift_payments SET voided_at = ?, voided_by = ?, void_reason = ? WHERE id = ?",
+            (format_instant(now_utc()), actor, reason.strip(), payment_id),
+        )
+        store.audit(
+            actor=actor,
+            action="staff_shift.payment_voided",
+            entity="staff_shift",
+            entity_id=int(row["shift_id"]),
+            detail={"payment_id": payment_id, "reason": reason.strip()},
+        )
+        updated = store.one("SELECT * FROM shift_payments WHERE id = ?", (payment_id,))
+        assert updated is not None
+        return _payment_from_row(updated)
