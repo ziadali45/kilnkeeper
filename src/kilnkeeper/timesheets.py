@@ -6,8 +6,12 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import datetime
 
+from kilnkeeper.billing import PAYMENT_METHODS
+from kilnkeeper.errors import ConflictError, ValidationError, require_actor
+from kilnkeeper.shifts import get_shift
 from kilnkeeper.staff import get_staff
 from kilnkeeper.store import Store
+from kilnkeeper.timewin import format_instant, now_utc
 
 
 @dataclass(frozen=True)
@@ -84,3 +88,54 @@ def timesheet(
         "unpaid_cents": sum(int(str(row["pay_cents"])) for row in unpaid),
         "unpaid_shift_ids": [int(str(row["id"])) for row in unpaid],
     }
+
+
+def pay_shift(
+    store: Store,
+    shift_id: int,
+    *,
+    actor: str,
+    method: str = "transfer",
+    reference: str = "",
+) -> ShiftPayment:
+    """Pay one completed shift; a second payment is refused, not doubled."""
+    actor = require_actor(actor)
+    if method not in PAYMENT_METHODS:
+        raise ValidationError(f"method must be one of {PAYMENT_METHODS}")
+    with store.transaction():
+        shift = get_shift(store, shift_id)
+        if shift.status != "completed":
+            raise ConflictError(f"a {shift.status} shift cannot be paid")
+        prior = store.one(
+            "SELECT * FROM shift_payments WHERE shift_id = ? AND voided_at IS NULL",
+            (shift_id,),
+        )
+        if prior is not None:
+            raise ConflictError(
+                f"shift {shift_id} already paid",
+                details={"shift_id": shift_id, "payment_id": int(prior["id"])},
+            )
+        cursor = store.execute(
+            "INSERT INTO shift_payments (shift_id, staff_id, amount_cents, method,"
+            " reference, paid_by, paid_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (
+                shift_id,
+                shift.staff_id,
+                shift.pay_cents,
+                method,
+                reference.strip(),
+                actor,
+                format_instant(now_utc()),
+            ),
+        )
+        payment_id = int(cursor.lastrowid or 0)
+        store.audit(
+            actor=actor,
+            action="staff_shift.paid",
+            entity="staff_shift",
+            entity_id=shift_id,
+            detail={"amount_cents": shift.pay_cents, "method": method},
+        )
+        row = store.one("SELECT * FROM shift_payments WHERE id = ?", (payment_id,))
+        assert row is not None
+        return _payment_from_row(row)
