@@ -76,7 +76,12 @@ def test_uncovered_kiln_load_gap(memory_store: Store) -> None:
         memory_store, kind="kiln", name="Kiln 1", actor=ACTOR, capacity=10, max_temp_c=1300
     )
     program = create_program(
-        memory_store, name="Bisque", kind="bisque", actor=ACTOR, target_temp_c=1000, ramp_c_per_hour=100
+        memory_store,
+        name="Bisque",
+        kind="bisque",
+        actor=ACTOR,
+        target_temp_c=1000,
+        ramp_c_per_hour=100,
     )
     memory_store.execute(
         "INSERT INTO kiln_loads (kiln_resource_id, program_id, starts_at, ends_at,"
