@@ -40,7 +40,31 @@ def _register_staff(sub: SubParsers) -> HandlerMap:
     status.add_argument("status", choices=STATUSES)
     add_actor(status)
 
+    schedule = commands.add_parser("shift-schedule", help="schedule a shift")
+    schedule.add_argument("staff_id", type=int)
+    schedule.add_argument("--starts", required=True)
+    schedule.add_argument("--ends", required=True)
+    schedule.add_argument("--role", choices=ROLES)
+    schedule.add_argument("--notes", default="")
+    add_actor(schedule)
+
+    shifts = commands.add_parser("shift-list", help="list shifts")
+    shifts.add_argument("--staff", type=int)
+    shifts.add_argument("--status")
+    shifts.add_argument("--role", choices=ROLES)
+    add_page_args(shifts)
+
+    for verb in ("shift-complete", "shift-cancel", "shift-no-show"):
+        parser = commands.add_parser(verb, help=f"{verb} a shift")
+        parser.add_argument("shift_id", type=int)
+        add_actor(parser)
+
     return {
+        ("staff", "shift-schedule"): _shift_schedule,
+        ("staff", "shift-list"): _shift_list,
+        ("staff", "shift-complete"): _shift_complete,
+        ("staff", "shift-cancel"): _shift_cancel,
+        ("staff", "shift-no-show"): _shift_no_show,
         ("staff", "add"): _add,
         ("staff", "list"): _list,
         ("staff", "show"): _show,
@@ -74,3 +98,51 @@ def _show(store: Store, args: argparse.Namespace) -> object:
 
 def _status(store: Store, args: argparse.Namespace) -> object:
     return set_staff_status(store, args.staff_id, args.status, actor=args.actor).to_dict()
+
+
+def _shift_schedule(store: Store, args: argparse.Namespace) -> object:
+    from kilnkeeper.shifts import schedule_shift
+    from kilnkeeper.timewin import parse_window
+
+    return schedule_shift(
+        store,
+        staff_id=args.staff_id,
+        window=parse_window(args.starts, args.ends),
+        actor=args.actor,
+        role=args.role,
+        notes=args.notes,
+    ).to_dict()
+
+
+def _shift_list(store: Store, args: argparse.Namespace) -> object:
+    from kilnkeeper.shifts import list_shifts
+
+    return [
+        shift.to_dict()
+        for shift in list_shifts(
+            store,
+            staff_id=args.staff,
+            status=args.status,
+            role=args.role,
+            limit=args.limit,
+            offset=args.offset,
+        )
+    ]
+
+
+def _shift_complete(store: Store, args: argparse.Namespace) -> object:
+    from kilnkeeper.shifts import complete_shift
+
+    return complete_shift(store, args.shift_id, actor=args.actor).to_dict()
+
+
+def _shift_cancel(store: Store, args: argparse.Namespace) -> object:
+    from kilnkeeper.shifts import cancel_shift
+
+    return cancel_shift(store, args.shift_id, actor=args.actor).to_dict()
+
+
+def _shift_no_show(store: Store, args: argparse.Namespace) -> object:
+    from kilnkeeper.shifts import no_show_shift
+
+    return no_show_shift(store, args.shift_id, actor=args.actor).to_dict()
