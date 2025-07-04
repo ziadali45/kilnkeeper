@@ -59,12 +59,23 @@ def _register_staff(sub: SubParsers) -> HandlerMap:
         parser.add_argument("shift_id", type=int)
         add_actor(parser)
 
+    sheet = commands.add_parser("timesheet", help="completed shifts and pay owed")
+    sheet.add_argument("staff_id", type=int)
+
+    pay = commands.add_parser("pay-timesheet", help="pay all unpaid completed shifts")
+    pay.add_argument("staff_id", type=int)
+    pay.add_argument("--method", default="transfer")
+    pay.add_argument("--reference", default="")
+    add_actor(pay)
+
     return {
         ("staff", "shift-schedule"): _shift_schedule,
         ("staff", "shift-list"): _shift_list,
         ("staff", "shift-complete"): _shift_complete,
         ("staff", "shift-cancel"): _shift_cancel,
         ("staff", "shift-no-show"): _shift_no_show,
+        ("staff", "timesheet"): _timesheet,
+        ("staff", "pay-timesheet"): _pay_timesheet,
         ("staff", "add"): _add,
         ("staff", "list"): _list,
         ("staff", "show"): _show,
@@ -146,3 +157,21 @@ def _shift_no_show(store: Store, args: argparse.Namespace) -> object:
     from kilnkeeper.shifts import no_show_shift
 
     return no_show_shift(store, args.shift_id, actor=args.actor).to_dict()
+
+
+def _timesheet(store: Store, args: argparse.Namespace) -> object:
+    from kilnkeeper.timesheets import timesheet
+
+    return timesheet(store, args.staff_id)
+
+
+def _pay_timesheet(store: Store, args: argparse.Namespace) -> object:
+    from kilnkeeper.timesheets import pay_timesheet
+
+    payments = pay_timesheet(
+        store, args.staff_id, actor=args.actor, method=args.method, reference=args.reference
+    )
+    return {
+        "payments": [payment.to_dict() for payment in payments],
+        "total_cents": sum(payment.amount_cents for payment in payments),
+    }
