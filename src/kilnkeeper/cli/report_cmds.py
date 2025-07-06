@@ -68,6 +68,8 @@ def register(sub: SubParsers) -> HandlerMap:
     gift.add_argument("--expiring-days", type=int, default=30)
     commands.add_parser("promos", help="promotion performance from snapshots")
     commands.add_parser("exhibitions", help="exhibition entries, sales and commission")
+    coverage = commands.add_parser("shift-coverage", help="kiln loads without technician cover")
+    coverage.add_argument("--days", type=int, default=7)
 
     return {
         ("report", "utilisation"): _utilisation,
@@ -82,6 +84,7 @@ def register(sub: SubParsers) -> HandlerMap:
         ("report", "gift-cards"): _gift_cards,
         ("report", "promos"): _promos,
         ("report", "exhibitions"): _exhibitions,
+        ("report", "shift-coverage"): _shift_coverage,
     }
 
 
@@ -153,3 +156,9 @@ def _promos(store: Store, args: argparse.Namespace) -> object:
 
 def _exhibitions(store: Store, args: argparse.Namespace) -> object:
     return exhibitions_report(store)
+
+
+def _shift_coverage(store: Store, args: argparse.Namespace) -> object:
+    from kilnkeeper.shift_coverage import coverage_report
+
+    return coverage_report(store, days=args.days)
