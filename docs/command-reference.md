@@ -789,3 +789,21 @@ Percentages are one-decimal; a zero denominator renders `null`
 - `exhibition sales [--payout-status owed|paid]`,
   `exhibition pay-maker SALE_ID [--method M] [--reference TEXT]
   --actor ACTOR`.
+
+## `staff`
+
+- `staff add --name TEXT --role desk|technician|instructor|manager
+  --hourly-rate AMOUNT [--member ID] --actor ACTOR`.
+- `staff list [--status S] [--role R]`, `staff show ID`,
+  `staff status ID active|inactive --actor ACTOR`.
+- `staff shift-schedule STAFF_ID --starts ISO --ends ISO [--role R]
+  [--notes TEXT] --actor ACTOR` — rate is snapshotted; overlapping
+  live shifts for one person are refused.
+- `staff shift-list [--staff ID] [--status S] [--role R]`.
+- `staff shift-complete|shift-cancel|shift-no-show SHIFT_ID
+  --actor ACTOR`.
+- `staff timesheet STAFF_ID` — completed shifts, earned and unpaid.
+- `staff pay-timesheet STAFF_ID [--method M] [--reference TEXT]
+  --actor ACTOR` — pays each unpaid completed shift once.
+- `report shift-coverage [--days N]` — live kiln loads with no
+  technician shift overlapping.

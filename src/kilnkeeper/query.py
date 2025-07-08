@@ -49,6 +49,8 @@ _ENTITIES: dict[str, tuple[str, str]] = {
     "exhibition": ("exhibitions", "exhibition_id"),
     "exhibition entry": ("exhibition_entries", "entry_id"),
     "exhibition sale": ("exhibition_sales", "sale_id"),
+    "staff": ("staff", "staff_id"),
+    "staff shift": ("staff_shifts", "shift_id"),
 }
 
 _COLUMNS = frozenset(
@@ -80,6 +82,8 @@ _COLUMNS = frozenset(
         "room_resource_id",
         "exhibition_id",
         "payout_status",
+        "staff_id",
+        "role",
     }
 )
 

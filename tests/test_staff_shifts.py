@@ -1,0 +1,108 @@
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from kilnkeeper.errors import ConflictError
+from kilnkeeper.shift_coverage import uncovered_loads
+from kilnkeeper.shifts import complete_shift, schedule_shift
+from kilnkeeper.staff import add_staff, list_staff, set_staff_status
+from kilnkeeper.store import Store
+from kilnkeeper.timesheets import pay_shift, pay_timesheet, timesheet
+from kilnkeeper.timewin import Window
+
+ACTOR = "manager"
+START = datetime(2027, 5, 1, 9, tzinfo=UTC)
+
+
+def _tech(store: Store) -> int:
+    return add_staff(store, name="Tess", role="technician", hourly_rate_cents=2000, actor=ACTOR).id
+
+
+def test_staff_lifecycle_and_shift_overlap(memory_store: Store) -> None:
+    staff_id = _tech(memory_store)
+    assert [person.id for person in list_staff(memory_store, role="technician")] == [staff_id]
+    shift = schedule_shift(
+        memory_store,
+        staff_id=staff_id,
+        window=Window(START, START + timedelta(hours=4)),
+        actor=ACTOR,
+    )
+    assert shift.hourly_rate_cents == 2000
+    with pytest.raises(ConflictError, match="already has shift"):
+        schedule_shift(
+            memory_store,
+            staff_id=staff_id,
+            window=Window(START + timedelta(hours=2), START + timedelta(hours=6)),
+            actor=ACTOR,
+        )
+    set_staff_status(memory_store, staff_id, "inactive", actor=ACTOR)
+    with pytest.raises(ConflictError, match="inactive"):
+        schedule_shift(
+            memory_store,
+            staff_id=staff_id,
+            window=Window(START + timedelta(days=1), START + timedelta(days=1, hours=2)),
+            actor=ACTOR,
+        )
+
+
+def test_timesheet_pay_once(memory_store: Store) -> None:
+    staff_id = _tech(memory_store)
+    shift = schedule_shift(
+        memory_store,
+        staff_id=staff_id,
+        window=Window(START, START + timedelta(minutes=90)),
+        actor=ACTOR,
+    )
+    complete_shift(memory_store, shift.id, actor=ACTOR)
+    sheet = timesheet(memory_store, staff_id)
+    assert sheet["earned_cents"] == 3000
+    assert sheet["unpaid_cents"] == 3000
+    payment = pay_shift(memory_store, shift.id, actor=ACTOR)
+    assert payment.amount_cents == 3000
+    with pytest.raises(ConflictError, match="already paid"):
+        pay_shift(memory_store, shift.id, actor=ACTOR)
+    assert pay_timesheet(memory_store, staff_id, actor=ACTOR) == []
+    assert timesheet(memory_store, staff_id)["unpaid_cents"] == 0
+
+
+def test_uncovered_kiln_load_gap(memory_store: Store) -> None:
+    from kilnkeeper.programs import create_program
+    from kilnkeeper.resources import create_resource
+    from kilnkeeper.timewin import format_instant
+
+    kiln = create_resource(
+        memory_store, kind="kiln", name="Kiln 1", actor=ACTOR, capacity=10, max_temp_c=1300
+    )
+    program = create_program(
+        memory_store,
+        name="Bisque",
+        kind="bisque",
+        actor=ACTOR,
+        target_temp_c=1000,
+        ramp_c_per_hour=100,
+    )
+    memory_store.execute(
+        "INSERT INTO kiln_loads (kiln_resource_id, program_id, starts_at, ends_at,"
+        " state, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, 'planned', ?, ?, ?)",
+        (
+            kiln.id,
+            program.id,
+            format_instant(START),
+            format_instant(START + timedelta(hours=10)),
+            ACTOR,
+            format_instant(START),
+            format_instant(START),
+        ),
+    )
+    gaps = uncovered_loads(memory_store, now=START - timedelta(days=1), days=7)
+    assert len(gaps) == 1
+    staff_id = _tech(memory_store)
+    schedule_shift(
+        memory_store,
+        staff_id=staff_id,
+        window=Window(START, START + timedelta(hours=4)),
+        actor=ACTOR,
+    )
+    assert uncovered_loads(memory_store, now=START - timedelta(days=1), days=7) == []
