@@ -6,6 +6,13 @@ source of truth and packaging reads it from there.
 
 ## Unreleased
 
+## 0.21.0 — 2026-12-27
+
+- Staff and shifts: roles with hourly rates, overlap refusal,
+  rate snapshotting, complete/cancel/no-show, kiln-duty coverage
+  gaps in doctor and `report shift-coverage`, and timesheets that
+  pay each completed shift exactly once.
+
 ## 0.20.0 — 2026-12-27
 
 - Exhibitions: a show reserves a room window against bookings,
