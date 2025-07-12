@@ -106,3 +106,43 @@ def test_uncovered_kiln_load_gap(memory_store: Store) -> None:
         actor=ACTOR,
     )
     assert uncovered_loads(memory_store, now=START - timedelta(days=1), days=7) == []
+
+
+def test_shift_payment_void_and_guards(memory_store: Store) -> None:
+    from kilnkeeper.errors import ValidationError
+    from kilnkeeper.shifts import cancel_shift, no_show_shift
+    from kilnkeeper.timesheets import void_shift_payment
+
+    staff_id = _tech(memory_store)
+    shift = schedule_shift(
+        memory_store,
+        staff_id=staff_id,
+        window=Window(START, START + timedelta(hours=2)),
+        actor=ACTOR,
+    )
+    with pytest.raises(ConflictError, match="cannot be paid"):
+        pay_shift(memory_store, shift.id, actor=ACTOR)
+    complete_shift(memory_store, shift.id, actor=ACTOR)
+    payment = pay_shift(memory_store, shift.id, actor=ACTOR)
+    voided = void_shift_payment(memory_store, payment.id, actor=ACTOR, reason="wrong rate")
+    assert voided.voided
+    with pytest.raises(ConflictError, match="already voided"):
+        void_shift_payment(memory_store, payment.id, actor=ACTOR, reason="again")
+    with pytest.raises(ValidationError, match="reason"):
+        void_shift_payment(memory_store, payment.id, actor=ACTOR, reason=" ")
+    # Voiding frees the shift to be paid correctly.
+    assert pay_timesheet(memory_store, staff_id, actor=ACTOR)[0].amount_cents == 4000
+    other = schedule_shift(
+        memory_store,
+        staff_id=staff_id,
+        window=Window(START + timedelta(days=1), START + timedelta(days=1, hours=2)),
+        actor=ACTOR,
+    )
+    assert no_show_shift(memory_store, other.id, actor=ACTOR).status == "no_show"
+    third = schedule_shift(
+        memory_store,
+        staff_id=staff_id,
+        window=Window(START + timedelta(days=2), START + timedelta(days=2, hours=2)),
+        actor=ACTOR,
+    )
+    assert cancel_shift(memory_store, third.id, actor=ACTOR).status == "cancelled"

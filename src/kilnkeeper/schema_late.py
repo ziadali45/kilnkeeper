@@ -612,4 +612,29 @@ LATE_MIGRATIONS: tuple[tuple[str, ...], ...] = (
         """,
         "CREATE INDEX shift_payments_staff_idx ON shift_payments (staff_id, paid_at)",
     ),
+    # 52: a voided shift payment must not block paying correctly.
+    (
+        """
+        CREATE TABLE shift_payments_new (
+            id INTEGER PRIMARY KEY,
+            shift_id INTEGER NOT NULL REFERENCES staff_shifts(id),
+            staff_id INTEGER NOT NULL REFERENCES staff(id),
+            amount_cents INTEGER NOT NULL CHECK (amount_cents >= 0),
+            method TEXT NOT NULL CHECK (method IN
+                ('cash', 'card', 'transfer', 'other')),
+            reference TEXT NOT NULL DEFAULT '',
+            paid_by TEXT NOT NULL,
+            paid_at TEXT NOT NULL,
+            voided_at TEXT,
+            voided_by TEXT,
+            void_reason TEXT NOT NULL DEFAULT ''
+        )
+        """,
+        "INSERT INTO shift_payments_new SELECT * FROM shift_payments",
+        "DROP TABLE shift_payments",
+        "ALTER TABLE shift_payments_new RENAME TO shift_payments",
+        "CREATE UNIQUE INDEX shift_payments_live_idx ON shift_payments (shift_id)"
+        " WHERE voided_at IS NULL",
+        "CREATE INDEX shift_payments_staff_idx ON shift_payments (staff_id, paid_at)",
+    ),
 )
