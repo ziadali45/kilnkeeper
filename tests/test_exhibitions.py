@@ -14,8 +14,13 @@ ACTOR = "desk"
 START = datetime(2027, 5, 1, 10, tzinfo=UTC)
 
 
+_ROOM_COUNT = 0
+
+
 def _room(store: Store) -> int:
-    return create_resource(store, kind="room", name="Gallery", actor=ACTOR).id
+    global _ROOM_COUNT
+    _ROOM_COUNT += 1
+    return create_resource(store, kind="room", name=f"Gallery {_ROOM_COUNT}", actor=ACTOR).id
 
 
 def _show(store: Store, room_id: int, **overrides: object):  # type: ignore[no-untyped-def]
@@ -177,3 +182,74 @@ def test_judge_sell_and_pay_maker(memory_store: Store) -> None:
     assert pay_maker(memory_store, sale.id, actor=ACTOR).payout_status == "paid"
     with pytest.raises(ConflictError, match="already paid"):
         pay_maker(memory_store, sale.id, actor=ACTOR)
+
+
+def test_exhibition_cancel_refunds_and_sale_guards(memory_store: Store) -> None:
+    from kilnkeeper.billing import member_balance_cents
+    from kilnkeeper.exhibition_entries import (
+        accept_entry,
+        add_entry,
+        judge_entry,
+        reject_entry,
+        return_entry,
+    )
+    from kilnkeeper.exhibition_sales import sell_entry
+    from kilnkeeper.exhibitions import cancel_exhibition, open_exhibition
+    from kilnkeeper.members import create_member
+
+    member = create_member(memory_store, name="Ada", email="ada@example.org", actor=ACTOR)
+    buyer = create_member(memory_store, name="Ben", email="ben@example.org", actor=ACTOR)
+    show = _show(memory_store, _room(memory_store), entry_fee_cents=500, commission_percent=10)
+    entry = add_entry(
+        memory_store,
+        exhibition_id=show.id,
+        piece_id=_piece(memory_store, member.id),
+        asking_price_cents=5000,
+        actor=ACTOR,
+    )
+    with pytest.raises(ConflictError, match="cannot sell"):
+        sell_entry(memory_store, entry.id, actor=ACTOR)
+    accept_entry(memory_store, entry.id, actor=ACTOR)
+    with pytest.raises(ConflictError, match="open exhibition"):
+        judge_entry(memory_store, entry.id, actor=ACTOR, judge_name="Jo", award_label="Best")
+    open_exhibition(memory_store, show.id, actor=ACTOR)
+    sale = sell_entry(
+        memory_store,
+        entry.id,
+        actor=ACTOR,
+        payment_method="on_account",
+        buyer_member_id=buyer.id,
+    )
+    assert sale.charge_id is not None
+    assert member_balance_cents(memory_store, buyer.id) == 5000
+    # Second show cancelled: fee refunded, entry withdrawn.
+    show2 = _show(memory_store, _room(memory_store), name="Second", entry_fee_cents=700)
+    entry2 = add_entry(
+        memory_store,
+        exhibition_id=show2.id,
+        piece_id=_piece(memory_store, member.id),
+        asking_price_cents=1000,
+        actor=ACTOR,
+    )
+    accept_entry(memory_store, entry2.id, actor=ACTOR)
+    assert member_balance_cents(memory_store, member.id) == 1200
+    cancel_exhibition(memory_store, show2.id, actor=ACTOR, reason="venue lost")
+    assert member_balance_cents(memory_store, member.id) == 500
+    show3 = _show(memory_store, _room(memory_store), name="Third")
+    entry3 = add_entry(
+        memory_store,
+        exhibition_id=show3.id,
+        piece_id=_piece(memory_store, member.id),
+        asking_price_cents=1000,
+        actor=ACTOR,
+    )
+    assert reject_entry(memory_store, entry3.id, actor=ACTOR).status == "rejected"
+    entry4 = add_entry(
+        memory_store,
+        exhibition_id=show3.id,
+        piece_id=_piece(memory_store, member.id),
+        asking_price_cents=1000,
+        actor=ACTOR,
+    )
+    accept_entry(memory_store, entry4.id, actor=ACTOR)
+    assert return_entry(memory_store, entry4.id, actor=ACTOR).status == "returned"
