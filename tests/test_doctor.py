@@ -124,3 +124,58 @@ def test_doctor_warns_dead_gift_value(db: str, capsys: pytest.CaptureFixture[str
     report = json.loads(capsys.readouterr().out)
     check = next(c for c in report["checks"] if c["name"] == "dead_gift_value")
     assert check["status"] == "warn"
+
+
+def test_doctor_warns_stale_exhibition_and_kiln_duty(
+    db: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from kilnkeeper.exhibitions import create_exhibition, open_exhibition
+    from kilnkeeper.programs import create_program
+    from kilnkeeper.resources import create_resource
+    from kilnkeeper.timewin import Window, format_instant
+
+    store = Store.open(db)
+    room = create_resource(store, kind="room", name="Gallery", actor="desk")
+    past = datetime(2020, 1, 1, tzinfo=UTC)
+    show = create_exhibition(
+        store,
+        name="Old",
+        room_resource_id=room.id,
+        window=Window(past, past + timedelta(days=2)),
+        actor="desk",
+    )
+    open_exhibition(store, show.id, actor="desk")
+    kiln = create_resource(
+        store, kind="kiln", name="Kiln 1", actor="desk", capacity=10, max_temp_c=1300
+    )
+    program = create_program(
+        store,
+        name="Bisque",
+        kind="bisque",
+        actor="desk",
+        target_temp_c=1000,
+        ramp_c_per_hour=100,
+    )
+    soon = datetime.now(UTC) + timedelta(days=1)
+    store.execute(
+        "INSERT INTO kiln_loads (kiln_resource_id, program_id, starts_at, ends_at,"
+        " state, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, 'planned', ?, ?, ?)",
+        (
+            kiln.id,
+            program.id,
+            format_instant(soon),
+            format_instant(soon + timedelta(hours=10)),
+            "desk",
+            format_instant(soon),
+            format_instant(soon),
+        ),
+    )
+    store.close()
+    capsys.readouterr()
+    assert main(["--db", db, "--json", "doctor"]) == 1
+    report = json.loads(capsys.readouterr().out)
+    by_name = {c["name"]: c for c in report["checks"]}
+    assert by_name["stale_exhibitions"]["status"] == "warn"
+    assert by_name["kiln_duty_coverage"]["status"] == "warn"

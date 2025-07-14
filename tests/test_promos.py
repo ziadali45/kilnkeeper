@@ -332,3 +332,37 @@ def test_first_purchase_only_counts_real_purchases(memory_store: Store) -> None:
             actor=ACTOR,
             now=now,
         )
+
+
+def test_coded_promo_reasons(memory_store: Store) -> None:
+    from datetime import UTC, datetime
+
+    from kilnkeeper.pricing import BasketLine, evaluate_promos, require_coded_applied
+
+    now = datetime(2027, 1, 1, tzinfo=UTC)
+    lines = [BasketLine(key="x", scope="shop", amount_cents=1000)]
+    paused = _rule(memory_store, name="Paused", code="PAUSED", percent=10)
+    from kilnkeeper.promos import set_rule_status
+
+    set_rule_status(memory_store, paused.id, "paused", actor=ACTOR)
+    from kilnkeeper.promos import get_rule
+
+    with pytest.raises(ValidationError, match="paused"):
+        require_coded_applied([get_rule(memory_store, paused.id)], [], lines, now=now)
+    scoped = _rule(memory_store, name="Scoped", code="SCOPED", percent=10, scope="booking")
+    with pytest.raises(ValidationError, match="does not apply"):
+        require_coded_applied([scoped], [], lines, now=now)
+    minimum = _rule(memory_store, name="Min", code="MIN", percent=10, min_subtotal_cents=5000)
+    with pytest.raises(ValidationError, match="larger subtotal"):
+        require_coded_applied([minimum], [], lines, now=now)
+    manual = _rule(
+        memory_store,
+        name="Manual",
+        code="MANUAL",
+        percent=10,
+        combinable_with_manual=False,
+    )
+    with pytest.raises(ValidationError, match="manual discount"):
+        require_coded_applied([manual], [], lines, now=now, manual_discount_cents=100)
+    applied = evaluate_promos([minimum], lines, now=now)
+    assert applied == []
