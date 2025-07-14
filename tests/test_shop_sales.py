@@ -283,3 +283,35 @@ def test_sale_gift_tender_split(memory_store: Store) -> None:
     )
     assert covered.gift_tender_cents == 850
     assert card_balance(memory_store, full.card.id) == 4150
+
+
+def test_sale_replay_rejects_different_promo_terms(memory_store: Store) -> None:
+    from kilnkeeper.promos import create_rule
+
+    _member, tool_id, _listing_id = seed(memory_store)
+    create_rule(memory_store, name="Ten", actor=ACTOR, code="TEN", percent=10, scope="shop")
+    sale = create_sale(
+        memory_store,
+        actor=ACTOR,
+        product_items=[(tool_id, 1)],
+        payment_method="cash",
+        promo_codes=["TEN"],
+        request_id="sale-1",
+    )
+    replay = create_sale(
+        memory_store,
+        actor=ACTOR,
+        product_items=[(tool_id, 1)],
+        payment_method="cash",
+        promo_codes=["TEN"],
+        request_id="sale-1",
+    )
+    assert replay.id == sale.id
+    with pytest.raises(ConflictError, match="different sale"):
+        create_sale(
+            memory_store,
+            actor=ACTOR,
+            product_items=[(tool_id, 1)],
+            payment_method="cash",
+            request_id="sale-1",
+        )
