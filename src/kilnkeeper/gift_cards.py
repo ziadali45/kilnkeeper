@@ -211,6 +211,7 @@ def record_gift_event(
     source_type: str | None = None,
     source_id: int | None = None,
     payment_id: int | None = None,
+    request_id: str | None = None,
     now: datetime | None = None,
 ) -> GiftCardEvent:
     """One signed ledger event; balance never goes negative."""
@@ -225,6 +226,9 @@ def record_gift_event(
         raise ValidationError(f"a {kind} event must be negative")
     if (source_type is None) != (source_id is None):
         raise ValidationError("source_type and source_id must be given together")
+    request = request_id.strip() if request_id is not None else None
+    if request_id is not None and not request:
+        raise ValidationError("request_id must not be blank")
     with store.transaction():
         card = get_card(store, card_id)
         if kind == "reversal":
@@ -240,6 +244,19 @@ def record_gift_event(
                     "refund the member another way",
                     details={"gift_card_id": card_id, "status": card.status},
                 )
+        if request is not None:
+            prior = store.one(
+                "SELECT * FROM gift_card_events WHERE gift_card_id = ? AND request_id = ?",
+                (card_id, request),
+            )
+            if prior is not None:
+                event = _event_from_row(prior)
+                if event.kind != kind or event.amount_cents != amount_cents:
+                    raise ConflictError(
+                        "request_id was already used for a different gift card event",
+                        details={"event_id": event.id, "request_id": request},
+                    )
+                return event
         if source_type is not None:
             prior = store.one(
                 "SELECT * FROM gift_card_events WHERE source_type = ?"
@@ -262,8 +279,8 @@ def record_gift_event(
             )
         cursor = store.execute(
             "INSERT INTO gift_card_events (gift_card_id, kind, amount_cents,"
-            " source_type, source_id, payment_id, note, created_by, created_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " source_type, source_id, payment_id, note, created_by, created_at, request_id)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 card_id,
                 kind,
@@ -274,6 +291,7 @@ def record_gift_event(
                 note.strip(),
                 actor,
                 format_instant(now or now_utc()),
+                request,
             ),
         )
         event_id = int(cursor.lastrowid or 0)
