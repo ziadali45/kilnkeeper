@@ -228,3 +228,18 @@ def test_expired_promo_code_raises_instead_of_full_price(
     )
     with pytest.raises(ValidationError, match="not currently valid"):
         book(memory_store, studio, promo_codes=["OLD10"])
+
+
+def test_booking_replay_rejects_different_promo_terms(
+    memory_store: Store, studio: dict[str, int]
+) -> None:
+    from kilnkeeper.promos import create_rule
+
+    create_rule(
+        memory_store, name="Wheel", actor=ACTOR, code="WHEEL10", percent=10, scope="booking"
+    )
+    booking = book(memory_store, studio, promo_codes=["WHEEL10"], request_id="book-9")
+    replay = book(memory_store, studio, promo_codes=["WHEEL10"], request_id="book-9")
+    assert replay.id == booking.id  # type: ignore[attr-defined]
+    with pytest.raises(ConflictError, match="different booking"):
+        book(memory_store, studio, request_id="book-9")
