@@ -62,6 +62,7 @@ def redeem_to_member(
     member_id: int,
     amount_cents: int,
     actor: str,
+    request_id: str | None = None,
     now: datetime | None = None,
 ) -> Redemption:
     actor = require_actor(actor)
@@ -71,6 +72,21 @@ def redeem_to_member(
     with store.transaction():
         get_member(store, member_id)
         card = get_card_by_code(store, code)
+        if request_id is not None:
+            prior = store.one(
+                "SELECT * FROM gift_card_events WHERE gift_card_id = ? AND request_id = ?",
+                (card.id, request_id.strip()),
+            )
+            if prior is not None:
+                if int(prior["amount_cents"]) != -amount_cents or prior["payment_id"] is None:
+                    raise ConflictError(
+                        "request_id was already used for a different redemption",
+                        details={"request_id": request_id},
+                    )
+                payment = get_payment(store, int(prior["payment_id"]))
+                return Redemption(
+                    get_card(store, card.id), payment, amount_cents, card_balance(store, card.id)
+                )
         balance = check_redeemable(store, card, now=moment)
         if amount_cents > balance:
             raise ConflictError(
@@ -83,6 +99,7 @@ def redeem_to_member(
             kind="redeem",
             amount_cents=-amount_cents,
             actor=actor,
+            request_id=request_id,
             now=moment,
         )
         payment = record_payment(
