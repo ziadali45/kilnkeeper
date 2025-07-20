@@ -289,11 +289,36 @@ def create_rule(
             ),
         )
         rule_id = int(cursor.lastrowid or 0)
+        seen_targets: set[tuple[str, int | None, str | None]] = set()
         for target in targets or []:
             if target.target_type not in TARGET_TYPES:
                 raise ValidationError(f"target_type must be one of {TARGET_TYPES}")
             if (target.target_id is None) == (target.target_key is None):
                 raise ValidationError("a target needs exactly one of id or key")
+            identity = (target.target_type, target.target_id, target.target_key)
+            if identity in seen_targets:
+                raise ValidationError(f"duplicate promo target {identity}")
+            seen_targets.add(identity)
+            if target.target_type == "product":
+                if (
+                    target.target_id is None
+                    or store.one("SELECT id FROM shop_products WHERE id = ?", (target.target_id,))
+                    is None
+                ):
+                    raise ValidationError(f"no shop product with id {target.target_id}")
+            elif target.target_type == "plan":
+                if (
+                    target.target_id is None
+                    or store.one(
+                        "SELECT id FROM membership_plans WHERE id = ?", (target.target_id,)
+                    )
+                    is None
+                ):
+                    raise ValidationError(f"no membership plan with id {target.target_id}")
+            elif target.target_key not in ("wheel", "kiln", "shelf", "table", "room"):
+                raise ValidationError(
+                    f"resource_kind target must be a resource kind, got {target.target_key!r}"
+                )
             store.execute(
                 "INSERT INTO promo_rule_targets (rule_id, target_type, target_id,"
                 " target_key) VALUES (?, ?, ?, ?)",
