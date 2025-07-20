@@ -40,6 +40,7 @@ from kilnkeeper.booking_rules import (
     validate_booking_request,
 )
 from kilnkeeper.errors import ConflictError, ValidationError, require_actor
+from kilnkeeper.gift_cards import get_card_by_code
 from kilnkeeper.gift_redemption import redeem_to_member, reverse_redemption
 from kilnkeeper.memberships import coverage
 from kilnkeeper.pricing import BasketLine, evaluate_promos, require_coded_applied
@@ -150,8 +151,32 @@ def create_booking(
             prior = store.one("SELECT * FROM bookings WHERE request_id = ?", (request,))
             if prior is not None:
                 booking = _from_row(prior)
+                recorded_promos = sorted(
+                    str(row["code"])
+                    for row in store.all(
+                        "SELECT code FROM promo_applications WHERE source_type = 'booking'"
+                        " AND source_id = ? AND code IS NOT NULL AND status = 'applied'",
+                        (booking.id,),
+                    )
+                )
+                requested_promos = sorted(
+                    "".join(code.split()).upper() for code in promo_codes or []
+                )
+                gift_audit = store.one(
+                    "SELECT detail FROM audit_log WHERE action = 'booking.gift_tender'"
+                    " AND entity_id = ? ORDER BY id DESC LIMIT 1",
+                    (booking.id,),
+                )
+                recorded_gift = (
+                    int(json.loads(str(gift_audit["detail"]))["gift_card_id"])
+                    if gift_audit is not None
+                    else None
+                )
+                requested_gift = get_card_by_code(store, gift_card).id if gift_card else None
                 if (
-                    booking.member_id != member_id
+                    recorded_promos != requested_promos
+                    or recorded_gift != requested_gift
+                    or booking.member_id != member_id
                     or booking.resource_id != resource_id
                     or booking.window != window
                     or booking.quantity != quantity

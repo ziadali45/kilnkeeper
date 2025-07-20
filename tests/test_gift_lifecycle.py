@@ -230,3 +230,54 @@ def test_extend_expiry_must_extend(memory_store: Store) -> None:
         extend_expiry(
             memory_store, issued.card.id, actor=ACTOR, expires_at=NOW + timedelta(days=30)
         )
+
+
+def test_reload_and_redeem_request_id_replay(memory_store: Store) -> None:
+    member = create_member(memory_store, name="Ada", email="ada@example.org", actor=ACTOR)
+    issued = _issue(memory_store, 5000)
+    reload_card(
+        memory_store,
+        issued.card.id,
+        amount_cents=1000,
+        actor=ACTOR,
+        request_id="reload-1",
+        now=NOW,
+    )
+    reload_card(
+        memory_store,
+        issued.card.id,
+        amount_cents=1000,
+        actor=ACTOR,
+        request_id="reload-1",
+        now=NOW,
+    )
+    assert card_balance(memory_store, issued.card.id) == 6000
+    with pytest.raises(ConflictError, match="different gift card event"):
+        reload_card(
+            memory_store,
+            issued.card.id,
+            amount_cents=500,
+            actor=ACTOR,
+            request_id="reload-1",
+            now=NOW,
+        )
+    first = redeem_to_member(
+        memory_store,
+        code=issued.code,
+        member_id=member.id,
+        amount_cents=2000,
+        actor=ACTOR,
+        request_id="redeem-1",
+        now=NOW,
+    )
+    replay = redeem_to_member(
+        memory_store,
+        code=issued.code,
+        member_id=member.id,
+        amount_cents=2000,
+        actor=ACTOR,
+        request_id="redeem-1",
+        now=NOW,
+    )
+    assert replay.payment.id == first.payment.id
+    assert card_balance(memory_store, issued.card.id) == 4000

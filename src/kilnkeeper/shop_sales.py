@@ -111,8 +111,32 @@ def create_sale(
                 recorded_listings = sorted(
                     int(item.listing_id) for item in sale.items if item.listing_id is not None
                 )
+                recorded_promos = sorted(
+                    str(row["code"])
+                    for row in store.all(
+                        "SELECT code FROM promo_applications WHERE source_type = 'shop_sale'"
+                        " AND source_id = ? AND code IS NOT NULL AND status = 'applied'",
+                        (sale.id,),
+                    )
+                )
+                requested_promos = sorted(
+                    "".join(code.split()).upper() for code in promo_codes or []
+                )
+                recorded_gift = sorted(
+                    int(row["gift_card_id"])
+                    for row in store.all(
+                        "SELECT gift_card_id FROM shop_sale_tenders"
+                        " WHERE sale_id = ? AND kind = 'gift_card'",
+                        (sale.id,),
+                    )
+                )
+                requested_gift = sorted(
+                    get_card_by_code(store, code).id for code, _amount in gift_cards or []
+                )
                 if (
-                    sale.member_id != member_id
+                    recorded_promos != requested_promos
+                    or recorded_gift != requested_gift
+                    or sale.member_id != member_id
                     or sale.discount_percent != discount_percent
                     or sale.tax_percent != tax_percent
                     or sale.payment_method != payment_method

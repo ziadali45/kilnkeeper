@@ -637,4 +637,11 @@ LATE_MIGRATIONS: tuple[tuple[str, ...], ...] = (
         " WHERE voided_at IS NULL",
         "CREATE INDEX shift_payments_staff_idx ON shift_payments (staff_id, paid_at)",
     ),
+    # 53: gift event request identity for reload/redeem retries.
+    (
+        "ALTER TABLE gift_card_events ADD COLUMN request_id TEXT",
+        "CREATE UNIQUE INDEX gift_card_events_request_idx"
+        " ON gift_card_events (gift_card_id, request_id)"
+        " WHERE request_id IS NOT NULL",
+    ),
 )

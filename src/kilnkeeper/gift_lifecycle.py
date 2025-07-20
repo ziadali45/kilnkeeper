@@ -112,6 +112,7 @@ def reload_card(
     actor: str,
     extend_days: int = 0,
     note: str = "",
+    request_id: str | None = None,
     now: datetime | None = None,
 ) -> GiftCard:
     actor = require_actor(actor)
@@ -133,6 +134,7 @@ def reload_card(
             amount_cents=amount_cents,
             actor=actor,
             note=note,
+            request_id=request_id,
             now=moment,
         )
         if extend_days and card.expires_at is not None:
