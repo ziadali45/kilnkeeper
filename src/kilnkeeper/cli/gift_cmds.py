@@ -10,6 +10,7 @@ from kilnkeeper.gift_cards import (
     DIRECT_ISSUE_METHODS,
     STATUSES,
     card_balance,
+    card_balances,
     effective_status,
     get_card,
     get_card_by_code,
@@ -156,10 +157,15 @@ def _show(store: Store, args: argparse.Namespace) -> object:
 
 
 def _list(store: Store, args: argparse.Namespace) -> object:
-    return [
-        _payload(store, card.id)
-        for card in list_cards(store, status=args.status, limit=args.limit, offset=args.offset)
-    ]
+    cards = list_cards(store, status=args.status, limit=args.limit, offset=args.offset)
+    balances = card_balances(store, [card.id for card in cards])
+    payloads = []
+    for card in cards:
+        payload = card.to_dict()
+        payload["balance_cents"] = balances[card.id]
+        payload["effective_status"] = effective_status(card, balances[card.id], now=now_utc())
+        payloads.append(payload)
+    return payloads
 
 
 def _events(store: Store, args: argparse.Namespace) -> object:

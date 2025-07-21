@@ -196,6 +196,23 @@ def card_balance(store: Store, card_id: int) -> int:
     return int(row["total"]) if row is not None else 0
 
 
+def card_balances(store: Store, card_ids: list[int]) -> dict[int, int]:
+    """Balances for many cards in one grouped query."""
+    if not card_ids:
+        return {}
+    placeholders = ", ".join("?" for _ in card_ids)
+    rows = store.all(
+        "SELECT gift_card_id, COALESCE(SUM(amount_cents), 0) AS total"
+        f" FROM gift_card_events WHERE gift_card_id IN ({placeholders})"
+        " GROUP BY gift_card_id",
+        card_ids,
+    )
+    balances = {card_id: 0 for card_id in card_ids}
+    for row in rows:
+        balances[int(row["gift_card_id"])] = int(row["total"])
+    return balances
+
+
 _POSITIVE = ("issue", "reload", "reversal")
 _NEGATIVE = ("redeem", "expire", "void")
 
