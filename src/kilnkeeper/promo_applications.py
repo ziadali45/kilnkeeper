@@ -257,9 +257,20 @@ def release_applications(
         return released
 
 
-def list_applications(store: Store, *, source_type: str, source_id: int) -> list[PromoApplication]:
+def list_applications(
+    store: Store,
+    *,
+    source_type: str,
+    source_id: int,
+    limit: int | None = None,
+    offset: int = 0,
+) -> list[PromoApplication]:
+    from kilnkeeper.query import page_clause
+
+    page, page_params = page_clause(limit, offset)
     rows = store.all(
-        "SELECT * FROM promo_applications WHERE source_type = ? AND source_id = ? ORDER BY id",
-        (source_type, source_id),
+        "SELECT * FROM promo_applications WHERE source_type = ? AND source_id = ?"
+        f" ORDER BY id{page}",
+        (source_type, source_id, *page_params),
     )
     return [_from_row(row) for row in rows]
