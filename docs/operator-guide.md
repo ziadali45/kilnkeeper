@@ -144,6 +144,31 @@ Commissions run quote → accept → work → ready → deliver, with deposit,
 milestones and a cancellation settlement that states exactly what was
 earned and what is refundable.
 
+## Exhibitions and staff
+
+A show reserves the gallery: create it as a draft, take entries of
+finished pieces, accept them (the entry fee is charged then, not on
+entry), then open it — opening commits the room against bookings and
+classes for the whole window. Judge while it is open, sell off the
+wall with the studio commission split, and pay makers from
+`exhibition sales --payout-status owed`. Cancelling a show withdraws
+live entries and refunds accepted fees.
+
+Staff carry a role and hourly rate; shifts snapshot the rate and
+refuse overlaps for one person. `report shift-coverage` lists live
+kiln loads with no technician overlapping, and `doctor` warns about
+the same gaps. Complete shifts as they are worked, then
+`staff pay-timesheet` pays each completed shift exactly once.
+
+```sh
+kilnkeeper exhibition create --name "Spring Show" --room 3 \
+  --starts 2027-05-01T10:00:00Z --ends 2027-05-04T10:00:00Z \
+  --entry-fee 5.00 --commission-percent 20 --actor front-desk
+kilnkeeper staff add --name "Tess" --role technician \
+  --hourly-rate 20.00 --actor manager
+kilnkeeper report shift-coverage --days 7
+```
+
 ## Weekly rhythm
 
 ```sh

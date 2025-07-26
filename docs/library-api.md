@@ -93,6 +93,8 @@ the original record; the same key with a different payload conflicts.
 | Suppliers and orders | `suppliers`, `purchase_orders` |
 | Commissions | `commissions`, `commission_*` |
 | Gift cards | `gift_cards`, `gift_issue`, `gift_lifecycle`, `gift_redemption` |
+| Exhibitions | `exhibitions`, `exhibition_entries`, `exhibition_sales` |
+| Staff | `staff`, `shifts`, `shift_coverage`, `timesheets` |
 | Promotions | `promos`, `pricing`, `promo_applications` |
 | Reports, health, metrics | `reports.*`, `doctor`, `stats` |
 | Import, export, backup | `importing`, `exporting`, `backup` |
