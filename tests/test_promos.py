@@ -10,6 +10,9 @@ ACTOR = "desk"
 
 
 def test_rule_validation_and_code_uniqueness(memory_store: Store) -> None:
+    from kilnkeeper.shop_products import create_product
+
+    product = create_product(memory_store, sku="MUG", name="Mug", price_cents=1000, actor=ACTOR)
     rule = create_rule(
         memory_store,
         name="Spring",
@@ -17,7 +20,7 @@ def test_rule_validation_and_code_uniqueness(memory_store: Store) -> None:
         code=" spring10 ",
         percent=10,
         scope="shop",
-        targets=[PromoTarget("product", 3, None)],
+        targets=[PromoTarget("product", product.id, None)],
     )
     assert rule.code == "SPRING10"
     assert find_rule_by_code(memory_store, "spring10") is not None
@@ -195,29 +198,35 @@ def test_rule_validation_guards(memory_store: Store) -> None:
 def test_pricing_targets_consignment_window_and_manual(memory_store: Store) -> None:
     from datetime import UTC, datetime
 
+    from kilnkeeper.membership_plans import create_plan
     from kilnkeeper.pricing import BasketLine, evaluate_promos
+    from kilnkeeper.shop_products import create_product
 
     now = datetime(2027, 1, 1, tzinfo=UTC)
+    product = create_product(memory_store, sku="MUG", name="Mug", price_cents=1000, actor=ACTOR)
+    plan = create_plan(memory_store, name="Basic", price_cents=3000, period_days=30, actor=ACTOR)
     targeted = _rule(
         memory_store,
         name="Targeted",
         targets=[
-            PromoTarget("product", 3, None),
-            PromoTarget("plan", 7, None),
+            PromoTarget("product", product.id, None),
+            PromoTarget("plan", plan.id, None),
             PromoTarget("resource_kind", None, "wheel"),
         ],
     )
     lines = [
-        BasketLine("p", "shop", 1000, product_id=3),
-        BasketLine("x", "shop", 1000, product_id=4),
-        BasketLine("c", "shop", 1000, product_id=3, consignment=True),
+        BasketLine("p", "shop", 1000, product_id=product.id),
+        BasketLine("x", "shop", 1000, product_id=product.id + 1),
+        BasketLine("c", "shop", 1000, product_id=product.id, consignment=True),
     ]
     apps = evaluate_promos([targeted], lines, now=now)
     assert apps[0].base_cents == 1000  # consignment excluded by default
     plan_rule = _rule(
-        memory_store, name="Plan", scope="membership", targets=[PromoTarget("plan", 7, None)]
+        memory_store, name="Plan", scope="membership", targets=[PromoTarget("plan", plan.id, None)]
     )
-    apps = evaluate_promos([plan_rule], [BasketLine("m", "membership", 2000, plan_id=7)], now=now)
+    apps = evaluate_promos(
+        [plan_rule], [BasketLine("m", "membership", 2000, plan_id=plan.id)], now=now
+    )
     assert apps[0].discount_cents == 200
     wheel_rule = _rule(
         memory_store,
@@ -366,3 +375,25 @@ def test_coded_promo_reasons(memory_store: Store) -> None:
         require_coded_applied([manual], [], lines, now=now, manual_discount_cents=100)
     applied = evaluate_promos([minimum], lines, now=now)
     assert applied == []
+
+
+def test_promo_targets_must_exist(memory_store: Store) -> None:
+    with pytest.raises(ValidationError, match="no shop product"):
+        _rule(memory_store, name="Ghost", targets=[PromoTarget("product", 999, None)])
+    with pytest.raises(ValidationError, match="no membership plan"):
+        _rule(memory_store, name="GhostPlan", targets=[PromoTarget("plan", 999, None)])
+    with pytest.raises(ValidationError, match="resource kind"):
+        _rule(
+            memory_store,
+            name="Banana",
+            targets=[PromoTarget("resource_kind", None, "banana")],
+        )
+    with pytest.raises(ValidationError, match="duplicate"):
+        _rule(
+            memory_store,
+            name="Dup",
+            targets=[
+                PromoTarget("resource_kind", None, "wheel"),
+                PromoTarget("resource_kind", None, "wheel"),
+            ],
+        )

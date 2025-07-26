@@ -15,6 +15,7 @@ from kilnkeeper.errors import ConflictError, ValidationError, require_actor
 from kilnkeeper.gift_cards import (
     GiftCard,
     card_balance,
+    card_balances,
     code_hash,
     generate_code,
     get_card,
@@ -237,9 +238,10 @@ def expire_cards(store: Store, *, actor: str, now: datetime | None = None) -> li
             " AND expires_at IS NOT NULL AND expires_at <= ? ORDER BY id",
             (format_instant(moment),),
         )
+        balances = card_balances(store, [int(row["id"]) for row in rows])
         for row in rows:
             card_id = int(row["id"])
-            balance = card_balance(store, card_id)
+            balance = balances[card_id]
             if balance <= 0:
                 continue
             record_gift_event(
