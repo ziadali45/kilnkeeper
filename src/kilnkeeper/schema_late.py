@@ -644,4 +644,26 @@ LATE_MIGRATIONS: tuple[tuple[str, ...], ...] = (
         " ON gift_card_events (gift_card_id, request_id)"
         " WHERE request_id IS NOT NULL",
     ),
+    # 54: weekly rota templates materialised into shifts.
+    (
+        """
+        CREATE TABLE rota_templates (
+            id INTEGER PRIMARY KEY,
+            staff_id INTEGER NOT NULL REFERENCES staff(id),
+            weekday INTEGER NOT NULL CHECK (weekday BETWEEN 0 AND 6),
+            start_minute INTEGER NOT NULL CHECK (start_minute BETWEEN 0 AND 1439),
+            end_minute INTEGER NOT NULL CHECK (end_minute BETWEEN 1 AND 1440),
+            role TEXT NOT NULL CHECK (role IN
+                ('desk', 'technician', 'instructor', 'manager')),
+            status TEXT NOT NULL DEFAULT 'active'
+                CHECK (status IN ('active', 'inactive')),
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            CHECK (end_minute > start_minute),
+            UNIQUE (staff_id, weekday, start_minute)
+        )
+        """,
+        "CREATE INDEX rota_templates_staff_idx ON rota_templates (staff_id, status)",
+    ),
 )
