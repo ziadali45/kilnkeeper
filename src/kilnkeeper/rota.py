@@ -116,3 +116,23 @@ def add_template(
             detail={"staff_id": staff_id, "weekday": weekday},
         )
         return get_template(store, template_id)
+
+
+def set_template_status(store: Store, template_id: int, status: str, *, actor: str) -> RotaTemplate:
+    actor = require_actor(actor)
+    if status not in STATUSES:
+        raise ValidationError(f"status must be one of {STATUSES}, got {status!r}")
+    with store.transaction():
+        get_template(store, template_id)
+        store.execute(
+            "UPDATE rota_templates SET status = ?, updated_at = ? WHERE id = ?",
+            (status, format_instant(now_utc()), template_id),
+        )
+        store.audit(
+            actor=actor,
+            action=f"rota_template.{status}",
+            entity="rota_template",
+            entity_id=template_id,
+            detail={},
+        )
+        return get_template(store, template_id)
