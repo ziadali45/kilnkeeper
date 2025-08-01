@@ -68,7 +68,27 @@ def _register_staff(sub: SubParsers) -> HandlerMap:
     pay.add_argument("--reference", default="")
     add_actor(pay)
 
+    rota_add = commands.add_parser("rota-add", help="add a weekly rota template")
+    rota_add.add_argument("staff_id", type=int)
+    rota_add.add_argument("--weekday", type=int, required=True, help="0=Monday")
+    rota_add.add_argument("--starts", required=True, help="HH:MM")
+    rota_add.add_argument("--ends", required=True, help="HH:MM")
+    rota_add.add_argument("--role", choices=ROLES)
+    add_actor(rota_add)
+
+    rota_list = commands.add_parser("rota-list", help="list rota templates")
+    rota_list.add_argument("--staff", type=int)
+    rota_list.add_argument("--status")
+
+    rota_run = commands.add_parser("rota-run", help="materialise one rota week")
+    rota_run.add_argument("--week-start", required=True, help="Monday YYYY-MM-DD")
+    rota_run.add_argument("--staff", type=int)
+    add_actor(rota_run)
+
     return {
+        ("staff", "rota-add"): _rota_add,
+        ("staff", "rota-list"): _rota_list,
+        ("staff", "rota-run"): _rota_run,
         ("staff", "shift-schedule"): _shift_schedule,
         ("staff", "shift-list"): _shift_list,
         ("staff", "shift-complete"): _shift_complete,
@@ -175,3 +195,51 @@ def _pay_timesheet(store: Store, args: argparse.Namespace) -> object:
         "payments": [payment.to_dict() for payment in payments],
         "total_cents": sum(payment.amount_cents for payment in payments),
     }
+
+
+def _minute_of_day(raw: str) -> int:
+    from kilnkeeper.errors import ValidationError
+
+    parts = raw.strip().split(":")
+    if len(parts) != 2 or not all(part.isdigit() for part in parts):
+        raise ValidationError(f"time must be HH:MM, got {raw!r}")
+    hour, minute = int(parts[0]), int(parts[1])
+    if not 0 <= hour <= 24 or not 0 <= minute <= 59 or hour * 60 + minute > 1440:
+        raise ValidationError(f"time must be within one day, got {raw!r}")
+    return hour * 60 + minute
+
+
+def _rota_add(store: Store, args: argparse.Namespace) -> object:
+    from kilnkeeper.rota import add_template
+
+    return add_template(
+        store,
+        staff_id=args.staff_id,
+        weekday=args.weekday,
+        start_minute=_minute_of_day(args.starts),
+        end_minute=_minute_of_day(args.ends),
+        actor=args.actor,
+        role=args.role,
+    ).to_dict()
+
+
+def _rota_list(store: Store, args: argparse.Namespace) -> object:
+    from kilnkeeper.rota import list_templates
+
+    return [
+        template.to_dict()
+        for template in list_templates(store, staff_id=args.staff, status=args.status)
+    ]
+
+
+def _rota_run(store: Store, args: argparse.Namespace) -> object:
+    from datetime import date
+
+    from kilnkeeper.errors import ValidationError
+    from kilnkeeper.rota import materialise_week
+
+    try:
+        week_start = date.fromisoformat(args.week_start)
+    except ValueError as exc:
+        raise ValidationError(f"week-start must be YYYY-MM-DD, got {args.week_start!r}") from exc
+    return materialise_week(store, week_start=week_start, actor=args.actor, staff_id=args.staff)
