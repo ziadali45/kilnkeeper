@@ -10,12 +10,14 @@ from __future__ import annotations
 
 import sqlite3
 from dataclasses import dataclass
+from datetime import date, datetime, time, timedelta, timezone
 
 from kilnkeeper.errors import ConflictError, ValidationError, require_actor
 from kilnkeeper.query import get_or_404
+from kilnkeeper.shifts import Shift, schedule_shift
 from kilnkeeper.staff import ROLES, get_staff
 from kilnkeeper.store import Store
-from kilnkeeper.timewin import format_instant, now_utc
+from kilnkeeper.timewin import Window, format_instant, now_utc
 
 STATUSES = ("active", "inactive")
 
@@ -136,3 +138,59 @@ def set_template_status(store: Store, template_id: int, status: str, *, actor: s
             detail={},
         )
         return get_template(store, template_id)
+
+
+def materialise_week(
+    store: Store, *, week_start: date, actor: str, staff_id: int | None = None
+) -> dict[str, object]:
+    """Create shifts for one Monday-start week from active templates.
+
+    Clashes with hand-scheduled shifts are skipped and reported, so
+    re-running the same week creates nothing new.
+    """
+    actor = require_actor(actor)
+    if week_start.weekday() != 0:
+        raise ValidationError("week_start must be a Monday")
+    created: list[Shift] = []
+    skipped: list[dict[str, object]] = []
+    with store.transaction():
+        for template in list_templates(store, staff_id=staff_id, status="active"):
+            day = week_start + timedelta(days=template.weekday)
+            start = datetime.combine(day, time.min, tzinfo=timezone.utc) + timedelta(
+                minutes=template.start_minute
+            )
+            end = datetime.combine(day, time.min, tzinfo=timezone.utc) + timedelta(
+                minutes=template.end_minute
+            )
+            try:
+                shift = schedule_shift(
+                    store,
+                    staff_id=template.staff_id,
+                    window=Window(start, end),
+                    actor=actor,
+                    role=template.role,
+                    notes=f"rota template {template.id}",
+                )
+            except ConflictError as exc:
+                skipped.append(
+                    {"template_id": template.id, "date": day.isoformat(), "reason": str(exc)}
+                )
+            else:
+                created.append(shift)
+        store.audit(
+            actor=actor,
+            action="rota.materialised",
+            entity="rota_template",
+            entity_id=0,
+            detail={
+                "week_start": week_start.isoformat(),
+                "created": len(created),
+                "skipped": len(skipped),
+            },
+        )
+    return {
+        "week_start": week_start.isoformat(),
+        "created": [shift.to_dict() for shift in created],
+        "created_count": len(created),
+        "skipped": skipped,
+    }
