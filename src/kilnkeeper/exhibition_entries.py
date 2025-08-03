@@ -299,3 +299,27 @@ def judge_entry(
             detail={"award_label": award_label.strip(), "award_rank": award_rank},
         )
         return get_entry(store, entry_id)
+
+
+def update_asking_price(
+    store: Store, entry_id: int, *, asking_price_cents: int, actor: str
+) -> ExhibitionEntry:
+    actor = require_actor(actor)
+    if asking_price_cents <= 0:
+        raise ValidationError("asking price must be positive")
+    with store.transaction():
+        entry = get_entry(store, entry_id)
+        if entry.status not in ("entered", "accepted"):
+            raise ConflictError(f"a {entry.status} entry cannot change price")
+        store.execute(
+            "UPDATE exhibition_entries SET asking_price_cents = ?, updated_at = ? WHERE id = ?",
+            (asking_price_cents, format_instant(now_utc()), entry_id),
+        )
+        store.audit(
+            actor=actor,
+            action="exhibition_entry.price_updated",
+            entity="exhibition_entry",
+            entity_id=entry_id,
+            detail={"asking_price_cents": asking_price_cents},
+        )
+        return get_entry(store, entry_id)

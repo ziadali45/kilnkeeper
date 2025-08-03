@@ -666,4 +666,9 @@ LATE_MIGRATIONS: tuple[tuple[str, ...], ...] = (
         """,
         "CREATE INDEX rota_templates_staff_idx ON rota_templates (staff_id, status)",
     ),
+    # 55: exhibition sale returns.
+    (
+        "ALTER TABLE exhibition_sales ADD COLUMN returned_at TEXT",
+        "ALTER TABLE exhibition_sales ADD COLUMN return_reason TEXT NOT NULL DEFAULT ''",
+    ),
 )
