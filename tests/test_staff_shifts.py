@@ -146,3 +146,44 @@ def test_shift_payment_void_and_guards(memory_store: Store) -> None:
         actor=ACTOR,
     )
     assert cancel_shift(memory_store, third.id, actor=ACTOR).status == "cancelled"
+
+
+def test_rota_materialises_week_idempotently(memory_store: Store) -> None:
+    from datetime import date
+
+    from kilnkeeper.rota import add_template, list_templates, materialise_week
+
+    staff_id = _tech(memory_store)
+    add_template(
+        memory_store,
+        staff_id=staff_id,
+        weekday=1,
+        start_minute=9 * 60,
+        end_minute=13 * 60,
+        actor=ACTOR,
+    )
+    add_template(
+        memory_store,
+        staff_id=staff_id,
+        weekday=3,
+        start_minute=9 * 60,
+        end_minute=13 * 60,
+        actor=ACTOR,
+    )
+    assert len(list_templates(memory_store, staff_id=staff_id)) == 2
+    with pytest.raises(ConflictError, match="already covers"):
+        add_template(
+            memory_store,
+            staff_id=staff_id,
+            weekday=1,
+            start_minute=10 * 60,
+            end_minute=12 * 60,
+            actor=ACTOR,
+        )
+    monday = date(2027, 5, 3)
+    assert monday.weekday() == 0
+    result = materialise_week(memory_store, week_start=monday, actor=ACTOR)
+    assert result["created_count"] == 2
+    again = materialise_week(memory_store, week_start=monday, actor=ACTOR)
+    assert again["created_count"] == 0
+    assert len(again["skipped"]) == 2  # type: ignore[arg-type]
