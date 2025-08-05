@@ -90,6 +90,16 @@ def _register_shows(sub: SubParsers) -> HandlerMap:
     sales.add_argument("--payout-status", choices=("owed", "paid"))
     add_page_args(sales)
 
+    price = commands.add_parser("entry-price", help="change an entry asking price")
+    price.add_argument("entry_id", type=int)
+    price.add_argument("--asking-price", required=True)
+    add_actor(price)
+
+    sale_return = commands.add_parser("sale-return", help="return a sold entry")
+    sale_return.add_argument("sale_id", type=int)
+    sale_return.add_argument("--reason", required=True)
+    add_actor(sale_return)
+
     pay = commands.add_parser("pay-maker", help="pay the maker for a sale")
     pay.add_argument("sale_id", type=int)
     pay.add_argument("--method", default="cash")
@@ -107,6 +117,8 @@ def _register_shows(sub: SubParsers) -> HandlerMap:
         ("exhibition", "entry-sell"): _entry_sell,
         ("exhibition", "sales"): _sales,
         ("exhibition", "pay-maker"): _pay_maker,
+        ("exhibition", "entry-price"): _entry_price,
+        ("exhibition", "sale-return"): _sale_return,
         ("exhibition", "create"): _create,
         ("exhibition", "list"): _list,
         ("exhibition", "show"): _show,
@@ -253,3 +265,20 @@ def _pay_maker(store: Store, args: argparse.Namespace) -> object:
     return pay_maker(
         store, args.sale_id, actor=args.actor, method=args.method, reference=args.reference
     ).to_dict()
+
+
+def _entry_price(store: Store, args: argparse.Namespace) -> object:
+    from kilnkeeper.exhibition_entries import update_asking_price
+
+    return update_asking_price(
+        store,
+        args.entry_id,
+        asking_price_cents=parse_cents(args.asking_price),
+        actor=args.actor,
+    ).to_dict()
+
+
+def _sale_return(store: Store, args: argparse.Namespace) -> object:
+    from kilnkeeper.exhibition_sales import return_sale
+
+    return return_sale(store, args.sale_id, actor=args.actor, reason=args.reason).to_dict()
