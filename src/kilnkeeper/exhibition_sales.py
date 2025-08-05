@@ -172,3 +172,61 @@ def pay_maker(
             detail={"owed_cents": sale.owed_cents, "method": method},
         )
         return get_sale(store, sale_id)
+
+
+def return_sale(store: Store, sale_id: int, *, actor: str, reason: str) -> ExhibitionSale:
+    """Take a sold piece back: refund, un-owe the maker, piece ready.
+
+    Refused once the maker has been paid — that money has left, and
+    clawing it back is a separate conversation the desk must have.
+    """
+    from kilnkeeper.billing import create_charge
+
+    actor = require_actor(actor)
+    if not reason.strip():
+        raise ValidationError("returning an exhibition sale needs a reason")
+    with store.transaction():
+        sale = get_sale(store, sale_id)
+        row = store.one("SELECT returned_at FROM exhibition_sales WHERE id = ?", (sale_id,))
+        assert row is not None
+        if row["returned_at"] is not None:
+            raise ConflictError(f"exhibition sale {sale_id} already returned")
+        if sale.payout_status == "paid":
+            raise ConflictError("maker already paid; sale cannot be returned")
+        entry = get_entry(store, sale.entry_id)
+        stamp = format_instant(now_utc())
+        store.execute(
+            "UPDATE exhibition_sales SET returned_at = ?, return_reason = ? WHERE id = ?",
+            (stamp, reason.strip(), sale_id),
+        )
+        if sale.charge_id is not None and sale.buyer_member_id is not None:
+            create_charge(
+                store,
+                member_id=sale.buyer_member_id,
+                kind="adjustment",
+                amount_cents=-sale.price_cents,
+                description=f"Exhibition sale returned: {reason.strip()}",
+                actor=actor,
+                source_type="exhibition_sale_return",
+                source_id=sale_id,
+            )
+        store.execute(
+            "UPDATE exhibition_entries SET status = 'returned', updated_at = ? WHERE id = ?",
+            (stamp, entry.id),
+        )
+        transition_piece(
+            store,
+            entry.piece_id,
+            "ready",
+            actor=actor,
+            note="exhibition sale returned",
+            via_shop=True,
+        )
+        store.audit(
+            actor=actor,
+            action="exhibition_sale.returned",
+            entity="exhibition_sale",
+            entity_id=sale_id,
+            detail={"reason": reason.strip(), "price_cents": sale.price_cents},
+        )
+        return get_sale(store, sale_id)
