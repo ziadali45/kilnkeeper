@@ -21,13 +21,14 @@ def exhibitions_report(store: Store, *, now: datetime | None = None) -> dict[str
             WHERE en.exhibition_id = e.id AND en.status = 'sold') AS sold,
           (SELECT COALESCE(SUM(s.price_cents), 0) FROM exhibition_sales s
             JOIN exhibition_entries en ON en.id = s.entry_id
-            WHERE en.exhibition_id = e.id) AS gross_cents,
+            WHERE en.exhibition_id = e.id AND s.returned_at IS NULL) AS gross_cents,
           (SELECT COALESCE(SUM(s.commission_cents), 0) FROM exhibition_sales s
             JOIN exhibition_entries en ON en.id = s.entry_id
-            WHERE en.exhibition_id = e.id) AS commission_cents,
+            WHERE en.exhibition_id = e.id AND s.returned_at IS NULL) AS commission_cents,
           (SELECT COALESCE(SUM(s.owed_cents), 0) FROM exhibition_sales s
             JOIN exhibition_entries en ON en.id = s.entry_id
-            WHERE en.exhibition_id = e.id AND s.payout_status = 'owed') AS owed_cents,
+            WHERE en.exhibition_id = e.id AND s.payout_status = 'owed'
+              AND s.returned_at IS NULL) AS owed_cents,
           (SELECT COALESCE(SUM(c.amount_cents), 0) FROM charges c
             JOIN exhibition_entries en ON en.id = c.source_id
             WHERE c.source_type = 'exhibition_entry' AND c.kind = 'exhibition'

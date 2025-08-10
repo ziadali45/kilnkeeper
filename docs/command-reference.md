@@ -805,5 +805,10 @@ Percentages are one-decimal; a zero denominator renders `null`
 - `staff timesheet STAFF_ID` — completed shifts, earned and unpaid.
 - `staff pay-timesheet STAFF_ID [--method M] [--reference TEXT]
   --actor ACTOR` — pays each unpaid completed shift once.
+- `staff rota-add STAFF_ID --weekday N --starts HH:MM --ends HH:MM
+  [--role R] --actor ACTOR`, `staff rota-list [--staff ID]`,
+  `staff rota-run --week-start MONDAY [--staff ID] --actor ACTOR` —
+  weekly templates materialised into shifts; clashes are skipped
+  and reported, so re-running a week is safe.
 - `report shift-coverage [--days N]` — live kiln loads with no
   technician shift overlapping.

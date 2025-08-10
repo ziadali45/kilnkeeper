@@ -253,3 +253,41 @@ def test_exhibition_cancel_refunds_and_sale_guards(memory_store: Store) -> None:
     )
     accept_entry(memory_store, entry4.id, actor=ACTOR)
     assert return_entry(memory_store, entry4.id, actor=ACTOR).status == "returned"
+
+
+def test_sale_return_refunds_and_restores_piece(memory_store: Store) -> None:
+    from kilnkeeper.billing import member_balance_cents
+    from kilnkeeper.exhibition_entries import accept_entry, add_entry
+    from kilnkeeper.exhibition_sales import return_sale, sell_entry
+    from kilnkeeper.exhibitions import open_exhibition
+    from kilnkeeper.members import create_member
+    from kilnkeeper.pieces import get_piece
+    from kilnkeeper.reports.exhibitions import exhibitions_report
+
+    member = create_member(memory_store, name="Ada", email="ada@example.org", actor=ACTOR)
+    buyer = create_member(memory_store, name="Ben", email="ben@example.org", actor=ACTOR)
+    show = _show(memory_store, _room(memory_store), commission_percent=20)
+    piece_id = _piece(memory_store, member.id)
+    entry = add_entry(
+        memory_store,
+        exhibition_id=show.id,
+        piece_id=piece_id,
+        asking_price_cents=10000,
+        actor=ACTOR,
+    )
+    accept_entry(memory_store, entry.id, actor=ACTOR)
+    open_exhibition(memory_store, show.id, actor=ACTOR)
+    sale = sell_entry(
+        memory_store,
+        entry.id,
+        actor=ACTOR,
+        payment_method="on_account",
+        buyer_member_id=buyer.id,
+    )
+    assert exhibitions_report(memory_store)["gross_cents"] == 10000
+    return_sale(memory_store, sale.id, actor=ACTOR, reason="cracked on the way home")
+    assert member_balance_cents(memory_store, buyer.id) == 0
+    assert get_piece(memory_store, piece_id).state == "ready"
+    assert exhibitions_report(memory_store)["gross_cents"] == 0
+    with pytest.raises(ConflictError, match="already returned"):
+        return_sale(memory_store, sale.id, actor=ACTOR, reason="again")
