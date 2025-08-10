@@ -491,3 +491,56 @@ def test_milestone_guards(memory_store: Store) -> None:
     with pytest.raises(ConflictError, match="waived"):
         complete_milestone(memory_store, commission.id, second.id, actor=ACTOR)
     assert [m.id for m in list_milestones(memory_store, commission.id)] == [first.id, second.id]
+
+
+def test_cancel_dispositions_and_guards(memory_store: Store) -> None:
+    client = _client(memory_store)
+    commission = create_commission(
+        memory_store, client, title="Vase", total_price_cents=10_000, actor=ACTOR
+    )
+    with pytest.raises(ValidationError, match="reason"):
+        cancel_commission(memory_store, commission.id, actor=ACTOR, reason=" ")
+    with pytest.raises(ValidationError, match="piece_disposition"):
+        cancel_commission(
+            memory_store, commission.id, actor=ACTOR, reason="x", piece_disposition="burn"
+        )
+    accept_commission(memory_store, commission.id, actor=ACTOR)
+    piece = create_piece(
+        memory_store,
+        member_id=client,
+        title="Vase",
+        clay_body="stoneware",
+        weight_grams=500,
+        actor=ACTOR,
+        initial_state="ready",
+    )
+    link_piece(memory_store, commission.id, piece.id, actor=ACTOR)
+    cancelled = cancel_commission(
+        memory_store,
+        commission.id,
+        actor=ACTOR,
+        reason="client left",
+        piece_disposition="returned_as_is",
+    )
+    payload = cancelled.to_dict()
+    assert payload["disposition_outcomes"][0]["applied"] is True  # type: ignore[index]
+    assert get_piece(memory_store, piece.id).state == "picked_up"
+    with pytest.raises(ConflictError, match="cannot cancel"):
+        cancel_commission(memory_store, commission.id, actor=ACTOR, reason="again")
+    second = create_commission(
+        memory_store, client, title="Bowl", total_price_cents=5000, actor=ACTOR
+    )
+    accept_commission(memory_store, second.id, actor=ACTOR)
+    thrown = create_piece(
+        memory_store,
+        member_id=client,
+        title="Bowl",
+        clay_body="stoneware",
+        weight_grams=300,
+        actor=ACTOR,
+    )
+    link_piece(memory_store, second.id, thrown.id, actor=ACTOR)
+    cancel_commission(
+        memory_store, second.id, actor=ACTOR, reason="no", piece_disposition="discard"
+    )
+    assert get_piece(memory_store, thrown.id).state == "discarded"
