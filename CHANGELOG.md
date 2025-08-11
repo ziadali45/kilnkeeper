@@ -6,6 +6,14 @@ source of truth and packaging reads it from there.
 
 ## Unreleased
 
+## 0.22.0 — 2026-12-27
+
+- Weekly rota templates materialised into shifts (clashes skipped
+  and reported, re-runs safe); exhibition sale returns before maker
+  payout and entry asking-price updates; promo targets validated;
+  gift reload/redeem request-id idempotency; sale/booking replays
+  must match promo and gift terms.
+
 ## 0.21.0 — 2026-12-27
 
 - Staff and shifts: roles with hourly rates, overlap refusal,
