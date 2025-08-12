@@ -671,4 +671,36 @@ LATE_MIGRATIONS: tuple[tuple[str, ...], ...] = (
         "ALTER TABLE exhibition_sales ADD COLUMN returned_at TEXT",
         "ALTER TABLE exhibition_sales ADD COLUMN return_reason TEXT NOT NULL DEFAULT ''",
     ),
+    # 56: exhibition capacity and entry waitlist.
+    (
+        "ALTER TABLE exhibitions ADD COLUMN max_entries INTEGER"
+        " CHECK (max_entries IS NULL OR max_entries >= 1)",
+        """
+        CREATE TABLE exhibition_entries_new (
+            id INTEGER PRIMARY KEY,
+            exhibition_id INTEGER NOT NULL REFERENCES exhibitions(id),
+            piece_id INTEGER NOT NULL REFERENCES pieces(id),
+            member_id INTEGER NOT NULL REFERENCES members(id),
+            asking_price_cents INTEGER NOT NULL CHECK (asking_price_cents > 0),
+            status TEXT NOT NULL DEFAULT 'entered'
+                CHECK (status IN ('entered', 'accepted', 'rejected',
+                    'withdrawn', 'sold', 'returned', 'waitlisted')),
+            fee_charge_id INTEGER REFERENCES charges(id),
+            award_label TEXT NOT NULL DEFAULT '',
+            award_rank INTEGER CHECK (award_rank IS NULL OR award_rank >= 1),
+            judge_name TEXT NOT NULL DEFAULT '',
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """,
+        "INSERT INTO exhibition_entries_new SELECT * FROM exhibition_entries",
+        "DROP TABLE exhibition_entries",
+        "ALTER TABLE exhibition_entries_new RENAME TO exhibition_entries",
+        "CREATE INDEX exhibition_entries_show_idx"
+        " ON exhibition_entries (exhibition_id, status, id)",
+        "CREATE UNIQUE INDEX exhibition_entries_live_piece_idx"
+        " ON exhibition_entries (piece_id)"
+        " WHERE status IN ('entered', 'accepted', 'waitlisted')",
+    ),
 )
