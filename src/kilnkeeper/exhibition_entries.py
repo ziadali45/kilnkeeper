@@ -17,7 +17,15 @@ from kilnkeeper.query import ClauseBuilder, get_or_404, page_clause
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import format_instant, now_utc
 
-STATUSES = ("entered", "accepted", "rejected", "withdrawn", "sold", "returned")
+STATUSES = (
+    "entered",
+    "accepted",
+    "rejected",
+    "withdrawn",
+    "sold",
+    "returned",
+    "waitlisted",
+)
 SHOWABLE_STATES = ("glaze_fired", "ready", "picked_up")
 
 
@@ -109,7 +117,7 @@ def add_entry(
             )
         live = store.one(
             "SELECT id FROM exhibition_entries WHERE piece_id = ?"
-            " AND status IN ('entered', 'accepted')",
+            " AND status IN ('entered', 'accepted', 'waitlisted')",
             (piece_id,),
         )
         if live is not None:
@@ -170,10 +178,15 @@ def withdraw_entry(store: Store, entry_id: int, *, actor: str) -> ExhibitionEntr
     with store.transaction():
         entry = get_entry(store, entry_id)
         withdrawn = _set_entry_status(
-            store, entry_id, actor=actor, status="withdrawn", allowed=("entered", "accepted")
+            store,
+            entry_id,
+            actor=actor,
+            status="withdrawn",
+            allowed=("entered", "accepted", "waitlisted"),
         )
         if entry.status == "accepted":
             refund_entry_fee(store, entry, actor=actor, reason="entry withdrawn")
+            promote_waitlisted(store, entry.exhibition_id, actor=actor)
         return withdrawn
 
 
@@ -197,6 +210,26 @@ def accept_entry(store: Store, entry_id: int, *, actor: str) -> ExhibitionEntry:
         show = get_exhibition(store, entry.exhibition_id)
         if show.status not in ("draft", "open"):
             raise ConflictError(f"a {show.status} exhibition accepts no entries")
+        if show.max_entries is not None:
+            accepted = store.scalar(
+                "SELECT COUNT(*) FROM exhibition_entries"
+                " WHERE exhibition_id = ? AND status = 'accepted'",
+                (show.id,),
+            )
+            if isinstance(accepted, int) and accepted >= show.max_entries:
+                store.execute(
+                    "UPDATE exhibition_entries SET status = 'waitlisted',"
+                    " updated_at = ? WHERE id = ?",
+                    (format_instant(now_utc()), entry_id),
+                )
+                store.audit(
+                    actor=actor,
+                    action="exhibition_entry.waitlisted",
+                    entity="exhibition_entry",
+                    entity_id=entry_id,
+                    detail={"exhibition_id": show.id, "max_entries": show.max_entries},
+                )
+                return get_entry(store, entry_id)
         fee_charge_id = entry.fee_charge_id
         if show.entry_fee_cents > 0:
             charge = create_charge(
@@ -323,3 +356,39 @@ def update_asking_price(
             detail={"asking_price_cents": asking_price_cents},
         )
         return get_entry(store, entry_id)
+
+
+def promote_waitlisted(store: Store, exhibition_id: int, *, actor: str) -> ExhibitionEntry | None:
+    """Accept the head of the entry waitlist when a place frees up."""
+    actor = require_actor(actor)
+    with store.transaction():
+        show = get_exhibition(store, exhibition_id)
+        if show.max_entries is not None:
+            accepted = store.scalar(
+                "SELECT COUNT(*) FROM exhibition_entries"
+                " WHERE exhibition_id = ? AND status = 'accepted'",
+                (exhibition_id,),
+            )
+            if isinstance(accepted, int) and accepted >= show.max_entries:
+                return None
+        head = store.one(
+            "SELECT id FROM exhibition_entries WHERE exhibition_id = ?"
+            " AND status = 'waitlisted' ORDER BY id LIMIT 1",
+            (exhibition_id,),
+        )
+        if head is None:
+            return None
+        entry_id = int(head["id"])
+        store.execute(
+            "UPDATE exhibition_entries SET status = 'entered', updated_at = ? WHERE id = ?",
+            (format_instant(now_utc()), entry_id),
+        )
+        promoted = accept_entry(store, entry_id, actor=actor)
+        store.audit(
+            actor=actor,
+            action="exhibition_entry.promoted",
+            entity="exhibition_entry",
+            entity_id=entry_id,
+            detail={"exhibition_id": exhibition_id},
+        )
+        return promoted
