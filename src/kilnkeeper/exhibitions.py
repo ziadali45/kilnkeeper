@@ -32,6 +32,7 @@ class Exhibition:
     window: Window
     entry_fee_cents: int
     commission_percent: int
+    max_entries: int | None
     status: str
     cancel_reason: str
 
@@ -44,6 +45,7 @@ class Exhibition:
             "ends_at": format_instant(self.window.end),
             "entry_fee_cents": self.entry_fee_cents,
             "commission_percent": self.commission_percent,
+            "max_entries": self.max_entries,
             "status": self.status,
             "cancel_reason": self.cancel_reason,
         }
@@ -57,6 +59,7 @@ def _from_row(row: sqlite3.Row) -> Exhibition:
         window=Window(parse_instant(str(row["starts_at"])), parse_instant(str(row["ends_at"]))),
         entry_fee_cents=int(row["entry_fee_cents"]),
         commission_percent=int(row["commission_percent"]),
+        max_entries=row["max_entries"],
         status=str(row["status"]),
         cancel_reason=str(row["cancel_reason"]),
     )
@@ -93,6 +96,7 @@ def create_exhibition(
     actor: str,
     entry_fee_cents: int = 0,
     commission_percent: int = 0,
+    max_entries: int | None = None,
 ) -> Exhibition:
     actor = require_actor(actor)
     cleaned = name.strip()
@@ -102,6 +106,8 @@ def create_exhibition(
         raise ValidationError("entry fee must not be negative")
     if not 0 <= commission_percent <= 100:
         raise ValidationError("commission percent must be between 0 and 100")
+    if max_entries is not None and max_entries < 1:
+        raise ValidationError("max_entries must be at least 1")
     with store.transaction():
         room = get_resource(store, room_resource_id)
         if room.kind != "room":
@@ -109,8 +115,8 @@ def create_exhibition(
         stamp = format_instant(now_utc())
         cursor = store.execute(
             "INSERT INTO exhibitions (name, room_resource_id, starts_at, ends_at,"
-            " entry_fee_cents, commission_percent, created_by, created_at, updated_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " entry_fee_cents, commission_percent, max_entries, created_by, created_at,"
+            " updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 cleaned,
                 room_resource_id,
@@ -118,6 +124,7 @@ def create_exhibition(
                 format_instant(window.end),
                 entry_fee_cents,
                 commission_percent,
+                max_entries,
                 actor,
                 stamp,
                 stamp,

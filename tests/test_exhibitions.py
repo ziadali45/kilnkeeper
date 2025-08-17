@@ -291,3 +291,37 @@ def test_sale_return_refunds_and_restores_piece(memory_store: Store) -> None:
     assert exhibitions_report(memory_store)["gross_cents"] == 0
     with pytest.raises(ConflictError, match="already returned"):
         return_sale(memory_store, sale.id, actor=ACTOR, reason="again")
+
+
+def test_exhibition_capacity_waitlist_promotion(memory_store: Store) -> None:
+    from kilnkeeper.billing import member_balance_cents
+    from kilnkeeper.exhibition_entries import accept_entry, add_entry, get_entry, withdraw_entry
+    from kilnkeeper.members import create_member
+
+    member = create_member(memory_store, name="Ada", email="ada@example.org", actor=ACTOR)
+    show = _show(memory_store, _room(memory_store), entry_fee_cents=500, max_entries=1)
+    first = add_entry(
+        memory_store,
+        exhibition_id=show.id,
+        piece_id=_piece(memory_store, member.id),
+        asking_price_cents=1000,
+        actor=ACTOR,
+    )
+    second = add_entry(
+        memory_store,
+        exhibition_id=show.id,
+        piece_id=_piece(memory_store, member.id),
+        asking_price_cents=1000,
+        actor=ACTOR,
+    )
+    assert accept_entry(memory_store, first.id, actor=ACTOR).status == "accepted"
+    waitlisted = accept_entry(memory_store, second.id, actor=ACTOR)
+    assert waitlisted.status == "waitlisted"
+    assert waitlisted.fee_charge_id is None
+    assert member_balance_cents(memory_store, member.id) == 500
+    withdraw_entry(memory_store, first.id, actor=ACTOR)
+    promoted = get_entry(memory_store, second.id)
+    assert promoted.status == "accepted"
+    assert promoted.fee_charge_id is not None
+    # First fee refunded, promoted fee charged: still one fee owed.
+    assert member_balance_cents(memory_store, member.id) == 500

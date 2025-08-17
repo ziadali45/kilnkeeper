@@ -36,6 +36,7 @@ def _register_shows(sub: SubParsers) -> HandlerMap:
     create.add_argument("--ends", required=True, help="ISO instant")
     create.add_argument("--entry-fee", default="0", help="e.g. 5.00")
     create.add_argument("--commission-percent", type=int, default=0)
+    create.add_argument("--max-entries", type=int)
     add_actor(create)
 
     listing = commands.add_parser("list", help="list exhibitions")
@@ -137,6 +138,7 @@ def _create(store: Store, args: argparse.Namespace) -> object:
         actor=args.actor,
         entry_fee_cents=parse_cents(args.entry_fee),
         commission_percent=args.commission_percent,
+        max_entries=args.max_entries,
     ).to_dict()
 
 

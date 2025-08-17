@@ -768,7 +768,8 @@ Percentages are one-decimal; a zero denominator renders `null`
 ## `exhibition`
 
 - `exhibition create --name TEXT --room ID --starts ISO --ends ISO
-  [--entry-fee AMOUNT] [--commission-percent N] --actor ACTOR` — a
+  [--entry-fee AMOUNT] [--commission-percent N] [--max-entries N]
+  --actor ACTOR` — a
   draft show; opening commits the room window against bookings,
   class sessions and other open shows.
 - `exhibition list [--status S] [--room ID]`, `exhibition show ID`.
@@ -780,7 +781,9 @@ Percentages are one-decimal; a zero denominator renders `null`
 - `exhibition entry-list ID [--status S]`.
 - `exhibition entry-accept|entry-reject|entry-withdraw|entry-return
   ENTRY_ID --actor ACTOR` — acceptance charges the entry fee;
-  withdrawing an accepted entry refunds it.
+  withdrawing an accepted entry refunds it. At capacity,
+  acceptance waitlists the entry (no fee) and a freed place
+  promotes the head of the waitlist.
 - `exhibition entry-judge ENTRY_ID --judge NAME --award TEXT
   [--rank N] --actor ACTOR` — awards while the show is open.
 - `exhibition entry-sell ENTRY_ID [--method M] [--buyer ID]
