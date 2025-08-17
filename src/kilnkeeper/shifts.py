@@ -185,3 +185,54 @@ def cancel_shift(store: Store, shift_id: int, *, actor: str) -> Shift:
 
 def no_show_shift(store: Store, shift_id: int, *, actor: str) -> Shift:
     return _set_shift_status(store, shift_id, actor=actor, status="no_show")
+
+
+def swap_shift(store: Store, shift_id: int, *, to_staff_id: int, actor: str) -> Shift:
+    """Hand a scheduled shift to another active staff member.
+
+    The rate re-snapshots to the new person's rate; overlap rules
+    apply to the receiver exactly as at scheduling.
+    """
+    from kilnkeeper.errors import ConflictError, require_actor
+    from kilnkeeper.staff import get_staff
+    from kilnkeeper.timewin import now_utc
+
+    actor = require_actor(actor)
+    with store.transaction():
+        shift = get_shift(store, shift_id)
+        if shift.status != "scheduled":
+            raise ConflictError(f"a {shift.status} shift cannot be swapped")
+        receiver = get_staff(store, to_staff_id)
+        if receiver.status != "active":
+            raise ConflictError(f"staff {to_staff_id} is {receiver.status}")
+        if to_staff_id == shift.staff_id:
+            raise ConflictError("shift already belongs to that staff member")
+        clash = store.one(
+            "SELECT id FROM staff_shifts WHERE staff_id = ?"
+            " AND status IN ('scheduled', 'completed')"
+            " AND starts_at < ? AND ? < ends_at AND id != ? ORDER BY id LIMIT 1",
+            (
+                to_staff_id,
+                format_instant(shift.window.end),
+                format_instant(shift.window.start),
+                shift_id,
+            ),
+        )
+        if clash is not None:
+            raise ConflictError(
+                f"staff {to_staff_id} already has shift {int(clash['id'])} in that window",
+                details={"staff_id": to_staff_id, "shift_id": int(clash["id"])},
+            )
+        store.execute(
+            "UPDATE staff_shifts SET staff_id = ?, hourly_rate_cents = ?,"
+            " updated_at = ? WHERE id = ?",
+            (to_staff_id, receiver.hourly_rate_cents, format_instant(now_utc()), shift_id),
+        )
+        store.audit(
+            actor=actor,
+            action="staff_shift.swapped",
+            entity="staff_shift",
+            entity_id=shift_id,
+            detail={"from_staff_id": shift.staff_id, "to_staff_id": to_staff_id},
+        )
+        return get_shift(store, shift_id)
