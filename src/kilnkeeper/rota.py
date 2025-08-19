@@ -221,6 +221,8 @@ def materialise_weeks(
         "week_start": week_start.isoformat(),
         "weeks": weeks,
         "created_count": sum(int(str(run["created_count"])) for run in runs),
-        "skipped_count": sum(len(run["skipped"]) for run in runs),  # type: ignore[arg-type]
+        "skipped_count": sum(
+            len(run["skipped"]) if isinstance(run["skipped"], list) else 0 for run in runs
+        ),
         "runs": runs,
     }
