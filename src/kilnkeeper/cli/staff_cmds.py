@@ -83,9 +83,16 @@ def _register_staff(sub: SubParsers) -> HandlerMap:
     rota_run = commands.add_parser("rota-run", help="materialise one rota week")
     rota_run.add_argument("--week-start", required=True, help="Monday YYYY-MM-DD")
     rota_run.add_argument("--staff", type=int)
+    rota_run.add_argument("--weeks", type=int, default=1)
     add_actor(rota_run)
 
+    swap = commands.add_parser("shift-swap", help="hand a shift to another person")
+    swap.add_argument("shift_id", type=int)
+    swap.add_argument("--to", type=int, required=True)
+    add_actor(swap)
+
     return {
+        ("staff", "shift-swap"): _shift_swap,
         ("staff", "rota-add"): _rota_add,
         ("staff", "rota-list"): _rota_list,
         ("staff", "rota-run"): _rota_run,
@@ -242,4 +249,16 @@ def _rota_run(store: Store, args: argparse.Namespace) -> object:
         week_start = date.fromisoformat(args.week_start)
     except ValueError as exc:
         raise ValidationError(f"week-start must be YYYY-MM-DD, got {args.week_start!r}") from exc
-    return materialise_week(store, week_start=week_start, actor=args.actor, staff_id=args.staff)
+    if args.weeks == 1:
+        return materialise_week(store, week_start=week_start, actor=args.actor, staff_id=args.staff)
+    from kilnkeeper.rota import materialise_weeks
+
+    return materialise_weeks(
+        store, week_start=week_start, weeks=args.weeks, actor=args.actor, staff_id=args.staff
+    )
+
+
+def _shift_swap(store: Store, args: argparse.Namespace) -> object:
+    from kilnkeeper.shifts import swap_shift
+
+    return swap_shift(store, args.shift_id, to_staff_id=args.to, actor=args.actor).to_dict()
