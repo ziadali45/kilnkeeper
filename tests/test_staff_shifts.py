@@ -187,3 +187,22 @@ def test_rota_materialises_week_idempotently(memory_store: Store) -> None:
     again = materialise_week(memory_store, week_start=monday, actor=ACTOR)
     assert again["created_count"] == 0
     assert len(again["skipped"]) == 2  # type: ignore[arg-type]
+
+
+def test_shift_swap_resnapshots_rate(memory_store: Store) -> None:
+    from kilnkeeper.shifts import swap_shift
+    from kilnkeeper.staff import add_staff
+
+    tess = _tech(memory_store)
+    sam = add_staff(memory_store, name="Sam", role="desk", hourly_rate_cents=1500, actor=ACTOR).id
+    shift = schedule_shift(
+        memory_store,
+        staff_id=tess,
+        window=Window(START, START + timedelta(hours=4)),
+        actor=ACTOR,
+    )
+    swapped = swap_shift(memory_store, shift.id, to_staff_id=sam, actor=ACTOR)
+    assert swapped.staff_id == sam
+    assert swapped.hourly_rate_cents == 1500
+    with pytest.raises(ConflictError, match="already belongs"):
+        swap_shift(memory_store, shift.id, to_staff_id=sam, actor=ACTOR)

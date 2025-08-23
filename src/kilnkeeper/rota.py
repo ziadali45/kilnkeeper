@@ -194,3 +194,35 @@ def materialise_week(
         "created_count": len(created),
         "skipped": skipped,
     }
+
+
+def materialise_weeks(
+    store: Store,
+    *,
+    week_start: date,
+    weeks: int,
+    actor: str,
+    staff_id: int | None = None,
+) -> dict[str, object]:
+    """Materialise several consecutive rota weeks in one run."""
+    actor = require_actor(actor)
+    if not 1 <= weeks <= 52:
+        raise ValidationError("weeks must be between 1 and 52")
+    runs = [
+        materialise_week(
+            store,
+            week_start=week_start + timedelta(weeks=offset),
+            actor=actor,
+            staff_id=staff_id,
+        )
+        for offset in range(weeks)
+    ]
+    return {
+        "week_start": week_start.isoformat(),
+        "weeks": weeks,
+        "created_count": sum(int(str(run["created_count"])) for run in runs),
+        "skipped_count": sum(
+            len(run["skipped"]) if isinstance(run["skipped"], list) else 0 for run in runs
+        ),
+        "runs": runs,
+    }
