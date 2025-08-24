@@ -173,3 +173,97 @@ def test_exhibition_cli_end_to_end(cli_db: str, capsys: pytest.CaptureFixture[st
     capsys.readouterr()
     assert run_cli(cli_db, "exhibition", "close", "1", "--actor", "desk") == 0
     capsys.readouterr()
+
+
+def test_rota_and_swap_cli(cli_db: str, capsys: pytest.CaptureFixture[str]) -> None:
+    assert (
+        run_cli(
+            cli_db,
+            "staff",
+            "add",
+            "--name",
+            "Tess",
+            "--role",
+            "technician",
+            "--hourly-rate",
+            "20.00",
+            "--actor",
+            "manager",
+        )
+        == 0
+    )
+    capsys.readouterr()
+    assert (
+        run_cli(
+            cli_db,
+            "staff",
+            "add",
+            "--name",
+            "Sam",
+            "--role",
+            "desk",
+            "--hourly-rate",
+            "15.00",
+            "--actor",
+            "manager",
+        )
+        == 0
+    )
+    capsys.readouterr()
+    assert (
+        run_cli(
+            cli_db,
+            "staff",
+            "rota-add",
+            "1",
+            "--weekday",
+            "1",
+            "--starts",
+            "09:00",
+            "--ends",
+            "13:00",
+            "--actor",
+            "manager",
+        )
+        == 0
+    )
+    capsys.readouterr()
+    assert run_cli(cli_db, "staff", "rota-list", "--staff", "1") == 0
+    assert len(_json(capsys)) == 1  # type: ignore[arg-type]
+    assert (
+        run_cli(
+            cli_db,
+            "staff",
+            "rota-run",
+            "--week-start",
+            "2027-05-03",
+            "--weeks",
+            "2",
+            "--actor",
+            "manager",
+        )
+        == 0
+    )
+    run = _json(capsys)
+    assert run["created_count"] == 2  # type: ignore[index]
+    assert run_cli(cli_db, "staff", "shift-swap", "1", "--to", "2", "--actor", "manager") == 0
+    swapped = _json(capsys)
+    assert swapped["staff_id"] == 2  # type: ignore[index]
+    assert (
+        run_cli(
+            cli_db,
+            "staff",
+            "rota-add",
+            "1",
+            "--weekday",
+            "9",
+            "--starts",
+            "09:00",
+            "--ends",
+            "13:00",
+            "--actor",
+            "manager",
+        )
+        != 0
+    )
+    capsys.readouterr()
