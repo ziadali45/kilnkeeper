@@ -816,5 +816,9 @@ Percentages are one-decimal; a zero denominator renders `null`
   --actor ACTOR` —
   weekly templates materialised into shifts; clashes are skipped
   and reported, so re-running a week is safe.
+- `staff leave-add STAFF_ID --starts ISO --ends ISO [--reason TEXT]
+  --actor ACTOR`, `staff leave-list [--staff ID]`,
+  `staff leave-cancel ID --actor ACTOR` — unavailability blocks
+  scheduling, swaps and rota materialisation.
 - `report shift-coverage [--days N]` — live kiln loads with no
   technician shift overlapping.

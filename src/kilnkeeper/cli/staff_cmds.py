@@ -91,7 +91,25 @@ def _register_staff(sub: SubParsers) -> HandlerMap:
     swap.add_argument("--to", type=int, required=True)
     add_actor(swap)
 
+    leave_add = commands.add_parser("leave-add", help="record unavailability")
+    leave_add.add_argument("staff_id", type=int)
+    leave_add.add_argument("--starts", required=True)
+    leave_add.add_argument("--ends", required=True)
+    leave_add.add_argument("--reason", default="")
+    add_actor(leave_add)
+
+    leave_list = commands.add_parser("leave-list", help="list unavailability")
+    leave_list.add_argument("--staff", type=int)
+    leave_list.add_argument("--status")
+
+    leave_cancel = commands.add_parser("leave-cancel", help="cancel unavailability")
+    leave_cancel.add_argument("unavailability_id", type=int)
+    add_actor(leave_cancel)
+
     return {
+        ("staff", "leave-add"): _leave_add,
+        ("staff", "leave-list"): _leave_list,
+        ("staff", "leave-cancel"): _leave_cancel,
         ("staff", "shift-swap"): _shift_swap,
         ("staff", "rota-add"): _rota_add,
         ("staff", "rota-list"): _rota_list,
@@ -262,3 +280,31 @@ def _shift_swap(store: Store, args: argparse.Namespace) -> object:
     from kilnkeeper.shifts import swap_shift
 
     return swap_shift(store, args.shift_id, to_staff_id=args.to, actor=args.actor).to_dict()
+
+
+def _leave_add(store: Store, args: argparse.Namespace) -> object:
+    from kilnkeeper.timewin import parse_window
+    from kilnkeeper.unavailability import add_unavailability
+
+    return add_unavailability(
+        store,
+        staff_id=args.staff_id,
+        window=parse_window(args.starts, args.ends),
+        actor=args.actor,
+        reason=args.reason,
+    ).to_dict()
+
+
+def _leave_list(store: Store, args: argparse.Namespace) -> object:
+    from kilnkeeper.unavailability import list_unavailability
+
+    return [
+        record.to_dict()
+        for record in list_unavailability(store, staff_id=args.staff, status=args.status)
+    ]
+
+
+def _leave_cancel(store: Store, args: argparse.Namespace) -> object:
+    from kilnkeeper.unavailability import cancel_unavailability
+
+    return cancel_unavailability(store, args.unavailability_id, actor=args.actor).to_dict()
