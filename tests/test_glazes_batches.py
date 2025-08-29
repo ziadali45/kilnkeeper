@@ -246,3 +246,55 @@ def test_mix_request_id_idempotent(memory_store: Store, studio: dict[str, int]) 
             actor=ACTOR,
             request_id="mix-1",
         )
+
+
+def test_batch_ledger_guards(memory_store: Store, studio: dict[str, int]) -> None:
+    from kilnkeeper.batch_ledger import (
+        add_water,
+        adjust_batch_volume,
+        discard_batch,
+        extend_batch_expiry,
+        waste_batch_volume,
+    )
+
+    batch = mix_batch(
+        memory_store,
+        studio["recipe"],
+        dry_weight_mg=1_000_000,
+        water_ml=800,
+        initial_volume_ml=1000,
+        actor=ACTOR,
+    )
+    with pytest.raises(ValidationError, match="greater than zero"):
+        add_water(memory_store, batch.id, volume_ml=0, actor=ACTOR)
+    with pytest.raises(ValidationError, match="specific_gravity"):
+        add_water(memory_store, batch.id, volume_ml=10, actor=ACTOR, specific_gravity_milli=0)
+    with pytest.raises(ValidationError, match="must not be negative"):
+        adjust_batch_volume(memory_store, batch.id, measured_ml=-1, note="x", actor=ACTOR)
+    with pytest.raises(ValidationError, match="needs a note"):
+        adjust_batch_volume(memory_store, batch.id, measured_ml=1, note=" ", actor=ACTOR)
+    with pytest.raises(ValidationError, match="nothing to adjust"):
+        adjust_batch_volume(
+            memory_store,
+            batch.id,
+            measured_ml=batch.remaining_volume_ml,
+            note="same",
+            actor=ACTOR,
+        )
+    with pytest.raises(ValidationError, match="greater than zero"):
+        waste_batch_volume(memory_store, batch.id, volume_ml=0, note="spill", actor=ACTOR)
+    with pytest.raises(ValidationError, match="needs a note"):
+        waste_batch_volume(memory_store, batch.id, volume_ml=1, note="", actor=ACTOR)
+    discard_batch(memory_store, batch.id, actor=ACTOR, reason="contaminated")
+    with pytest.raises(ConflictError, match="discarded"):
+        add_water(memory_store, batch.id, volume_ml=10, actor=ACTOR)
+    with pytest.raises(ConflictError, match="discarded"):
+        adjust_batch_volume(memory_store, batch.id, measured_ml=1, note="x", actor=ACTOR)
+    with pytest.raises(ConflictError):
+        extend_batch_expiry(
+            memory_store,
+            batch.id,
+            expires_on=__import__("datetime").date(2099, 1, 1),
+            note="still good",
+            actor=ACTOR,
+        )
