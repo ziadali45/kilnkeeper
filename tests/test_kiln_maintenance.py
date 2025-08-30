@@ -118,3 +118,44 @@ def test_baseline_firings_update_applies(memory_store: Store) -> None:
     # Omitting it on a later update keeps the baseline.
     set_profile(memory_store, kiln_id, element_interval_firings=20, actor=ACTOR)
     assert kiln_health(memory_store, kiln_id).firings_since_service == 9
+
+
+def test_profile_and_service_validation(memory_store: Store) -> None:
+    from kilnkeeper.errors import ValidationError
+    from kilnkeeper.resources import create_resource
+
+    kiln_id, _program = seed_kiln(memory_store)
+    wheel = create_resource(memory_store, kind="wheel", name="W1", actor=ACTOR)
+    with pytest.raises(ValidationError, match="greater than zero"):
+        set_profile(memory_store, kiln_id, element_interval_firings=0, actor=ACTOR)
+    with pytest.raises(ValidationError, match="between 1 and 100"):
+        set_profile(memory_store, kiln_id, element_interval_firings=10, actor=ACTOR, warn_percent=0)
+    with pytest.raises(ValidationError, match="must not be negative"):
+        set_profile(
+            memory_store,
+            kiln_id,
+            element_interval_firings=10,
+            actor=ACTOR,
+            baseline_firings=-1,
+        )
+    with pytest.raises(ValidationError, match="not a kiln"):
+        set_profile(memory_store, wheel.id, element_interval_firings=10, actor=ACTOR)
+    with pytest.raises(ValidationError, match="service kind"):
+        record_service(memory_store, kiln_id, kind="paint", actor=ACTOR)
+    with pytest.raises(ValidationError, match="not a kiln"):
+        record_service(memory_store, wheel.id, kind="inspection", actor=ACTOR)
+    record = record_service(
+        memory_store, kiln_id, kind="inspection", actor=ACTOR, notes="looks fine"
+    )
+    assert record.to_dict()["resets_elements"] is False
+    assert list_service_records(memory_store, kiln_id)[0].id == record.id
+    profile = set_profile(
+        memory_store,
+        kiln_id,
+        element_interval_firings=10,
+        actor=ACTOR,
+        baseline_firings=3,
+    )
+    assert profile.to_dict()["baseline_firings"] == 3
+    updated = set_profile(memory_store, kiln_id, element_interval_firings=12, actor=ACTOR)
+    assert updated.baseline_firings == 3
