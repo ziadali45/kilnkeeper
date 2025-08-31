@@ -325,3 +325,20 @@ def test_exhibition_capacity_waitlist_promotion(memory_store: Store) -> None:
     assert promoted.fee_charge_id is not None
     # First fee refunded, promoted fee charged: still one fee owed.
     assert member_balance_cents(memory_store, member.id) == 500
+
+
+def test_exhibition_validation(memory_store: Store) -> None:
+    room_id = _room(memory_store)
+    with pytest.raises(ValidationError, match="needs a name"):
+        _show(memory_store, room_id, name=" ")
+    with pytest.raises(ValidationError, match="must not be negative"):
+        _show(memory_store, room_id, entry_fee_cents=-1)
+    with pytest.raises(ValidationError, match="max_entries"):
+        _show(memory_store, room_id, max_entries=0)
+    with pytest.raises(ValidationError, match="commission"):
+        _show(memory_store, room_id, commission_percent=-1)
+    show = _show(memory_store, room_id, max_entries=2)
+    assert show.to_dict()["max_entries"] == 2
+    assert list_exhibitions(memory_store, status="draft")[0].id == show.id
+    with pytest.raises(ValidationError):
+        list_exhibitions(memory_store, status="pending")
