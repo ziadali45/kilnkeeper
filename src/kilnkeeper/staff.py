@@ -128,3 +128,40 @@ def set_staff_status(store: Store, staff_id: int, status: str, *, actor: str) ->
             detail={},
         )
         return get_staff(store, staff_id)
+
+
+def update_staff_rate(
+    store: Store, staff_id: int, *, hourly_rate_cents: int, actor: str
+) -> StaffMember:
+    """Change the going rate; existing shifts keep their snapshot."""
+    from kilnkeeper.errors import ValidationError, require_actor
+    from kilnkeeper.timewin import format_instant, now_utc
+
+    actor = require_actor(actor)
+    if hourly_rate_cents < 0:
+        raise ValidationError("hourly rate must not be negative")
+    with store.transaction():
+        before = get_staff(store, staff_id)
+        store.execute(
+            "UPDATE staff SET hourly_rate_cents = ?, updated_at = ? WHERE id = ?",
+            (hourly_rate_cents, format_instant(now_utc()), staff_id),
+        )
+        store.audit(
+            actor=actor,
+            action="staff.rate_updated",
+            entity="staff",
+            entity_id=staff_id,
+            detail={
+                "from_cents": before.hourly_rate_cents,
+                "to_cents": hourly_rate_cents,
+            },
+        )
+        return get_staff(store, staff_id)
+
+
+def find_staff_by_name_role(store: Store, name: str, role: str) -> StaffMember | None:
+    row = store.one(
+        "SELECT * FROM staff WHERE name = ? AND role = ? ORDER BY id LIMIT 1",
+        (name, role),
+    )
+    return None if row is None else _from_row(row)
