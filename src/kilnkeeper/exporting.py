@@ -1,7 +1,7 @@
 """Export row shaping and safe file writing.
 
 Exports are round-trippable transfer files (see
-:mod:`kilnkeeper.transfer`): members and pieces in stable order, pieces
+:mod:`kilnkeeper.transfer`): members, pieces and staff in stable order, pieces
 referencing members by email and shelves by ``kind:name`` so a file
 survives moving between databases. Files are PII, so they are written
 ``0600`` via a same-directory temp file and atomic rename.
@@ -46,7 +46,15 @@ def export_rows(store: Store, kind: str) -> list[dict[str, object]]:
             " ORDER BY m.email, p.id"
         )
         return [dict(row) for row in rows]
-    raise ValidationError(f"kind must be 'members' or 'pieces', got {kind!r}")
+    if kind == "staff":
+        rows = store.all(
+            "SELECT s.name, s.role, s.hourly_rate_cents, s.status,"
+            " m.email AS member_email, s.id, s.created_at, s.updated_at"
+            " FROM staff s LEFT JOIN members m ON m.id = s.member_id"
+            " ORDER BY s.name, s.role, s.id"
+        )
+        return [dict(row) for row in rows]
+    raise ValidationError(f"kind must be 'members', 'pieces' or 'staff', got {kind!r}")
 
 
 _FORMULA_LEADERS = ("=", "+", "-", "@", "\t", "\r")
@@ -152,7 +160,7 @@ def export_records(
     file_format: str | None = None,
     force: bool = False,
 ) -> dict[str, object]:
-    """Export members/pieces to a file or stdout payload, audited."""
+    """Export members/pieces/staff to a file or stdout payload, audited."""
     actor = require_actor(actor)
     resolved = infer_format(destination, file_format)
     if destination != "-" and str(store.path) != ":memory:":
