@@ -1,4 +1,4 @@
-"""Import/export commands for members and pieces (CSV + JSON)."""
+"""Import/export commands for members, pieces and staff (CSV + JSON)."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from kilnkeeper.transfer import FORMATS, KINDS, parse_transfer
 
 
 def register(sub: SubParsers) -> HandlerMap:
-    importing = sub.add_parser("import", help="import members or pieces from a file")
+    importing = sub.add_parser("import", help="import members, pieces or staff from a file")
     import_commands = importing.add_subparsers(dest="import_command", required=True)
     for kind in KINDS:
         command = import_commands.add_parser(kind, help=f"import {kind} from CSV or JSON")
@@ -22,11 +22,11 @@ def register(sub: SubParsers) -> HandlerMap:
         command.add_argument("--format", choices=FORMATS, help="default: infer from extension")
         command.add_argument("--atomic", action="store_true", help="roll back all on any failure")
         command.add_argument("--dry-run", action="store_true", help="validate without writing")
-        policies = DUPLICATE_POLICIES if kind == "members" else PIECE_DUPLICATE_POLICIES
+        policies = PIECE_DUPLICATE_POLICIES if kind == "pieces" else DUPLICATE_POLICIES
         command.add_argument("--on-duplicate", choices=policies, default="error")
         add_actor(command)
 
-    exporting = sub.add_parser("export", help="export members or pieces to a file")
+    exporting = sub.add_parser("export", help="export members, pieces or staff to a file")
     export_commands = exporting.add_subparsers(dest="export_command", required=True)
     for kind in KINDS:
         command = export_commands.add_parser(kind, help=f"export {kind} to CSV or JSON")
@@ -38,8 +38,10 @@ def register(sub: SubParsers) -> HandlerMap:
     return {
         ("import", "members"): _import_members,
         ("import", "pieces"): _import_pieces,
+        ("import", "staff"): _import_staff,
         ("export", "members"): _export_members,
         ("export", "pieces"): _export_pieces,
+        ("export", "staff"): _export_staff,
     }
 
 
@@ -75,6 +77,10 @@ def _import_pieces(store: Store, args: argparse.Namespace) -> object:
     return _import(store, args, "pieces")
 
 
+def _import_staff(store: Store, args: argparse.Namespace) -> object:
+    return _import(store, args, "staff")
+
+
 def _export(store: Store, args: argparse.Namespace, kind: str) -> object:
     if args.out == "-" and args.json:
         raise ValidationError(
@@ -96,3 +102,7 @@ def _export_members(store: Store, args: argparse.Namespace) -> object:
 
 def _export_pieces(store: Store, args: argparse.Namespace) -> object:
     return _export(store, args, "pieces")
+
+
+def _export_staff(store: Store, args: argparse.Namespace) -> object:
+    return _export(store, args, "staff")

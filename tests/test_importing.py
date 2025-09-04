@@ -223,3 +223,44 @@ def test_atomic_failure_and_dry_run_leave_audit(memory_store: Store) -> None:
     details = [json.loads(str(row["detail"])) for row in audits]
     assert details[0]["rolled_back"] is True and details[0]["failed"] == 1
     assert details[1]["rolled_back"] is True and details[1]["dry_run"] is True
+
+
+def test_staff_import_export_roundtrip(memory_store: Store) -> None:
+    from kilnkeeper.exporting import export_rows
+    from kilnkeeper.members import create_member
+    from kilnkeeper.staff import list_staff
+    from kilnkeeper.transfer import TransferRow
+
+    create_member(memory_store, name="Tess", email="tess@example.org", actor=ACTOR)
+    rows = [
+        TransferRow(
+            1,
+            {
+                "name": "Tess",
+                "role": "technician",
+                "hourly_rate_cents": 2000,
+                "status": "active",
+                "member_email": "tess@example.org",
+            },
+        ),
+        TransferRow(
+            2,
+            {"name": "Bad", "role": "boss", "hourly_rate_cents": 100},
+        ),
+    ]
+    result = import_rows(memory_store, "staff", rows, actor=ACTOR)
+    assert [row.status for row in result.rows] == ["created", "error"]
+    exported = export_rows(memory_store, "staff")
+    assert exported[0]["member_email"] == "tess@example.org"
+    assert exported[0]["hourly_rate_cents"] == 2000
+    again = import_rows(memory_store, "staff", rows[:1], actor=ACTOR, on_duplicate="skip")
+    assert again.rows[0].status == "skipped"
+    updated = import_rows(
+        memory_store,
+        "staff",
+        [TransferRow(1, {"name": "Tess", "role": "technician", "hourly_rate_cents": 2200})],
+        actor=ACTOR,
+        on_duplicate="update",
+    )
+    assert updated.rows[0].status == "updated"
+    assert list_staff(memory_store)[0].hourly_rate_cents == 2200

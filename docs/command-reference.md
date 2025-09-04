@@ -388,6 +388,14 @@ load items exist; cancel or move those first.
   default, is skipped with `--on-duplicate skip`, and is created
   anyway only with `--on-duplicate allow`.
 
+- `import staff --file PATH [--format csv|json] [--atomic]
+  [--on-duplicate error|skip|update] [--dry-run] --actor ACTOR` —
+  import staff (`name`, `role`, `hourly_rate_cents` required;
+  `status`, `member_email` optional, linking to an existing member).
+  A duplicate is the same name and role: it errors by default, is
+  skipped, or has its rate and status updated. Existing shifts keep
+  their rate snapshot either way.
+
 Bookings and billing are deliberately not importable; importing money
 history or capacity claims from a spreadsheet is how ledgers corrupt.
 Exported-only fields (`id`, `created_at`, `updated_at`) are ignored
@@ -401,6 +409,9 @@ errors (exit 2, nothing imported). Files are capped at 10,000 rows.
   --actor ACTOR` — export members in email order.
 - `export pieces --out PATH|- [--format csv|json] [--force]
   --actor ACTOR` — export pieces by member email, then id.
+- `export staff --out PATH|- [--format csv|json] [--force]
+  --actor ACTOR` — export staff by name and role, with the linked
+  member's email when there is one.
 
 Format is inferred from the extension when `--format` is omitted.
 Existing files are not overwritten without `--force`; files are
