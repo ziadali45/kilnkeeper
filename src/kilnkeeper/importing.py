@@ -205,6 +205,60 @@ class _RollbackImport(Exception):
     """Internal control flow: roll the import savepoint back."""
 
 
+def _apply_staff_row(store: Store, row: TransferRow, *, actor: str, on_duplicate: str) -> RowResult:
+    from kilnkeeper.staff import (
+        ROLES,
+        add_staff,
+        find_staff_by_name_role,
+        set_staff_status,
+        update_staff_rate,
+    )
+    from kilnkeeper.staff import STATUSES as STAFF_STATUSES
+
+    fields = clean_row_fields("staff", row)
+    ignored = ignored_exported_fields(row)
+    name = parse_str_field(fields, "name", required=True)
+    role = parse_str_field(fields, "role", required=True)
+    assert name is not None and role is not None
+    if role not in ROLES:
+        raise ValidationError(f"role must be one of {ROLES}, got {role!r}")
+    rate = parse_int_field(fields, "hourly_rate_cents")
+    status = parse_str_field(fields, "status") or "active"
+    if status not in STAFF_STATUSES:
+        raise ValidationError(f"status must be one of {STAFF_STATUSES}, got {status!r}")
+    member_email = parse_str_field(fields, "member_email")
+    member_id = None
+    if member_email:
+        member = find_member_by_email(store, member_email)
+        if member is None:
+            raise ValidationError(f"no member with email {member_email}")
+        member_id = member.id
+    existing = find_staff_by_name_role(store, name, role)
+    if existing is not None:
+        if on_duplicate == "skip":
+            return RowResult(
+                row=row.number, status="skipped", record_id=existing.id, ignored_fields=ignored
+            )
+        if on_duplicate == "error":
+            raise ConflictError(
+                f"staff {name!r} ({role}) already exists",
+                details={"staff_id": existing.id, "row": row.number},
+            )
+        if rate != existing.hourly_rate_cents:
+            update_staff_rate(store, existing.id, hourly_rate_cents=rate, actor=actor)
+        if status != existing.status:
+            set_staff_status(store, existing.id, status, actor=actor)
+        return RowResult(
+            row=row.number, status="updated", record_id=existing.id, ignored_fields=ignored
+        )
+    created = add_staff(
+        store, name=name, role=role, hourly_rate_cents=rate, actor=actor, member_id=member_id
+    )
+    if status != "active":
+        created = set_staff_status(store, created.id, status, actor=actor)
+    return RowResult(row=row.number, status="created", record_id=created.id, ignored_fields=ignored)
+
+
 def import_rows(
     store: Store,
     kind: str,
@@ -224,9 +278,9 @@ def import_rows(
     persists. A dry run does the same work and always rolls back.
     """
     actor = require_actor(actor)
-    if kind not in ("members", "pieces"):
-        raise ValidationError(f"kind must be 'members' or 'pieces', got {kind!r}")
-    allowed = DUPLICATE_POLICIES if kind == "members" else PIECE_DUPLICATE_POLICIES
+    if kind not in ("members", "pieces", "staff"):
+        raise ValidationError(f"kind must be 'members', 'pieces' or 'staff', got {kind!r}")
+    allowed = PIECE_DUPLICATE_POLICIES if kind == "pieces" else DUPLICATE_POLICIES
     if on_duplicate not in allowed:
         raise ValidationError(f"on_duplicate must be one of {allowed}, got {on_duplicate!r}")
     results: list[RowResult] = []
@@ -239,6 +293,10 @@ def import_rows(
                         with store.savepoint("import_row"):
                             if kind == "members":
                                 result = _apply_member_row(
+                                    store, row, actor=actor, on_duplicate=on_duplicate
+                                )
+                            elif kind == "staff":
+                                result = _apply_staff_row(
                                     store, row, actor=actor, on_duplicate=on_duplicate
                                 )
                             else:
