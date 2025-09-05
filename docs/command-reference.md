@@ -809,7 +809,9 @@ Percentages are one-decimal; a zero denominator renders `null`
 - `staff add --name TEXT --role desk|technician|instructor|manager
   --hourly-rate AMOUNT [--member ID] --actor ACTOR`.
 - `staff list [--status S] [--role R]`, `staff show ID`,
-  `staff status ID active|inactive --actor ACTOR`.
+  `staff status ID active|inactive --actor ACTOR`,
+  `staff rate ID --hourly-rate AMOUNT --actor ACTOR` (existing shifts
+  keep their snapshot).
 - `staff shift-schedule STAFF_ID --starts ISO --ends ISO [--role R]
   [--notes TEXT] --actor ACTOR` — rate is snapshotted; overlapping
   live shifts for one person are refused.

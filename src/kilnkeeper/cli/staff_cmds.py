@@ -40,6 +40,11 @@ def _register_staff(sub: SubParsers) -> HandlerMap:
     status.add_argument("status", choices=STATUSES)
     add_actor(status)
 
+    rate = commands.add_parser("rate", help="update hourly rate")
+    rate.add_argument("staff_id", type=int)
+    rate.add_argument("--hourly-rate", required=True, help="new rate, e.g. 21.50")
+    add_actor(rate)
+
     schedule = commands.add_parser("shift-schedule", help="schedule a shift")
     schedule.add_argument("staff_id", type=int)
     schedule.add_argument("--starts", required=True)
@@ -125,6 +130,7 @@ def _register_staff(sub: SubParsers) -> HandlerMap:
         ("staff", "list"): _list,
         ("staff", "show"): _show,
         ("staff", "status"): _status,
+        ("staff", "rate"): _rate,
     }
 
 
@@ -154,6 +160,17 @@ def _show(store: Store, args: argparse.Namespace) -> object:
 
 def _status(store: Store, args: argparse.Namespace) -> object:
     return set_staff_status(store, args.staff_id, args.status, actor=args.actor).to_dict()
+
+
+def _rate(store: Store, args: argparse.Namespace) -> object:
+    from kilnkeeper.staff import update_staff_rate
+
+    return update_staff_rate(
+        store,
+        args.staff_id,
+        hourly_rate_cents=parse_cents(args.hourly_rate),
+        actor=args.actor,
+    ).to_dict()
 
 
 def _shift_schedule(store: Store, args: argparse.Namespace) -> object:
