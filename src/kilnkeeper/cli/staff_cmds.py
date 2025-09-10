@@ -40,6 +40,11 @@ def _register_staff(sub: SubParsers) -> HandlerMap:
     status.add_argument("status", choices=STATUSES)
     add_actor(status)
 
+    rate = commands.add_parser("rate", help="update hourly rate")
+    rate.add_argument("staff_id", type=int)
+    rate.add_argument("--hourly-rate", required=True, help="new rate, e.g. 21.50")
+    add_actor(rate)
+
     schedule = commands.add_parser("shift-schedule", help="schedule a shift")
     schedule.add_argument("staff_id", type=int)
     schedule.add_argument("--starts", required=True)
@@ -91,7 +96,25 @@ def _register_staff(sub: SubParsers) -> HandlerMap:
     swap.add_argument("--to", type=int, required=True)
     add_actor(swap)
 
+    leave_add = commands.add_parser("leave-add", help="record unavailability")
+    leave_add.add_argument("staff_id", type=int)
+    leave_add.add_argument("--starts", required=True)
+    leave_add.add_argument("--ends", required=True)
+    leave_add.add_argument("--reason", default="")
+    add_actor(leave_add)
+
+    leave_list = commands.add_parser("leave-list", help="list unavailability")
+    leave_list.add_argument("--staff", type=int)
+    leave_list.add_argument("--status")
+
+    leave_cancel = commands.add_parser("leave-cancel", help="cancel unavailability")
+    leave_cancel.add_argument("unavailability_id", type=int)
+    add_actor(leave_cancel)
+
     return {
+        ("staff", "leave-add"): _leave_add,
+        ("staff", "leave-list"): _leave_list,
+        ("staff", "leave-cancel"): _leave_cancel,
         ("staff", "shift-swap"): _shift_swap,
         ("staff", "rota-add"): _rota_add,
         ("staff", "rota-list"): _rota_list,
@@ -107,6 +130,7 @@ def _register_staff(sub: SubParsers) -> HandlerMap:
         ("staff", "list"): _list,
         ("staff", "show"): _show,
         ("staff", "status"): _status,
+        ("staff", "rate"): _rate,
     }
 
 
@@ -136,6 +160,17 @@ def _show(store: Store, args: argparse.Namespace) -> object:
 
 def _status(store: Store, args: argparse.Namespace) -> object:
     return set_staff_status(store, args.staff_id, args.status, actor=args.actor).to_dict()
+
+
+def _rate(store: Store, args: argparse.Namespace) -> object:
+    from kilnkeeper.staff import update_staff_rate
+
+    return update_staff_rate(
+        store,
+        args.staff_id,
+        hourly_rate_cents=parse_cents(args.hourly_rate),
+        actor=args.actor,
+    ).to_dict()
 
 
 def _shift_schedule(store: Store, args: argparse.Namespace) -> object:
@@ -262,3 +297,31 @@ def _shift_swap(store: Store, args: argparse.Namespace) -> object:
     from kilnkeeper.shifts import swap_shift
 
     return swap_shift(store, args.shift_id, to_staff_id=args.to, actor=args.actor).to_dict()
+
+
+def _leave_add(store: Store, args: argparse.Namespace) -> object:
+    from kilnkeeper.timewin import parse_window
+    from kilnkeeper.unavailability import add_unavailability
+
+    return add_unavailability(
+        store,
+        staff_id=args.staff_id,
+        window=parse_window(args.starts, args.ends),
+        actor=args.actor,
+        reason=args.reason,
+    ).to_dict()
+
+
+def _leave_list(store: Store, args: argparse.Namespace) -> object:
+    from kilnkeeper.unavailability import list_unavailability
+
+    return [
+        record.to_dict()
+        for record in list_unavailability(store, staff_id=args.staff, status=args.status)
+    ]
+
+
+def _leave_cancel(store: Store, args: argparse.Namespace) -> object:
+    from kilnkeeper.unavailability import cancel_unavailability
+
+    return cancel_unavailability(store, args.unavailability_id, actor=args.actor).to_dict()

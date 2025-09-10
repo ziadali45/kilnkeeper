@@ -6,6 +6,15 @@ source of truth and packaging reads it from there.
 
 ## Unreleased
 
+## 0.23.0 — 2026-12-27
+
+- Exhibition capacity with an entry waitlist (accepting past capacity
+  waitlists without a fee; a freed place promotes the head and
+  charges then), staff shift swaps that re-snapshot the receiver's
+  rate, and staff unavailability windows that block scheduling,
+  swaps and rota materialisation. Leave cannot be recorded over an
+  existing shift.
+
 ## 0.22.0 — 2026-12-27
 
 - Weekly rota templates materialised into shifts (clashes skipped

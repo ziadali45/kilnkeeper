@@ -110,6 +110,9 @@ def schedule_shift(
         shift_role = role or member.role
         if shift_role not in ROLES:
             raise ValidationError(f"role must be one of {ROLES}, got {shift_role!r}")
+        from kilnkeeper.unavailability import check_available
+
+        check_available(store, staff_id, window)
         clash = store.one(
             "SELECT id FROM staff_shifts WHERE staff_id = ?"
             " AND status IN ('scheduled', 'completed')"
@@ -207,6 +210,9 @@ def swap_shift(store: Store, shift_id: int, *, to_staff_id: int, actor: str) -> 
             raise ConflictError(f"staff {to_staff_id} is {receiver.status}")
         if to_staff_id == shift.staff_id:
             raise ConflictError("shift already belongs to that staff member")
+        from kilnkeeper.unavailability import check_available
+
+        check_available(store, to_staff_id, shift.window)
         clash = store.one(
             "SELECT id FROM staff_shifts WHERE staff_id = ?"
             " AND status IN ('scheduled', 'completed')"

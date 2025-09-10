@@ -388,6 +388,14 @@ load items exist; cancel or move those first.
   default, is skipped with `--on-duplicate skip`, and is created
   anyway only with `--on-duplicate allow`.
 
+- `import staff --file PATH [--format csv|json] [--atomic]
+  [--on-duplicate error|skip|update] [--dry-run] --actor ACTOR` —
+  import staff (`name`, `role`, `hourly_rate_cents` required;
+  `status`, `member_email` optional, linking to an existing member).
+  A duplicate is the same name and role: it errors by default, is
+  skipped, or has its rate and status updated. Existing shifts keep
+  their rate snapshot either way.
+
 Bookings and billing are deliberately not importable; importing money
 history or capacity claims from a spreadsheet is how ledgers corrupt.
 Exported-only fields (`id`, `created_at`, `updated_at`) are ignored
@@ -401,6 +409,9 @@ errors (exit 2, nothing imported). Files are capped at 10,000 rows.
   --actor ACTOR` — export members in email order.
 - `export pieces --out PATH|- [--format csv|json] [--force]
   --actor ACTOR` — export pieces by member email, then id.
+- `export staff --out PATH|- [--format csv|json] [--force]
+  --actor ACTOR` — export staff by name and role, with the linked
+  member's email when there is one.
 
 Format is inferred from the extension when `--format` is omitted.
 Existing files are not overwritten without `--force`; files are
@@ -798,7 +809,9 @@ Percentages are one-decimal; a zero denominator renders `null`
 - `staff add --name TEXT --role desk|technician|instructor|manager
   --hourly-rate AMOUNT [--member ID] --actor ACTOR`.
 - `staff list [--status S] [--role R]`, `staff show ID`,
-  `staff status ID active|inactive --actor ACTOR`.
+  `staff status ID active|inactive --actor ACTOR`,
+  `staff rate ID --hourly-rate AMOUNT --actor ACTOR` (existing shifts
+  keep their snapshot).
 - `staff shift-schedule STAFF_ID --starts ISO --ends ISO [--role R]
   [--notes TEXT] --actor ACTOR` — rate is snapshotted; overlapping
   live shifts for one person are refused.
@@ -816,5 +829,9 @@ Percentages are one-decimal; a zero denominator renders `null`
   --actor ACTOR` —
   weekly templates materialised into shifts; clashes are skipped
   and reported, so re-running a week is safe.
+- `staff leave-add STAFF_ID --starts ISO --ends ISO [--reason TEXT]
+  --actor ACTOR`, `staff leave-list [--staff ID]`,
+  `staff leave-cancel ID --actor ACTOR` — unavailability blocks
+  scheduling, swaps and rota materialisation.
 - `report shift-coverage [--days N]` — live kiln loads with no
   technician shift overlapping.

@@ -158,7 +158,23 @@ Staff carry a role and hourly rate; shifts snapshot the rate and
 refuse overlaps for one person. `report shift-coverage` lists live
 kiln loads with no technician overlapping, and `doctor` warns about
 the same gaps. Complete shifts as they are worked, then
-`staff pay-timesheet` pays each completed shift exactly once.
+`staff pay-timesheet` pays each completed shift exactly once. Weekly
+rota templates materialise into shifts a week at a time; clashes are
+skipped and reported rather than aborting the run, and re-running a
+week creates nothing twice. A shift can be swapped to another person
+(the receiver's rate is snapshotted afresh) unless they already have
+an overlapping shift or recorded leave. Record leave with
+`staff leave-add` before building the rota: unavailability blocks
+scheduling, swaps and rota materialisation, and leave cannot be
+recorded over a shift that already exists — swap or cancel that
+shift first. Cancelling leave reopens the window immediately.
+
+Exhibitions may cap accepted entries with `--max-entries`. Accepting
+past capacity waitlists the entry without charging the fee; when an
+accepted entry is withdrawn or returned, the head of the waitlist is
+promoted and charged at that moment. A sale can be returned before
+the maker is paid: the buyer is refunded, the piece goes back to
+ready, and the maker's owed payout disappears with the sale.
 
 ```sh
 kilnkeeper exhibition create --name "Spring Show" --room 3 \

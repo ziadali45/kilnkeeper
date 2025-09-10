@@ -703,4 +703,23 @@ LATE_MIGRATIONS: tuple[tuple[str, ...], ...] = (
         " ON exhibition_entries (piece_id)"
         " WHERE status IN ('entered', 'accepted', 'waitlisted')",
     ),
+    # 57: staff unavailability windows.
+    (
+        """
+        CREATE TABLE staff_unavailability (
+            id INTEGER PRIMARY KEY,
+            staff_id INTEGER NOT NULL REFERENCES staff(id),
+            starts_at TEXT NOT NULL,
+            ends_at TEXT NOT NULL CHECK (ends_at > starts_at),
+            reason TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'active'
+                CHECK (status IN ('active', 'cancelled')),
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """,
+        "CREATE INDEX staff_unavailability_idx"
+        " ON staff_unavailability (staff_id, status, starts_at, ends_at)",
+    ),
 )

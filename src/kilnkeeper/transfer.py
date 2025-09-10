@@ -17,7 +17,7 @@ from datetime import date
 
 from kilnkeeper.errors import UnknownFieldError, ValidationError
 
-KINDS = ("members", "pieces")
+KINDS = ("members", "pieces", "staff")
 FORMATS = ("csv", "json")
 MAX_ROWS = 10_000
 
@@ -31,8 +31,13 @@ PIECE_FIELDS = (
     "state",
     "shelf",
 )
+STAFF_FIELDS = ("name", "role", "hourly_rate_cents", "status", "member_email")
 EXPORTED_ONLY_FIELDS = ("id", "created_at", "updated_at")
-FIELDS: dict[str, tuple[str, ...]] = {"members": MEMBER_FIELDS, "pieces": PIECE_FIELDS}
+FIELDS: dict[str, tuple[str, ...]] = {
+    "members": MEMBER_FIELDS,
+    "pieces": PIECE_FIELDS,
+    "staff": STAFF_FIELDS,
+}
 
 
 @dataclass(frozen=True)

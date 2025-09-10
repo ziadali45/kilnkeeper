@@ -206,3 +206,118 @@ def test_shift_swap_resnapshots_rate(memory_store: Store) -> None:
     assert swapped.hourly_rate_cents == 1500
     with pytest.raises(ConflictError, match="already belongs"):
         swap_shift(memory_store, shift.id, to_staff_id=sam, actor=ACTOR)
+
+
+def test_unavailability_blocks_scheduling_and_rota(memory_store: Store) -> None:
+    from datetime import date
+
+    from kilnkeeper.rota import add_template, materialise_week
+    from kilnkeeper.unavailability import (
+        add_unavailability,
+        cancel_unavailability,
+        list_unavailability,
+    )
+
+    staff_id = _tech(memory_store)
+    leave = add_unavailability(
+        memory_store,
+        staff_id=staff_id,
+        window=Window(START, START + timedelta(days=7)),
+        actor=ACTOR,
+        reason="holiday",
+    )
+    with pytest.raises(ConflictError, match="unavailable"):
+        schedule_shift(
+            memory_store,
+            staff_id=staff_id,
+            window=Window(START + timedelta(days=1), START + timedelta(days=1, hours=4)),
+            actor=ACTOR,
+        )
+    add_template(
+        memory_store,
+        staff_id=staff_id,
+        weekday=1,
+        start_minute=9 * 60,
+        end_minute=13 * 60,
+        actor=ACTOR,
+    )
+    result = materialise_week(memory_store, week_start=date(2027, 5, 3), actor=ACTOR)
+    assert result["created_count"] == 0
+    assert len(result["skipped"]) == 1  # type: ignore[arg-type]
+    cancel_unavailability(memory_store, leave.id, actor=ACTOR)
+    assert list_unavailability(memory_store, staff_id=staff_id, status="active") == []
+    shift = schedule_shift(
+        memory_store,
+        staff_id=staff_id,
+        window=Window(START + timedelta(days=1), START + timedelta(days=1, hours=4)),
+        actor=ACTOR,
+    )
+    with pytest.raises(ConflictError, match="swap or cancel"):
+        add_unavailability(
+            memory_store,
+            staff_id=staff_id,
+            window=Window(START, START + timedelta(days=2)),
+            actor=ACTOR,
+        )
+    assert shift.status == "scheduled"
+
+
+def test_staff_and_rota_validation(memory_store: Store) -> None:
+    from datetime import date
+
+    from kilnkeeper.errors import NotFoundError, ValidationError
+    from kilnkeeper.rota import (
+        add_template,
+        list_templates,
+        materialise_week,
+        materialise_weeks,
+        set_template_status,
+    )
+    from kilnkeeper.staff import add_staff, list_staff, set_staff_status
+    from kilnkeeper.unavailability import get_unavailability
+
+    with pytest.raises(ValidationError, match="need a name"):
+        add_staff(memory_store, name=" ", role="desk", hourly_rate_cents=100, actor=ACTOR)
+    with pytest.raises(ValidationError, match="role must be"):
+        add_staff(memory_store, name="X", role="boss", hourly_rate_cents=100, actor=ACTOR)
+    with pytest.raises(ValidationError, match="must not be negative"):
+        add_staff(memory_store, name="X", role="desk", hourly_rate_cents=-1, actor=ACTOR)
+    staff_id = _tech(memory_store)
+    with pytest.raises(ValidationError, match="status must be"):
+        set_staff_status(memory_store, staff_id, "retired", actor=ACTOR)
+    assert list_staff(memory_store, role="technician")[0].id == staff_id
+    with pytest.raises(ValidationError, match="weekday"):
+        add_template(
+            memory_store, staff_id=staff_id, weekday=7, start_minute=60, end_minute=120, actor=ACTOR
+        )
+    with pytest.raises(ValidationError, match="within one day"):
+        add_template(
+            memory_store, staff_id=staff_id, weekday=1, start_minute=120, end_minute=60, actor=ACTOR
+        )
+    template = add_template(
+        memory_store,
+        staff_id=staff_id,
+        weekday=2,
+        start_minute=9 * 60,
+        end_minute=13 * 60,
+        actor=ACTOR,
+    )
+    with pytest.raises(ConflictError, match="already covers"):
+        add_template(
+            memory_store,
+            staff_id=staff_id,
+            weekday=2,
+            start_minute=10 * 60,
+            end_minute=14 * 60,
+            actor=ACTOR,
+        )
+    set_template_status(memory_store, template.id, "inactive", actor=ACTOR)
+    assert list_templates(memory_store, staff_id=staff_id, status="active") == []
+    with pytest.raises(ValidationError, match="status must be"):
+        set_template_status(memory_store, template.id, "gone", actor=ACTOR)
+    with pytest.raises(ValidationError, match="Monday"):
+        materialise_week(memory_store, week_start=date(2027, 5, 4), actor=ACTOR)
+    with pytest.raises(ValidationError, match="weeks"):
+        materialise_weeks(memory_store, week_start=date(2027, 5, 3), weeks=0, actor=ACTOR)
+    with pytest.raises(NotFoundError):
+        get_unavailability(memory_store, 999)
