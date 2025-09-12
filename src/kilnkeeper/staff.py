@@ -5,8 +5,11 @@ from __future__ import annotations
 import sqlite3
 from dataclasses import dataclass
 
-from kilnkeeper.query import get_or_404
+from kilnkeeper.errors import ValidationError, require_actor
+from kilnkeeper.members import get_member
+from kilnkeeper.query import ClauseBuilder, get_or_404, page_clause
 from kilnkeeper.store import Store
+from kilnkeeper.timewin import format_instant, now_utc
 
 ROLES = ("desk", "technician", "instructor", "manager")
 STATUSES = ("active", "inactive")
@@ -55,7 +58,6 @@ def list_staff(
     limit: int | None = None,
     offset: int = 0,
 ) -> list[StaffMember]:
-    from kilnkeeper.query import ClauseBuilder, page_clause
 
     builder = ClauseBuilder().choice("status", status, STATUSES).choice("role", role, ROLES)
     page, page_params = page_clause(limit, offset)
@@ -75,9 +77,6 @@ def add_staff(
     actor: str,
     member_id: int | None = None,
 ) -> StaffMember:
-    from kilnkeeper.errors import ValidationError, require_actor
-    from kilnkeeper.members import get_member
-    from kilnkeeper.timewin import format_instant, now_utc
 
     actor = require_actor(actor)
     cleaned = name.strip()
@@ -108,8 +107,6 @@ def add_staff(
 
 
 def set_staff_status(store: Store, staff_id: int, status: str, *, actor: str) -> StaffMember:
-    from kilnkeeper.errors import ValidationError, require_actor
-    from kilnkeeper.timewin import format_instant, now_utc
 
     actor = require_actor(actor)
     if status not in STATUSES:
@@ -134,8 +131,6 @@ def update_staff_rate(
     store: Store, staff_id: int, *, hourly_rate_cents: int, actor: str
 ) -> StaffMember:
     """Change the going rate; existing shifts keep their snapshot."""
-    from kilnkeeper.errors import ValidationError, require_actor
-    from kilnkeeper.timewin import format_instant, now_utc
 
     actor = require_actor(actor)
     if hourly_rate_cents < 0:
