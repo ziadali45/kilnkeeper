@@ -47,6 +47,18 @@ itself:
   toolchain is pinned in `uv.lock`, installed in CI from the lockfile
   only, audited with `pip-audit`, and kept current by Dependabot.
 
+## Threat sketch
+
+| Surface | Threat | Mitigation |
+| --- | --- | --- |
+| Database file | Theft or tampering by another local user | `0600` permissions; single-file SQLite; backups `0600` with manifests |
+| CLI input | Injection through names, notes, search text | Bound SQL parameters everywhere; column allowlists for search |
+| Money paths | Double charge on retry, silent clamping | Sourced-charge idempotency; typed errors, never clamp |
+| Exports | PII leak, spreadsheet formula execution | `0600` atomic writes; formula-leader cells escaped |
+| Logs | Member PII in log lines | Allowlisted event fields only |
+| Actor field | Forged attribution | Documented as attribution, not authentication; OS account is the boundary |
+| Dependencies | Compromised dev tooling | Locked `uv.lock`, `pip-audit` in CI, Dependabot, SHA-pinned actions |
+
 ## Checklist (claims tied to tests)
 
 Each claim above is pinned by a test that runs in CI; if a claim stops

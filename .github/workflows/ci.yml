@@ -34,6 +34,8 @@ jobs:
       - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
       - name: Install from the lockfile
         run: pip install -e .
+      - name: Secret and hygiene scan
+        run: pytest tests/test_hygiene.py
       - name: Run tests
         run: pytest
       - name: Coverage gate
