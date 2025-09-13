@@ -18,7 +18,7 @@ from kilnkeeper.exhibitions import get_exhibition
 from kilnkeeper.members import get_member
 from kilnkeeper.money import apply_percent
 from kilnkeeper.pieces import transition_piece
-from kilnkeeper.query import get_or_404
+from kilnkeeper.query import ClauseBuilder, get_or_404, page_clause
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import format_instant, now_utc
 
@@ -138,7 +138,6 @@ def sell_entry(
 def list_sales(
     store: Store, *, payout_status: str | None = None, limit: int | None = None, offset: int = 0
 ) -> list[ExhibitionSale]:
-    from kilnkeeper.query import ClauseBuilder, page_clause
 
     builder = ClauseBuilder().choice("payout_status", payout_status, ("owed", "paid"))
     page, page_params = page_clause(limit, offset)
@@ -180,7 +179,6 @@ def return_sale(store: Store, sale_id: int, *, actor: str, reason: str) -> Exhib
     Refused once the maker has been paid — that money has left, and
     clawing it back is a separate conversation the desk must have.
     """
-    from kilnkeeper.billing import create_charge
 
     actor = require_actor(actor)
     if not reason.strip():
