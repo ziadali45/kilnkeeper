@@ -5,6 +5,17 @@ from __future__ import annotations
 import argparse
 
 from kilnkeeper.cli.common import HandlerMap, SubParsers, add_actor, add_page_args
+from kilnkeeper.exhibition_entries import (
+    accept_entry,
+    add_entry,
+    judge_entry,
+    list_entries,
+    reject_entry,
+    return_entry,
+    update_asking_price,
+    withdraw_entry,
+)
+from kilnkeeper.exhibition_sales import list_sales, pay_maker, return_sale, sell_entry
 from kilnkeeper.exhibitions import (
     STATUSES,
     cancel_exhibition,
@@ -174,7 +185,6 @@ def _cancel(store: Store, args: argparse.Namespace) -> object:
 
 
 def _entry_add(store: Store, args: argparse.Namespace) -> object:
-    from kilnkeeper.exhibition_entries import add_entry
 
     return add_entry(
         store,
@@ -186,7 +196,6 @@ def _entry_add(store: Store, args: argparse.Namespace) -> object:
 
 
 def _entry_list(store: Store, args: argparse.Namespace) -> object:
-    from kilnkeeper.exhibition_entries import list_entries
 
     return [
         entry.to_dict()
@@ -201,31 +210,26 @@ def _entry_list(store: Store, args: argparse.Namespace) -> object:
 
 
 def _entry_accept(store: Store, args: argparse.Namespace) -> object:
-    from kilnkeeper.exhibition_entries import accept_entry
 
     return accept_entry(store, args.entry_id, actor=args.actor).to_dict()
 
 
 def _entry_reject(store: Store, args: argparse.Namespace) -> object:
-    from kilnkeeper.exhibition_entries import reject_entry
 
     return reject_entry(store, args.entry_id, actor=args.actor).to_dict()
 
 
 def _entry_withdraw(store: Store, args: argparse.Namespace) -> object:
-    from kilnkeeper.exhibition_entries import withdraw_entry
 
     return withdraw_entry(store, args.entry_id, actor=args.actor).to_dict()
 
 
 def _entry_return(store: Store, args: argparse.Namespace) -> object:
-    from kilnkeeper.exhibition_entries import return_entry
 
     return return_entry(store, args.entry_id, actor=args.actor).to_dict()
 
 
 def _entry_judge(store: Store, args: argparse.Namespace) -> object:
-    from kilnkeeper.exhibition_entries import judge_entry
 
     return judge_entry(
         store,
@@ -238,7 +242,6 @@ def _entry_judge(store: Store, args: argparse.Namespace) -> object:
 
 
 def _entry_sell(store: Store, args: argparse.Namespace) -> object:
-    from kilnkeeper.exhibition_sales import sell_entry
 
     return sell_entry(
         store,
@@ -251,7 +254,6 @@ def _entry_sell(store: Store, args: argparse.Namespace) -> object:
 
 
 def _sales(store: Store, args: argparse.Namespace) -> object:
-    from kilnkeeper.exhibition_sales import list_sales
 
     return [
         sale.to_dict()
@@ -262,7 +264,6 @@ def _sales(store: Store, args: argparse.Namespace) -> object:
 
 
 def _pay_maker(store: Store, args: argparse.Namespace) -> object:
-    from kilnkeeper.exhibition_sales import pay_maker
 
     return pay_maker(
         store, args.sale_id, actor=args.actor, method=args.method, reference=args.reference
@@ -270,7 +271,6 @@ def _pay_maker(store: Store, args: argparse.Namespace) -> object:
 
 
 def _entry_price(store: Store, args: argparse.Namespace) -> object:
-    from kilnkeeper.exhibition_entries import update_asking_price
 
     return update_asking_price(
         store,
@@ -281,6 +281,5 @@ def _entry_price(store: Store, args: argparse.Namespace) -> object:
 
 
 def _sale_return(store: Store, args: argparse.Namespace) -> object:
-    from kilnkeeper.exhibition_sales import return_sale
 
     return return_sale(store, args.sale_id, actor=args.actor, reason=args.reason).to_dict()
