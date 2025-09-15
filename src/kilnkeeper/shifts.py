@@ -10,9 +10,17 @@ from __future__ import annotations
 import sqlite3
 from dataclasses import dataclass
 
-from kilnkeeper.query import get_or_404
+from kilnkeeper.errors import (
+    ConflictError,
+    StateTransitionError,
+    ValidationError,
+    require_actor,
+)
+from kilnkeeper.query import ClauseBuilder, get_or_404, page_clause
+from kilnkeeper.staff import ROLES, get_staff
 from kilnkeeper.store import Store
-from kilnkeeper.timewin import Window, format_instant, parse_instant
+from kilnkeeper.timewin import Window, format_instant, now_utc, parse_instant
+from kilnkeeper.unavailability import check_available
 
 STATUSES = ("scheduled", "completed", "cancelled", "no_show")
 
@@ -76,8 +84,6 @@ def list_shifts(
     limit: int | None = None,
     offset: int = 0,
 ) -> list[Shift]:
-    from kilnkeeper.query import ClauseBuilder, page_clause
-    from kilnkeeper.staff import ROLES
 
     builder = ClauseBuilder().choice("status", status, STATUSES)
     builder.choice("role", role, ROLES).eq("staff_id", staff_id)
@@ -98,9 +104,6 @@ def schedule_shift(
     role: str | None = None,
     notes: str = "",
 ) -> Shift:
-    from kilnkeeper.errors import ConflictError, ValidationError, require_actor
-    from kilnkeeper.staff import ROLES, get_staff
-    from kilnkeeper.timewin import now_utc
 
     actor = require_actor(actor)
     with store.transaction():
@@ -110,7 +113,6 @@ def schedule_shift(
         shift_role = role or member.role
         if shift_role not in ROLES:
             raise ValidationError(f"role must be one of {ROLES}, got {shift_role!r}")
-        from kilnkeeper.unavailability import check_available
 
         check_available(store, staff_id, window)
         clash = store.one(
@@ -153,8 +155,6 @@ def schedule_shift(
 
 
 def _set_shift_status(store: Store, shift_id: int, *, actor: str, status: str) -> Shift:
-    from kilnkeeper.errors import StateTransitionError, require_actor
-    from kilnkeeper.timewin import now_utc
 
     actor = require_actor(actor)
     with store.transaction():
@@ -196,9 +196,6 @@ def swap_shift(store: Store, shift_id: int, *, to_staff_id: int, actor: str) -> 
     The rate re-snapshots to the new person's rate; overlap rules
     apply to the receiver exactly as at scheduling.
     """
-    from kilnkeeper.errors import ConflictError, require_actor
-    from kilnkeeper.staff import get_staff
-    from kilnkeeper.timewin import now_utc
 
     actor = require_actor(actor)
     with store.transaction():
@@ -210,7 +207,6 @@ def swap_shift(store: Store, shift_id: int, *, to_staff_id: int, actor: str) -> 
             raise ConflictError(f"staff {to_staff_id} is {receiver.status}")
         if to_staff_id == shift.staff_id:
             raise ConflictError("shift already belongs to that staff member")
-        from kilnkeeper.unavailability import check_available
 
         check_available(store, to_staff_id, shift.window)
         clash = store.one(

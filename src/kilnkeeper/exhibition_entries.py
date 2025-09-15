@@ -10,7 +10,13 @@ from __future__ import annotations
 import sqlite3
 from dataclasses import dataclass
 
-from kilnkeeper.errors import ConflictError, ValidationError, require_actor
+from kilnkeeper.billing import create_charge, get_charge
+from kilnkeeper.errors import (
+    ConflictError,
+    StateTransitionError,
+    ValidationError,
+    require_actor,
+)
 from kilnkeeper.exhibitions import get_exhibition
 from kilnkeeper.pieces import get_piece
 from kilnkeeper.query import ClauseBuilder, get_or_404, page_clause
@@ -146,7 +152,6 @@ def add_entry(
 def _set_entry_status(
     store: Store, entry_id: int, *, actor: str, status: str, allowed: tuple[str, ...]
 ) -> ExhibitionEntry:
-    from kilnkeeper.errors import StateTransitionError
 
     actor = require_actor(actor)
     with store.transaction():
@@ -196,8 +201,6 @@ def return_entry(store: Store, entry_id: int, *, actor: str) -> ExhibitionEntry:
 
 def accept_entry(store: Store, entry_id: int, *, actor: str) -> ExhibitionEntry:
     """Accept an entry and charge the show's entry fee once."""
-    from kilnkeeper.billing import create_charge
-    from kilnkeeper.errors import StateTransitionError
 
     actor = require_actor(actor)
     with store.transaction():
@@ -260,7 +263,6 @@ def accept_entry(store: Store, entry_id: int, *, actor: str) -> ExhibitionEntry:
 
 def refund_entry_fee(store: Store, entry: ExhibitionEntry, *, actor: str, reason: str) -> int:
     """Credit back a charged entry fee; idempotent per entry."""
-    from kilnkeeper.billing import create_charge, get_charge
 
     if entry.fee_charge_id is None:
         return 0
