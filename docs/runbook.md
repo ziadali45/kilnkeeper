@@ -87,7 +87,8 @@ refused — upgrade the tool instead (below).
    or the studio's usual route). The runtime has no third-party
    dependencies, so there is nothing else to update.
 3. Run any command, e.g. `kilnkeeper --db studio.db init`; pending
-   migrations apply automatically, each in its own transaction.
+   migrations apply automatically, all pending in one transaction —
+   a failed upgrade leaves the database exactly as it was.
 4. Check `CHANGELOG.md` for behaviour changes, and run
    `kilnkeeper --version` to confirm what is installed.
 

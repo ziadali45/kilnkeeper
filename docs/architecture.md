@@ -71,7 +71,7 @@ ledger sums) are done in SQL, not by loading tables into Python.
 
 `schema.py` holds append-only migrations; a shipped migration is never
 edited, the next change is the next migration. Applied versions must be
-contiguous from 1, each migration runs in its own transaction, and
+contiguous from 1, all pending migrations run in one transaction, and
 `Store.open()` migrates on open, so any command brings an older database
 forward. Current schema (migration 53) covers the audit log, members,
 resources and maintenance, bookings, pieces and their events, firing

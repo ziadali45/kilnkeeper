@@ -5,8 +5,9 @@ Design rules enforced here so domain modules cannot accidentally break them:
 - The database file is created with ``0600`` permissions; member emails and
   balances are not world-readable.
 - Migrations are append-only and contiguity-checked: version *n* may only
-  run when versions ``1..n-1`` are already applied, and each migration runs
-  in its own transaction.
+  run when versions ``1..n-1`` are already applied. All pending migrations
+  run in one transaction, so an upgrade either lands completely or not
+  at all — and a fresh database pays one commit, not one per version.
 - Every multi-row write goes through :meth:`Store.transaction`, which takes
   a ``BEGIN IMMEDIATE`` write lock up front so check-then-write rules
   re-read state that cannot change underneath them. Nested calls join the
@@ -25,6 +26,7 @@ from contextlib import contextmanager, suppress
 from pathlib import Path
 
 from kilnkeeper.errors import EnvironmentError_, ValidationError
+from kilnkeeper.observability import log_event
 from kilnkeeper.schema import MIGRATIONS
 from kilnkeeper.timewin import format_instant, now_utc
 
@@ -124,35 +126,40 @@ class Store:
             raise EnvironmentError_(
                 f"schema migrations are not contiguous: applied={sorted(applied)}"
             )
-        newly: list[int] = []
-        for version, statements in enumerate(MIGRATIONS, start=1):
-            if version in applied:
-                continue
-            # Table rebuilds (create/copy/drop/rename) cannot run with
-            # foreign keys enforced: dropping the old parent table is an
-            # implicit delete the children still reference. Follow the
-            # SQLite-recommended procedure — FK off outside the
-            # transaction, verify with foreign_key_check before commit,
-            # FK back on afterwards whatever happens.
-            self._conn.execute("PRAGMA foreign_keys = OFF")
-            try:
-                with self.transaction():
+        pending = [
+            (version, statements)
+            for version, statements in enumerate(MIGRATIONS, start=1)
+            if version not in applied
+        ]
+        if not pending:
+            return []
+        # Table rebuilds (create/copy/drop/rename) cannot run with
+        # foreign keys enforced: dropping the old parent table is an
+        # implicit delete the children still reference. Follow the
+        # SQLite-recommended procedure — FK off outside the
+        # transaction, verify with foreign_key_check before commit,
+        # FK back on afterwards whatever happens. One transaction for
+        # the whole pending set: a failed upgrade leaves the database
+        # exactly as it was, never half-migrated.
+        self._conn.execute("PRAGMA foreign_keys = OFF")
+        try:
+            with self.transaction():
+                for version, statements in pending:
                     for statement in statements:
                         self._conn.execute(statement)
-                    violations = self._conn.execute("PRAGMA foreign_key_check").fetchall()
-                    if violations:
-                        raise EnvironmentError_(
-                            f"migration {version} left {len(violations)}"
-                            " foreign key violations; rolled back"
-                        )
                     self._conn.execute(
                         "INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)",
                         (version, format_instant(now_utc())),
                     )
-            finally:
-                self._conn.execute("PRAGMA foreign_keys = ON")
-            newly.append(version)
-        return newly
+                violations = self._conn.execute("PRAGMA foreign_key_check").fetchall()
+                if violations:
+                    raise EnvironmentError_(
+                        f"migrations {pending[0][0]}..{pending[-1][0]} left "
+                        f"{len(violations)} foreign key violations; rolled back"
+                    )
+        finally:
+            self._conn.execute("PRAGMA foreign_keys = ON")
+        return [version for version, _ in pending]
 
     # -- transactions ---------------------------------------------------
 
@@ -184,8 +191,6 @@ class Store:
         events, self._pending_events = self._pending_events, []
         if not events:
             return
-        from kilnkeeper.observability import log_event
-
         for event in events:
             # The mutation already committed; a failing log sink must
             # never turn it into a reported failure.
