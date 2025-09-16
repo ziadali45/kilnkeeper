@@ -3,11 +3,37 @@
 from __future__ import annotations
 
 import argparse
+from datetime import date
 
 from kilnkeeper.cli.common import HandlerMap, SubParsers, add_actor, add_page_args
+from kilnkeeper.errors import ValidationError
 from kilnkeeper.money import parse_cents
-from kilnkeeper.staff import ROLES, STATUSES, add_staff, get_staff, list_staff, set_staff_status
+from kilnkeeper.rota import add_template, list_templates, materialise_week, materialise_weeks
+from kilnkeeper.shifts import (
+    cancel_shift,
+    complete_shift,
+    list_shifts,
+    no_show_shift,
+    schedule_shift,
+    swap_shift,
+)
+from kilnkeeper.staff import (
+    ROLES,
+    STATUSES,
+    add_staff,
+    get_staff,
+    list_staff,
+    set_staff_status,
+    update_staff_rate,
+)
 from kilnkeeper.store import Store
+from kilnkeeper.timesheets import pay_timesheet, timesheet
+from kilnkeeper.timewin import parse_window
+from kilnkeeper.unavailability import (
+    add_unavailability,
+    cancel_unavailability,
+    list_unavailability,
+)
 
 
 def register(sub: SubParsers) -> HandlerMap:
@@ -163,7 +189,6 @@ def _status(store: Store, args: argparse.Namespace) -> object:
 
 
 def _rate(store: Store, args: argparse.Namespace) -> object:
-    from kilnkeeper.staff import update_staff_rate
 
     return update_staff_rate(
         store,
@@ -174,8 +199,6 @@ def _rate(store: Store, args: argparse.Namespace) -> object:
 
 
 def _shift_schedule(store: Store, args: argparse.Namespace) -> object:
-    from kilnkeeper.shifts import schedule_shift
-    from kilnkeeper.timewin import parse_window
 
     return schedule_shift(
         store,
@@ -188,7 +211,6 @@ def _shift_schedule(store: Store, args: argparse.Namespace) -> object:
 
 
 def _shift_list(store: Store, args: argparse.Namespace) -> object:
-    from kilnkeeper.shifts import list_shifts
 
     return [
         shift.to_dict()
@@ -204,31 +226,26 @@ def _shift_list(store: Store, args: argparse.Namespace) -> object:
 
 
 def _shift_complete(store: Store, args: argparse.Namespace) -> object:
-    from kilnkeeper.shifts import complete_shift
 
     return complete_shift(store, args.shift_id, actor=args.actor).to_dict()
 
 
 def _shift_cancel(store: Store, args: argparse.Namespace) -> object:
-    from kilnkeeper.shifts import cancel_shift
 
     return cancel_shift(store, args.shift_id, actor=args.actor).to_dict()
 
 
 def _shift_no_show(store: Store, args: argparse.Namespace) -> object:
-    from kilnkeeper.shifts import no_show_shift
 
     return no_show_shift(store, args.shift_id, actor=args.actor).to_dict()
 
 
 def _timesheet(store: Store, args: argparse.Namespace) -> object:
-    from kilnkeeper.timesheets import timesheet
 
     return timesheet(store, args.staff_id)
 
 
 def _pay_timesheet(store: Store, args: argparse.Namespace) -> object:
-    from kilnkeeper.timesheets import pay_timesheet
 
     payments = pay_timesheet(
         store, args.staff_id, actor=args.actor, method=args.method, reference=args.reference
@@ -240,7 +257,6 @@ def _pay_timesheet(store: Store, args: argparse.Namespace) -> object:
 
 
 def _minute_of_day(raw: str) -> int:
-    from kilnkeeper.errors import ValidationError
 
     parts = raw.strip().split(":")
     if len(parts) != 2 or not all(part.isdigit() for part in parts):
@@ -252,7 +268,6 @@ def _minute_of_day(raw: str) -> int:
 
 
 def _rota_add(store: Store, args: argparse.Namespace) -> object:
-    from kilnkeeper.rota import add_template
 
     return add_template(
         store,
@@ -266,7 +281,6 @@ def _rota_add(store: Store, args: argparse.Namespace) -> object:
 
 
 def _rota_list(store: Store, args: argparse.Namespace) -> object:
-    from kilnkeeper.rota import list_templates
 
     return [
         template.to_dict()
@@ -275,10 +289,6 @@ def _rota_list(store: Store, args: argparse.Namespace) -> object:
 
 
 def _rota_run(store: Store, args: argparse.Namespace) -> object:
-    from datetime import date
-
-    from kilnkeeper.errors import ValidationError
-    from kilnkeeper.rota import materialise_week
 
     try:
         week_start = date.fromisoformat(args.week_start)
@@ -286,7 +296,6 @@ def _rota_run(store: Store, args: argparse.Namespace) -> object:
         raise ValidationError(f"week-start must be YYYY-MM-DD, got {args.week_start!r}") from exc
     if args.weeks == 1:
         return materialise_week(store, week_start=week_start, actor=args.actor, staff_id=args.staff)
-    from kilnkeeper.rota import materialise_weeks
 
     return materialise_weeks(
         store, week_start=week_start, weeks=args.weeks, actor=args.actor, staff_id=args.staff
@@ -294,14 +303,11 @@ def _rota_run(store: Store, args: argparse.Namespace) -> object:
 
 
 def _shift_swap(store: Store, args: argparse.Namespace) -> object:
-    from kilnkeeper.shifts import swap_shift
 
     return swap_shift(store, args.shift_id, to_staff_id=args.to, actor=args.actor).to_dict()
 
 
 def _leave_add(store: Store, args: argparse.Namespace) -> object:
-    from kilnkeeper.timewin import parse_window
-    from kilnkeeper.unavailability import add_unavailability
 
     return add_unavailability(
         store,
@@ -313,7 +319,6 @@ def _leave_add(store: Store, args: argparse.Namespace) -> object:
 
 
 def _leave_list(store: Store, args: argparse.Namespace) -> object:
-    from kilnkeeper.unavailability import list_unavailability
 
     return [
         record.to_dict()
@@ -322,6 +327,5 @@ def _leave_list(store: Store, args: argparse.Namespace) -> object:
 
 
 def _leave_cancel(store: Store, args: argparse.Namespace) -> object:
-    from kilnkeeper.unavailability import cancel_unavailability
 
     return cancel_unavailability(store, args.unavailability_id, actor=args.actor).to_dict()
