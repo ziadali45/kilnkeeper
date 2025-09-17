@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
 
 from kilnkeeper.errors import ConflictError, ValidationError, require_actor
-from kilnkeeper.query import get_or_404
+from kilnkeeper.query import ClauseBuilder, get_or_404
 from kilnkeeper.shifts import Shift, schedule_shift
 from kilnkeeper.staff import ROLES, get_staff
 from kilnkeeper.store import Store
@@ -63,7 +63,6 @@ def get_template(store: Store, template_id: int) -> RotaTemplate:
 def list_templates(
     store: Store, *, staff_id: int | None = None, status: str | None = None
 ) -> list[RotaTemplate]:
-    from kilnkeeper.query import ClauseBuilder
 
     builder = ClauseBuilder().choice("status", status, STATUSES).eq("staff_id", staff_id)
     rows = store.all(

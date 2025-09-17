@@ -12,6 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 
+from kilnkeeper.errors import ValidationError
 from kilnkeeper.money import apply_percent, split_cents
 from kilnkeeper.promos import PromoRule
 from kilnkeeper.timewin import parse_instant
@@ -146,8 +147,6 @@ def require_coded_applied(
     stacking, or blocked by a manual discount raises instead of
     quietly charging full price.
     """
-    from kilnkeeper.errors import ValidationError
-
     applied = {item.rule.id for item in applications}
     for rule in coded:
         if rule.id in applied:

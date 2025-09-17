@@ -209,6 +209,8 @@ def _transition(
                     details={"exhibition_id": exhibition_id, "conflicts": conflicts},
                 )
         if verb == "cancel":
+            # Inline: exhibition_entries imports get_exhibition from
+            # this module, so a top-level import would be circular.
             from kilnkeeper.exhibition_entries import list_entries, refund_entry_fee
 
             for entry in list_entries(store, exhibition_id=exhibition_id, limit=1000):

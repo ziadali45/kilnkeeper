@@ -13,9 +13,10 @@ import hashlib
 import secrets
 import sqlite3
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from kilnkeeper.errors import ConflictError, NotFoundError, ValidationError, require_actor
+from kilnkeeper.query import ClauseBuilder, page_clause
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import format_instant, now_utc, parse_instant
 
@@ -321,8 +322,6 @@ def record_gift_event(
         ):
             # Returned value must stay spendable: a reversal onto an
             # expired card extends expiry 30 days instead of trapping it.
-            from datetime import timedelta
-
             store.execute(
                 "UPDATE gift_cards SET expires_at = ? WHERE id = ?",
                 (format_instant(moment + timedelta(days=30)), card_id),
@@ -347,7 +346,6 @@ def list_cards(
     limit: int | None = None,
     offset: int = 0,
 ) -> list[GiftCard]:
-    from kilnkeeper.query import ClauseBuilder, page_clause
 
     builder = ClauseBuilder().choice("status", status, STATUSES)
     if expiring_before is not None:
@@ -363,7 +361,6 @@ def list_cards(
 def list_events(
     store: Store, card_id: int, *, limit: int | None = None, offset: int = 0
 ) -> list[GiftCardEvent]:
-    from kilnkeeper.query import page_clause
 
     get_card(store, card_id)
     page, page_params = page_clause(limit, offset)

@@ -15,6 +15,7 @@ from datetime import datetime
 from kilnkeeper.errors import ConflictError, ValidationError, require_actor
 from kilnkeeper.memberships import applicable_period
 from kilnkeeper.pricing import PricedApplication
+from kilnkeeper.query import page_clause
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import format_instant, now_utc
 
@@ -265,7 +266,6 @@ def list_applications(
     limit: int | None = None,
     offset: int = 0,
 ) -> list[PromoApplication]:
-    from kilnkeeper.query import page_clause
 
     page, page_params = page_clause(limit, offset)
     rows = store.all(

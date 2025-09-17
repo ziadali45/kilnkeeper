@@ -263,6 +263,8 @@ def sell_period(
         )
         period_id = int(cursor.lastrowid or 0)
         if priced:
+            # Inline: promo_applications imports applicable_period from
+            # this module, so a top-level import would be circular.
             from kilnkeeper.promo_applications import record_applications
 
             record_applications(

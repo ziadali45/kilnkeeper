@@ -24,6 +24,9 @@ from kilnkeeper.members import (
 )
 from kilnkeeper.pieces import create_piece
 from kilnkeeper.resources import find_resource_by_kind_name
+from kilnkeeper.staff import ROLES as STAFF_ROLES
+from kilnkeeper.staff import STATUSES as STAFF_STATUSES
+from kilnkeeper.staff import add_staff, find_staff_by_name_role, set_staff_status, update_staff_rate
 from kilnkeeper.store import Store
 from kilnkeeper.transfer import (
     ImportResult,
@@ -206,22 +209,13 @@ class _RollbackImport(Exception):
 
 
 def _apply_staff_row(store: Store, row: TransferRow, *, actor: str, on_duplicate: str) -> RowResult:
-    from kilnkeeper.staff import (
-        ROLES,
-        add_staff,
-        find_staff_by_name_role,
-        set_staff_status,
-        update_staff_rate,
-    )
-    from kilnkeeper.staff import STATUSES as STAFF_STATUSES
-
     fields = clean_row_fields("staff", row)
     ignored = ignored_exported_fields(row)
     name = parse_str_field(fields, "name", required=True)
     role = parse_str_field(fields, "role", required=True)
     assert name is not None and role is not None
-    if role not in ROLES:
-        raise ValidationError(f"role must be one of {ROLES}, got {role!r}")
+    if role not in STAFF_ROLES:
+        raise ValidationError(f"role must be one of {STAFF_ROLES}, got {role!r}")
     rate = parse_int_field(fields, "hourly_rate_cents")
     status = parse_str_field(fields, "status") or "active"
     if status not in STAFF_STATUSES:
