@@ -20,6 +20,7 @@ from kilnkeeper.reports.procurement import (
 from kilnkeeper.reports.revenue import GROUPINGS, revenue_report
 from kilnkeeper.reports.utilisation import utilisation_report
 from kilnkeeper.resources import KINDS
+from kilnkeeper.shift_coverage import coverage_report
 from kilnkeeper.store import Store
 
 
@@ -159,6 +160,4 @@ def _exhibitions(store: Store, args: argparse.Namespace) -> object:
 
 
 def _shift_coverage(store: Store, args: argparse.Namespace) -> object:
-    from kilnkeeper.shift_coverage import coverage_report
-
     return coverage_report(store, days=args.days)
