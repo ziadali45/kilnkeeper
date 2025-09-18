@@ -408,7 +408,8 @@ def _exhibitions(store: Store, moment: str) -> list[Check]:
     )
     unpaid = _count(
         store,
-        "SELECT COUNT(*) FROM exhibition_sales WHERE payout_status = 'owed'",
+        "SELECT COUNT(*) FROM exhibition_sales"
+        " WHERE payout_status = 'owed' AND returned_at IS NULL",
     )
     return [
         Check(

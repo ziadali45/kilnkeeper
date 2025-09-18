@@ -285,12 +285,26 @@ def test_sale_return_refunds_and_restores_piece(memory_store: Store) -> None:
         buyer_member_id=buyer.id,
     )
     assert exhibitions_report(memory_store)["gross_cents"] == 10000
-    return_sale(memory_store, sale.id, actor=ACTOR, reason="cracked on the way home")
+    returned = return_sale(memory_store, sale.id, actor=ACTOR, reason="cracked on the way home")
     assert member_balance_cents(memory_store, buyer.id) == 0
     assert get_piece(memory_store, piece_id).state == "ready"
     assert exhibitions_report(memory_store)["gross_cents"] == 0
+    assert returned.returned_at is not None
+    assert returned.to_dict()["return_reason"] == "cracked on the way home"
     with pytest.raises(ConflictError, match="already returned"):
         return_sale(memory_store, sale.id, actor=ACTOR, reason="again")
+    # The maker must not be paid for a refunded sale, and the sale
+    # must not surface as owed anywhere.
+    from kilnkeeper.doctor import run_doctor
+    from kilnkeeper.exhibition_sales import list_sales, pay_maker
+
+    with pytest.raises(ConflictError, match="owed nothing"):
+        pay_maker(memory_store, sale.id, actor=ACTOR)
+    assert list_sales(memory_store, payout_status="owed") == []
+    report_checks = run_doctor(memory_store)["checks"]
+    assert isinstance(report_checks, list)
+    checks = {check["name"]: check for check in report_checks}
+    assert checks["exhibition_payouts"]["status"] == "ok"
 
 
 def test_exhibition_capacity_waitlist_promotion(memory_store: Store) -> None:

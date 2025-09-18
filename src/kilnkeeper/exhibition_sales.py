@@ -34,6 +34,8 @@ class ExhibitionSale:
     payment_method: str
     charge_id: int | None
     payout_status: str
+    returned_at: str | None = None
+    return_reason: str = ""
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -46,6 +48,8 @@ class ExhibitionSale:
             "payment_method": self.payment_method,
             "charge_id": self.charge_id,
             "payout_status": self.payout_status,
+            "returned_at": self.returned_at,
+            "return_reason": self.return_reason,
         }
 
 
@@ -60,6 +64,8 @@ def _from_row(row: sqlite3.Row) -> ExhibitionSale:
         payment_method=str(row["payment_method"]),
         charge_id=row["charge_id"],
         payout_status=str(row["payout_status"]),
+        returned_at=row["returned_at"],
+        return_reason=str(row["return_reason"] or ""),
     )
 
 
@@ -140,6 +146,9 @@ def list_sales(
 ) -> list[ExhibitionSale]:
 
     builder = ClauseBuilder().choice("payout_status", payout_status, ("owed", "paid"))
+    if payout_status == "owed":
+        # A returned sale owes the maker nothing; never list it as owed.
+        builder.raw("returned_at IS NULL")
     page, page_params = page_clause(limit, offset)
     rows = store.all(
         f"SELECT * FROM exhibition_sales{builder.where()} ORDER BY id{page}",
@@ -156,6 +165,10 @@ def pay_maker(
         raise ValidationError(f"payout method must be one of {PAYMENT_METHODS}")
     with store.transaction():
         sale = get_sale(store, sale_id)
+        if sale.returned_at is not None:
+            raise ConflictError(
+                f"exhibition sale {sale_id} was returned; the maker is owed nothing"
+            )
         if sale.payout_status == "paid":
             raise ConflictError(f"exhibition sale {sale_id} maker already paid")
         store.execute(
@@ -185,9 +198,7 @@ def return_sale(store: Store, sale_id: int, *, actor: str, reason: str) -> Exhib
         raise ValidationError("returning an exhibition sale needs a reason")
     with store.transaction():
         sale = get_sale(store, sale_id)
-        row = store.one("SELECT returned_at FROM exhibition_sales WHERE id = ?", (sale_id,))
-        assert row is not None
-        if row["returned_at"] is not None:
+        if sale.returned_at is not None:
             raise ConflictError(f"exhibition sale {sale_id} already returned")
         if sale.payout_status == "paid":
             raise ConflictError("maker already paid; sale cannot be returned")
