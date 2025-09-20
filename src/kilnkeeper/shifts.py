@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import sqlite3
 from dataclasses import dataclass
+from datetime import datetime
 
 from kilnkeeper.errors import (
     ConflictError,
@@ -154,8 +155,9 @@ def schedule_shift(
         return get_shift(store, shift_id)
 
 
-def _set_shift_status(store: Store, shift_id: int, *, actor: str, status: str) -> Shift:
-
+def _set_shift_status(
+    store: Store, shift_id: int, *, actor: str, status: str, now: datetime | None = None
+) -> Shift:
     actor = require_actor(actor)
     with store.transaction():
         shift = get_shift(store, shift_id)
@@ -163,6 +165,14 @@ def _set_shift_status(store: Store, shift_id: int, *, actor: str, status: str) -
             raise StateTransitionError(
                 f"a {shift.status} shift cannot become {status}",
                 details={"shift_id": shift_id, "from": shift.status},
+            )
+        # Earned pay and no-shows are facts about the past: a shift
+        # that has not started yet can only be cancelled, never
+        # completed (and paid) or marked no-show in advance.
+        if status in ("completed", "no_show") and shift.window.start > (now or now_utc()):
+            raise ConflictError(
+                f"shift {shift_id} has not started yet; it cannot become {status}",
+                details={"shift_id": shift_id, "starts_at": format_instant(shift.window.start)},
             )
         store.execute(
             "UPDATE staff_shifts SET status = ?, updated_at = ? WHERE id = ?",
@@ -178,16 +188,18 @@ def _set_shift_status(store: Store, shift_id: int, *, actor: str, status: str) -
         return get_shift(store, shift_id)
 
 
-def complete_shift(store: Store, shift_id: int, *, actor: str) -> Shift:
-    return _set_shift_status(store, shift_id, actor=actor, status="completed")
+def complete_shift(
+    store: Store, shift_id: int, *, actor: str, now: datetime | None = None
+) -> Shift:
+    return _set_shift_status(store, shift_id, actor=actor, status="completed", now=now)
 
 
 def cancel_shift(store: Store, shift_id: int, *, actor: str) -> Shift:
     return _set_shift_status(store, shift_id, actor=actor, status="cancelled")
 
 
-def no_show_shift(store: Store, shift_id: int, *, actor: str) -> Shift:
-    return _set_shift_status(store, shift_id, actor=actor, status="no_show")
+def no_show_shift(store: Store, shift_id: int, *, actor: str, now: datetime | None = None) -> Shift:
+    return _set_shift_status(store, shift_id, actor=actor, status="no_show", now=now)
 
 
 def swap_shift(store: Store, shift_id: int, *, to_staff_id: int, actor: str) -> Shift:

@@ -45,9 +45,9 @@ def test_staff_cli_end_to_end(cli_db: str, capsys: pytest.CaptureFixture[str]) -
             "shift-schedule",
             "1",
             "--starts",
-            "2027-05-01T09:00:00Z",
+            "2026-05-01T09:00:00Z",
             "--ends",
-            "2027-05-01T13:00:00Z",
+            "2026-05-01T13:00:00Z",
             "--actor",
             "manager",
         )

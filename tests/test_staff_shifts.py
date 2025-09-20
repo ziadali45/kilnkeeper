@@ -55,7 +55,7 @@ def test_timesheet_pay_once(memory_store: Store) -> None:
         window=Window(START, START + timedelta(minutes=90)),
         actor=ACTOR,
     )
-    complete_shift(memory_store, shift.id, actor=ACTOR)
+    complete_shift(memory_store, shift.id, actor=ACTOR, now=START + timedelta(hours=5))
     sheet = timesheet(memory_store, staff_id)
     assert sheet["earned_cents"] == 3000
     assert sheet["unpaid_cents"] == 3000
@@ -122,7 +122,7 @@ def test_shift_payment_void_and_guards(memory_store: Store) -> None:
     )
     with pytest.raises(ConflictError, match="cannot be paid"):
         pay_shift(memory_store, shift.id, actor=ACTOR)
-    complete_shift(memory_store, shift.id, actor=ACTOR)
+    complete_shift(memory_store, shift.id, actor=ACTOR, now=START + timedelta(hours=5))
     payment = pay_shift(memory_store, shift.id, actor=ACTOR)
     voided = void_shift_payment(memory_store, payment.id, actor=ACTOR, reason="wrong rate")
     assert voided.voided
@@ -138,7 +138,10 @@ def test_shift_payment_void_and_guards(memory_store: Store) -> None:
         window=Window(START + timedelta(days=1), START + timedelta(days=1, hours=2)),
         actor=ACTOR,
     )
-    assert no_show_shift(memory_store, other.id, actor=ACTOR).status == "no_show"
+    assert (
+        no_show_shift(memory_store, other.id, actor=ACTOR, now=START + timedelta(days=2)).status
+        == "no_show"
+    )
     third = schedule_shift(
         memory_store,
         staff_id=staff_id,
@@ -321,3 +324,22 @@ def test_staff_and_rota_validation(memory_store: Store) -> None:
         materialise_weeks(memory_store, week_start=date(2027, 5, 3), weeks=0, actor=ACTOR)
     with pytest.raises(NotFoundError):
         get_unavailability(memory_store, 999)
+
+
+def test_future_shift_cannot_complete_or_no_show(memory_store: Store) -> None:
+    from kilnkeeper.shifts import cancel_shift, no_show_shift
+
+    staff_id = _tech(memory_store)
+    shift = schedule_shift(
+        memory_store,
+        staff_id=staff_id,
+        window=Window(START, START + timedelta(hours=4)),
+        actor=ACTOR,
+    )
+    before = START - timedelta(hours=1)
+    with pytest.raises(ConflictError, match="not started"):
+        complete_shift(memory_store, shift.id, actor=ACTOR, now=before)
+    with pytest.raises(ConflictError, match="not started"):
+        no_show_shift(memory_store, shift.id, actor=ACTOR, now=before)
+    # Cancelling ahead of time stays legitimate.
+    assert cancel_shift(memory_store, shift.id, actor=ACTOR).status == "cancelled"
