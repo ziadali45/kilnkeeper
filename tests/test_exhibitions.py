@@ -356,3 +356,37 @@ def test_exhibition_validation(memory_store: Store) -> None:
     assert list_exhibitions(memory_store, status="draft")[0].id == show.id
     with pytest.raises(ValidationError):
         list_exhibitions(memory_store, status="pending")
+
+
+def test_return_after_buyer_charge_voided_does_not_double_credit(memory_store: Store) -> None:
+    from kilnkeeper.billing import member_balance_cents, void_charge
+    from kilnkeeper.exhibition_entries import accept_entry, add_entry
+    from kilnkeeper.exhibition_sales import return_sale, sell_entry
+    from kilnkeeper.exhibitions import open_exhibition
+    from kilnkeeper.members import create_member
+
+    member = create_member(memory_store, name="Ada", email="ada2@example.org", actor=ACTOR)
+    buyer = create_member(memory_store, name="Ben", email="ben2@example.org", actor=ACTOR)
+    show = _show(memory_store, _room(memory_store), commission_percent=20)
+    entry = add_entry(
+        memory_store,
+        exhibition_id=show.id,
+        piece_id=_piece(memory_store, member.id),
+        asking_price_cents=10000,
+        actor=ACTOR,
+    )
+    accept_entry(memory_store, entry.id, actor=ACTOR)
+    open_exhibition(memory_store, show.id, actor=ACTOR)
+    sale = sell_entry(
+        memory_store,
+        entry.id,
+        actor=ACTOR,
+        payment_method="on_account",
+        buyer_member_id=buyer.id,
+    )
+    assert sale.charge_id is not None
+    void_charge(memory_store, sale.charge_id, actor=ACTOR, reason="desk error")
+    assert member_balance_cents(memory_store, buyer.id) == 0
+    return_sale(memory_store, sale.id, actor=ACTOR, reason="changed mind")
+    # No second credit: the void already zeroed what the buyer owed.
+    assert member_balance_cents(memory_store, buyer.id) == 0

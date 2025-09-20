@@ -11,7 +11,7 @@ from __future__ import annotations
 import sqlite3
 from dataclasses import dataclass
 
-from kilnkeeper.billing import PAYMENT_METHODS, create_charge
+from kilnkeeper.billing import PAYMENT_METHODS, create_charge, get_charge
 from kilnkeeper.errors import ConflictError, ValidationError, require_actor
 from kilnkeeper.exhibition_entries import get_entry
 from kilnkeeper.exhibitions import get_exhibition
@@ -208,7 +208,15 @@ def return_sale(store: Store, sale_id: int, *, actor: str, reason: str) -> Exhib
             "UPDATE exhibition_sales SET returned_at = ?, return_reason = ? WHERE id = ?",
             (stamp, reason.strip(), sale_id),
         )
-        if sale.charge_id is not None and sale.buyer_member_id is not None:
+        # Refund only a live charge: if the desk already voided the
+        # buyer's charge, a negative adjustment would credit them twice.
+        refund_cents = 0
+        if (
+            sale.charge_id is not None
+            and sale.buyer_member_id is not None
+            and not get_charge(store, sale.charge_id).is_voided
+        ):
+            refund_cents = sale.price_cents
             create_charge(
                 store,
                 member_id=sale.buyer_member_id,
@@ -236,6 +244,10 @@ def return_sale(store: Store, sale_id: int, *, actor: str, reason: str) -> Exhib
             action="exhibition_sale.returned",
             entity="exhibition_sale",
             entity_id=sale_id,
-            detail={"reason": reason.strip(), "price_cents": sale.price_cents},
+            detail={
+                "reason": reason.strip(),
+                "price_cents": sale.price_cents,
+                "refund_cents": refund_cents,
+            },
         )
         return get_sale(store, sale_id)
