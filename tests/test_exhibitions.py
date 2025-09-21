@@ -390,3 +390,30 @@ def test_return_after_buyer_charge_voided_does_not_double_credit(memory_store: S
     return_sale(memory_store, sale.id, actor=ACTOR, reason="changed mind")
     # No second credit: the void already zeroed what the buyer owed.
     assert member_balance_cents(memory_store, buyer.id) == 0
+
+
+def test_sale_and_return_promote_waitlist_head(memory_store: Store) -> None:
+    from kilnkeeper.exhibition_entries import accept_entry, add_entry, get_entry, return_entry
+    from kilnkeeper.exhibition_sales import sell_entry
+    from kilnkeeper.exhibitions import open_exhibition
+    from kilnkeeper.members import create_member
+
+    member = create_member(memory_store, name="Ada", email="ada3@example.org", actor=ACTOR)
+    show = _show(memory_store, _room(memory_store), entry_fee_cents=500, max_entries=1)
+    entries = []
+    for _ in range(3):
+        entry = add_entry(
+            memory_store,
+            exhibition_id=show.id,
+            piece_id=_piece(memory_store, member.id),
+            asking_price_cents=1000,
+            actor=ACTOR,
+        )
+        entries.append(accept_entry(memory_store, entry.id, actor=ACTOR))
+    assert [entry.status for entry in entries] == ["accepted", "waitlisted", "waitlisted"]
+    open_exhibition(memory_store, show.id, actor=ACTOR)
+    sell_entry(memory_store, entries[0].id, actor=ACTOR)
+    assert get_entry(memory_store, entries[1].id).status == "accepted"
+    assert get_entry(memory_store, entries[2].id).status == "waitlisted"
+    return_entry(memory_store, entries[1].id, actor=ACTOR)
+    assert get_entry(memory_store, entries[2].id).status == "accepted"

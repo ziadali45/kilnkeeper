@@ -13,7 +13,7 @@ from dataclasses import dataclass
 
 from kilnkeeper.billing import PAYMENT_METHODS, create_charge, get_charge
 from kilnkeeper.errors import ConflictError, ValidationError, require_actor
-from kilnkeeper.exhibition_entries import get_entry
+from kilnkeeper.exhibition_entries import get_entry, promote_waitlisted
 from kilnkeeper.exhibitions import get_exhibition
 from kilnkeeper.members import get_member
 from kilnkeeper.money import apply_percent
@@ -138,6 +138,9 @@ def sell_entry(
             entity_id=sale_id,
             detail={"entry_id": entry_id, "price_cents": price, "owed_cents": owed},
         )
+        # The sold piece leaves the wall; its place goes to the
+        # waitlist head in the same transaction.
+        promote_waitlisted(store, show.id, actor=actor)
         return get_sale(store, sale_id)
 
 
