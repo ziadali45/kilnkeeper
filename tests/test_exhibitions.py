@@ -417,3 +417,27 @@ def test_sale_and_return_promote_waitlist_head(memory_store: Store) -> None:
     assert get_entry(memory_store, entries[2].id).status == "waitlisted"
     return_entry(memory_store, entries[1].id, actor=ACTOR)
     assert get_entry(memory_store, entries[2].id).status == "accepted"
+
+
+def test_cancel_withdraws_waitlisted_and_refunds(memory_store: Store) -> None:
+    from kilnkeeper.billing import member_balance_cents
+    from kilnkeeper.exhibition_entries import accept_entry, add_entry, list_entries
+    from kilnkeeper.exhibitions import cancel_exhibition
+    from kilnkeeper.members import create_member
+
+    member = create_member(memory_store, name="Ada", email="ada4@example.org", actor=ACTOR)
+    show = _show(memory_store, _room(memory_store), entry_fee_cents=500, max_entries=1)
+    for _ in range(3):
+        entry = add_entry(
+            memory_store,
+            exhibition_id=show.id,
+            piece_id=_piece(memory_store, member.id),
+            asking_price_cents=1000,
+            actor=ACTOR,
+        )
+        accept_entry(memory_store, entry.id, actor=ACTOR)
+    assert member_balance_cents(memory_store, member.id) == 500
+    cancel_exhibition(memory_store, show.id, actor=ACTOR, reason="venue lost")
+    statuses = [entry.status for entry in list_entries(memory_store, exhibition_id=show.id)]
+    assert statuses == ["withdrawn", "withdrawn", "withdrawn"]
+    assert member_balance_cents(memory_store, member.id) == 0

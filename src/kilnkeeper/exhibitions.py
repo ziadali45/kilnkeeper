@@ -211,17 +211,33 @@ def _transition(
         if verb == "cancel":
             # Inline: exhibition_entries imports get_exhibition from
             # this module, so a top-level import would be circular.
-            from kilnkeeper.exhibition_entries import list_entries, refund_entry_fee
+            from kilnkeeper.exhibition_entries import (
+                ExhibitionEntry,
+                list_entries,
+                refund_entry_fee,
+            )
 
-            for entry in list_entries(store, exhibition_id=exhibition_id, limit=1000):
-                if entry.status in ("entered", "accepted"):
-                    if entry.status == "accepted":
-                        refund_entry_fee(store, entry, actor=actor, reason="exhibition cancelled")
-                    store.execute(
-                        "UPDATE exhibition_entries SET status = 'withdrawn',"
-                        " updated_at = ? WHERE id = ?",
-                        (format_instant(now_utc()), entry.id),
-                    )
+            # Every live entry is withdrawn and every accepted fee
+            # refunded — page through all of them, never a silent cap,
+            # and collect before mutating so paging stays stable.
+            live: list[ExhibitionEntry] = []
+            offset = 0
+            while True:
+                page = list_entries(store, exhibition_id=exhibition_id, limit=500, offset=offset)
+                live.extend(
+                    entry for entry in page if entry.status in ("entered", "accepted", "waitlisted")
+                )
+                if len(page) < 500:
+                    break
+                offset += 500
+            for entry in live:
+                if entry.status == "accepted":
+                    refund_entry_fee(store, entry, actor=actor, reason="exhibition cancelled")
+                store.execute(
+                    "UPDATE exhibition_entries SET status = 'withdrawn',"
+                    " updated_at = ? WHERE id = ?",
+                    (format_instant(now_utc()), entry.id),
+                )
         store.execute(
             "UPDATE exhibitions SET status = ?, cancel_reason = ?, updated_at = ? WHERE id = ?",
             (target, reason.strip(), format_instant(now_utc()), exhibition_id),
