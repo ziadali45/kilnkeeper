@@ -69,7 +69,17 @@ def timesheet(
     member = get_staff(store, staff_id)
     paid_ids = _paid_shift_ids(store, staff_id)
     rows: list[dict[str, object]] = []
-    for shift in list_shifts(store, staff_id=staff_id, status="completed", limit=1000):
+    # Page through every completed shift: a silent cap would make
+    # later shifts permanently unpayable and hide them from totals.
+    completed = []
+    offset = 0
+    while True:
+        page = list_shifts(store, staff_id=staff_id, status="completed", limit=500, offset=offset)
+        completed.extend(page)
+        if len(page) < 500:
+            break
+        offset += 500
+    for shift in completed:
         if start is not None and shift.window.end <= start:
             continue
         if end is not None and shift.window.start >= end:

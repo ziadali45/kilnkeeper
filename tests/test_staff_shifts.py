@@ -343,3 +343,29 @@ def test_future_shift_cannot_complete_or_no_show(memory_store: Store) -> None:
         no_show_shift(memory_store, shift.id, actor=ACTOR, now=before)
     # Cancelling ahead of time stays legitimate.
     assert cancel_shift(memory_store, shift.id, actor=ACTOR).status == "cancelled"
+
+
+def test_timesheet_pages_past_one_thousand_shifts(memory_store: Store) -> None:
+    from kilnkeeper.timewin import format_instant
+
+    staff_id = _tech(memory_store)
+    stamp = format_instant(START)
+    for day in range(1001):
+        start = START + timedelta(days=day)
+        memory_store.execute(
+            "INSERT INTO staff_shifts (staff_id, role, starts_at, ends_at, status,"
+            " hourly_rate_cents, notes, created_by, created_at, updated_at)"
+            " VALUES (?, 'technician', ?, ?, 'completed', 6000, '', ?, ?, ?)",
+            (
+                staff_id,
+                format_instant(start),
+                format_instant(start + timedelta(hours=1)),
+                ACTOR,
+                stamp,
+                stamp,
+            ),
+        )
+    sheet = timesheet(memory_store, staff_id)
+    assert len(sheet["shifts"]) == 1001  # type: ignore[arg-type]
+    assert sheet["unpaid_cents"] == 1001 * 6000
+    assert len(pay_timesheet(memory_store, staff_id, actor=ACTOR)) == 1001
