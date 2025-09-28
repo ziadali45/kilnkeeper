@@ -72,6 +72,27 @@ def list_templates(
     return [_from_row(row) for row in rows]
 
 
+def _check_template_clash(
+    store: Store,
+    *,
+    staff_id: int,
+    weekday: int,
+    start_minute: int,
+    end_minute: int,
+    exclude_id: int = 0,
+) -> None:
+    clash = store.one(
+        "SELECT id FROM rota_templates WHERE staff_id = ? AND weekday = ?"
+        " AND status = 'active' AND id != ? AND start_minute < ? AND ? < end_minute",
+        (staff_id, weekday, exclude_id, end_minute, start_minute),
+    )
+    if clash is not None:
+        raise ConflictError(
+            f"rota template {int(clash['id'])} already covers that weekday window",
+            details={"template_id": int(clash["id"])},
+        )
+
+
 def add_template(
     store: Store,
     *,
@@ -92,16 +113,13 @@ def add_template(
         template_role = role or member.role
         if template_role not in ROLES:
             raise ValidationError(f"role must be one of {ROLES}, got {template_role!r}")
-        clash = store.one(
-            "SELECT id FROM rota_templates WHERE staff_id = ? AND weekday = ?"
-            " AND status = 'active' AND start_minute < ? AND ? < end_minute",
-            (staff_id, weekday, end_minute, start_minute),
+        _check_template_clash(
+            store,
+            staff_id=staff_id,
+            weekday=weekday,
+            start_minute=start_minute,
+            end_minute=end_minute,
         )
-        if clash is not None:
-            raise ConflictError(
-                f"rota template {int(clash['id'])} already covers that weekday window",
-                details={"template_id": int(clash["id"])},
-            )
         stamp = format_instant(now_utc())
         cursor = store.execute(
             "INSERT INTO rota_templates (staff_id, weekday, start_minute, end_minute,"
@@ -124,7 +142,18 @@ def set_template_status(store: Store, template_id: int, status: str, *, actor: s
     if status not in STATUSES:
         raise ValidationError(f"status must be one of {STATUSES}, got {status!r}")
     with store.transaction():
-        get_template(store, template_id)
+        template = get_template(store, template_id)
+        if status == "active" and template.status != "active":
+            # Reactivation re-enters the same overlap rule as adding:
+            # another template may have taken the window meanwhile.
+            _check_template_clash(
+                store,
+                staff_id=template.staff_id,
+                weekday=template.weekday,
+                start_minute=template.start_minute,
+                end_minute=template.end_minute,
+                exclude_id=template_id,
+            )
         store.execute(
             "UPDATE rota_templates SET status = ?, updated_at = ? WHERE id = ?",
             (status, format_instant(now_utc()), template_id),

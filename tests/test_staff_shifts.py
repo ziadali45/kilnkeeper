@@ -369,3 +369,18 @@ def test_timesheet_pages_past_one_thousand_shifts(memory_store: Store) -> None:
     assert len(sheet["shifts"]) == 1001  # type: ignore[arg-type]
     assert sheet["unpaid_cents"] == 1001 * 6000
     assert len(pay_timesheet(memory_store, staff_id, actor=ACTOR)) == 1001
+
+
+def test_rota_reactivation_rechecks_overlap(memory_store: Store) -> None:
+    from kilnkeeper.rota import add_template, set_template_status
+
+    staff_id = _tech(memory_store)
+    first = add_template(
+        memory_store, staff_id=staff_id, weekday=1, start_minute=540, end_minute=780, actor=ACTOR
+    )
+    set_template_status(memory_store, first.id, "inactive", actor=ACTOR)
+    add_template(
+        memory_store, staff_id=staff_id, weekday=1, start_minute=600, end_minute=840, actor=ACTOR
+    )
+    with pytest.raises(ConflictError, match="already covers"):
+        set_template_status(memory_store, first.id, "active", actor=ACTOR)
