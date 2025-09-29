@@ -155,8 +155,34 @@ def update_staff_rate(
 
 
 def find_staff_by_name_role(store: Store, name: str, role: str) -> StaffMember | None:
+    """Identity lookup for import: case and stray spaces are not a
+    new person, so ' tess ' finds 'Tess' instead of duplicating her."""
     row = store.one(
-        "SELECT * FROM staff WHERE name = ? AND role = ? ORDER BY id LIMIT 1",
+        "SELECT * FROM staff WHERE LOWER(TRIM(name)) = LOWER(TRIM(?))"
+        " AND role = ? ORDER BY id LIMIT 1",
         (name, role),
     )
     return None if row is None else _from_row(row)
+
+
+def link_staff_member(
+    store: Store, staff_id: int, *, member_id: int | None, actor: str
+) -> StaffMember:
+    """Set (or clear) the member account a staff record belongs to."""
+    actor = require_actor(actor)
+    with store.transaction():
+        before = get_staff(store, staff_id)
+        if member_id is not None:
+            get_member(store, member_id)
+        store.execute(
+            "UPDATE staff SET member_id = ?, updated_at = ? WHERE id = ?",
+            (member_id, format_instant(now_utc()), staff_id),
+        )
+        store.audit(
+            actor=actor,
+            action="staff.member_linked",
+            entity="staff",
+            entity_id=staff_id,
+            detail={"from_member_id": before.member_id, "to_member_id": member_id},
+        )
+        return get_staff(store, staff_id)

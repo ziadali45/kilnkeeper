@@ -26,7 +26,13 @@ from kilnkeeper.pieces import create_piece
 from kilnkeeper.resources import find_resource_by_kind_name
 from kilnkeeper.staff import ROLES as STAFF_ROLES
 from kilnkeeper.staff import STATUSES as STAFF_STATUSES
-from kilnkeeper.staff import add_staff, find_staff_by_name_role, set_staff_status, update_staff_rate
+from kilnkeeper.staff import (
+    add_staff,
+    find_staff_by_name_role,
+    link_staff_member,
+    set_staff_status,
+    update_staff_rate,
+)
 from kilnkeeper.store import Store
 from kilnkeeper.transfer import (
     ImportResult,
@@ -240,6 +246,10 @@ def _apply_staff_row(store: Store, row: TransferRow, *, actor: str, on_duplicate
             )
         if rate != existing.hourly_rate_cents:
             update_staff_rate(store, existing.id, hourly_rate_cents=rate, actor=actor)
+        if member_email and member_id != existing.member_id:
+            # An update row carrying member_email relinks the record;
+            # it must not be silently dropped.
+            link_staff_member(store, existing.id, member_id=member_id, actor=actor)
         if status != existing.status:
             set_staff_status(store, existing.id, status, actor=actor)
         return RowResult(
