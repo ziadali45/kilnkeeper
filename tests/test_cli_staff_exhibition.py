@@ -201,7 +201,7 @@ def test_rota_and_swap_cli(cli_db: str, capsys: pytest.CaptureFixture[str]) -> N
             "--name",
             "Sam",
             "--role",
-            "desk",
+            "technician",
             "--hourly-rate",
             "15.00",
             "--actor",

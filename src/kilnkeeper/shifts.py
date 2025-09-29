@@ -206,7 +206,10 @@ def swap_shift(store: Store, shift_id: int, *, to_staff_id: int, actor: str) -> 
     """Hand a scheduled shift to another active staff member.
 
     The rate re-snapshots to the new person's rate; overlap rules
-    apply to the receiver exactly as at scheduling.
+    apply to the receiver exactly as at scheduling. The receiver
+    must hold the shift's role (a manager may cover any role), so a
+    technician shift handed to desk staff never counts as kiln
+    coverage the receiver cannot actually provide.
     """
 
     actor = require_actor(actor)
@@ -219,6 +222,11 @@ def swap_shift(store: Store, shift_id: int, *, to_staff_id: int, actor: str) -> 
             raise ConflictError(f"staff {to_staff_id} is {receiver.status}")
         if to_staff_id == shift.staff_id:
             raise ConflictError("shift already belongs to that staff member")
+        if receiver.role != shift.role and receiver.role != "manager":
+            raise ConflictError(
+                f"staff {to_staff_id} is {receiver.role}; this is a {shift.role} shift",
+                details={"staff_id": to_staff_id, "shift_role": shift.role},
+            )
 
         check_available(store, to_staff_id, shift.window)
         clash = store.one(
