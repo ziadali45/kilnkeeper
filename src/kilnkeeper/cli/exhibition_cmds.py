@@ -89,6 +89,7 @@ def _register_shows(sub: SubParsers) -> HandlerMap:
     judge.add_argument("--judge", required=True)
     judge.add_argument("--award", required=True)
     judge.add_argument("--rank", type=int)
+    judge.add_argument("--replace", action="store_true", help="re-judge an awarded entry")
     add_actor(judge)
 
     sell = commands.add_parser("entry-sell", help="sell an accepted entry")
@@ -238,6 +239,7 @@ def _entry_judge(store: Store, args: argparse.Namespace) -> object:
         judge_name=args.judge,
         award_label=args.award,
         award_rank=args.rank,
+        replace=args.replace,
     ).to_dict()
 
 

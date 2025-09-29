@@ -297,8 +297,14 @@ def judge_entry(
     judge_name: str,
     award_label: str,
     award_rank: int | None = None,
+    replace: bool = False,
 ) -> ExhibitionEntry:
-    """Record an award on an accepted entry while the show is open."""
+    """Record an award on an accepted entry while the show is open.
+
+    Re-judging an already-awarded entry needs replace=True so an
+    award is never silently overwritten; a rank stays taken even
+    after its holder sells or is returned.
+    """
     actor = require_actor(actor)
     if not judge_name.strip() or not award_label.strip():
         raise ValidationError("judging needs a judge name and an award label")
@@ -311,10 +317,17 @@ def judge_entry(
         show = get_exhibition(store, entry.exhibition_id)
         if show.status != "open":
             raise ConflictError(f"judging needs an open exhibition, not {show.status}")
+        if entry.award_label and not replace:
+            raise ConflictError(
+                f"entry {entry_id} already holds award {entry.award_label!r};"
+                " pass replace to re-judge",
+                details={"entry_id": entry_id, "award_label": entry.award_label},
+            )
         if award_rank is not None:
             clash = store.one(
                 "SELECT id FROM exhibition_entries WHERE exhibition_id = ?"
-                " AND award_rank = ? AND id != ? AND status = 'accepted'",
+                " AND award_rank = ? AND id != ?"
+                " AND status IN ('accepted', 'sold', 'returned')",
                 (entry.exhibition_id, award_rank, entry_id),
             )
             if clash is not None:

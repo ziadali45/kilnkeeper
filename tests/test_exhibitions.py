@@ -441,3 +441,53 @@ def test_cancel_withdraws_waitlisted_and_refunds(memory_store: Store) -> None:
     statuses = [entry.status for entry in list_entries(memory_store, exhibition_id=show.id)]
     assert statuses == ["withdrawn", "withdrawn", "withdrawn"]
     assert member_balance_cents(memory_store, member.id) == 0
+
+
+def test_award_rank_stays_taken_after_sale_and_no_silent_rejudge(memory_store: Store) -> None:
+    from kilnkeeper.exhibition_entries import accept_entry, add_entry, judge_entry
+    from kilnkeeper.exhibition_sales import sell_entry
+    from kilnkeeper.exhibitions import open_exhibition
+    from kilnkeeper.members import create_member
+
+    member = create_member(memory_store, name="Ada", email="ada5@example.org", actor=ACTOR)
+    show = _show(memory_store, _room(memory_store))
+    first = accept_entry(
+        memory_store,
+        add_entry(
+            memory_store,
+            exhibition_id=show.id,
+            piece_id=_piece(memory_store, member.id),
+            asking_price_cents=1000,
+            actor=ACTOR,
+        ).id,
+        actor=ACTOR,
+    )
+    second = accept_entry(
+        memory_store,
+        add_entry(
+            memory_store,
+            exhibition_id=show.id,
+            piece_id=_piece(memory_store, member.id),
+            asking_price_cents=1000,
+            actor=ACTOR,
+        ).id,
+        actor=ACTOR,
+    )
+    open_exhibition(memory_store, show.id, actor=ACTOR)
+    judge_entry(
+        memory_store, first.id, actor=ACTOR, judge_name="Jo", award_label="Best", award_rank=1
+    )
+    with pytest.raises(ConflictError, match="already holds"):
+        judge_entry(
+            memory_store, first.id, actor=ACTOR, judge_name="Jo", award_label="Other", award_rank=2
+        )
+    sell_entry(memory_store, first.id, actor=ACTOR)
+    with pytest.raises(ConflictError, match="already awarded"):
+        judge_entry(
+            memory_store,
+            second.id,
+            actor=ACTOR,
+            judge_name="Jo",
+            award_label="Best",
+            award_rank=1,
+        )
