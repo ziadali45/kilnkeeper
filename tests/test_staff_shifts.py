@@ -105,6 +105,22 @@ def test_uncovered_kiln_load_gap(memory_store: Store) -> None:
         window=Window(START, START + timedelta(hours=4)),
         actor=ACTOR,
     )
+    # Four hours on a ten-hour firing is partial cover, not cover.
+    gaps = uncovered_loads(memory_store, now=START - timedelta(days=1), days=7)
+    assert len(gaps) == 1
+    assert gaps[0]["covered_minutes"] == 240
+    assert gaps[0]["uncovered_minutes"] == 360
+    from kilnkeeper.staff import add_staff
+
+    second = add_staff(
+        memory_store, name="Sam", role="technician", hourly_rate_cents=2000, actor=ACTOR
+    ).id
+    schedule_shift(
+        memory_store,
+        staff_id=second,
+        window=Window(START + timedelta(hours=4), START + timedelta(hours=10)),
+        actor=ACTOR,
+    )
     assert uncovered_loads(memory_store, now=START - timedelta(days=1), days=7) == []
 
 
