@@ -491,3 +491,29 @@ def test_award_rank_stays_taken_after_sale_and_no_silent_rejudge(memory_store: S
             award_label="Best",
             award_rank=1,
         )
+
+
+def test_close_expires_waitlist_and_withdraw_after_close_refunds(memory_store: Store) -> None:
+    from kilnkeeper.billing import member_balance_cents
+    from kilnkeeper.exhibition_entries import accept_entry, add_entry, list_entries, withdraw_entry
+    from kilnkeeper.exhibitions import close_exhibition, open_exhibition
+    from kilnkeeper.members import create_member
+
+    member = create_member(memory_store, name="Ada", email="ada6@example.org", actor=ACTOR)
+    show = _show(memory_store, _room(memory_store), entry_fee_cents=500, max_entries=1)
+    ids = []
+    for _ in range(2):
+        entry = add_entry(
+            memory_store,
+            exhibition_id=show.id,
+            piece_id=_piece(memory_store, member.id),
+            asking_price_cents=1000,
+            actor=ACTOR,
+        )
+        ids.append(accept_entry(memory_store, entry.id, actor=ACTOR).id)
+    open_exhibition(memory_store, show.id, actor=ACTOR)
+    close_exhibition(memory_store, show.id, actor=ACTOR)
+    statuses = [entry.status for entry in list_entries(memory_store, exhibition_id=show.id)]
+    assert statuses == ["accepted", "withdrawn"]
+    withdraw_entry(memory_store, ids[0], actor=ACTOR)
+    assert member_balance_cents(memory_store, member.id) == 0

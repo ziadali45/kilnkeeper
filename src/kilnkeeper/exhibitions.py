@@ -208,6 +208,15 @@ def _transition(
                     "room is already committed: " + ", ".join(conflicts),
                     details={"exhibition_id": exhibition_id, "conflicts": conflicts},
                 )
+        if verb == "close":
+            # Entries that never got a place expire with the show;
+            # accepted pieces stay accepted for desk return/withdraw,
+            # which refunds the fee and promotes nobody (show closed).
+            store.execute(
+                "UPDATE exhibition_entries SET status = 'withdrawn', updated_at = ?"
+                " WHERE exhibition_id = ? AND status IN ('entered', 'waitlisted')",
+                (format_instant(now_utc()), exhibition_id),
+            )
         if verb == "cancel":
             # Inline: exhibition_entries imports get_exhibition from
             # this module, so a top-level import would be circular.
