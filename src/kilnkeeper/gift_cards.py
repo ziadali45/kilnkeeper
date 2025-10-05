@@ -338,6 +338,48 @@ def record_gift_event(
         return _event_from_row(row)
 
 
+def adjust_gift_card(
+    store: Store,
+    card_id: int,
+    *,
+    amount_cents: int,
+    actor: str,
+    note: str,
+    request_id: str | None = None,
+    now: datetime | None = None,
+) -> GiftCardEvent:
+    """Desk correction to a live card balance, signed either way.
+
+    The note is mandatory — an unexplained balance change is how
+    liability leaks — and dead cards (voided, replaced, expired)
+    cannot be adjusted back to life; issue or replace instead.
+    The balance floor is enforced by the ledger event itself.
+    """
+    actor = require_actor(actor)
+    if not note.strip():
+        raise ValidationError("a gift card adjustment needs a note")
+    if amount_cents == 0:
+        raise ValidationError("a gift card adjustment of zero explains nothing; skip it")
+    with store.transaction():
+        card = get_card(store, card_id)
+        status = effective_status(card, card_balance(store, card_id), now=now or now_utc())
+        if status not in ("active", "frozen", "depleted"):
+            raise ConflictError(
+                f"a {status} gift card cannot be adjusted",
+                details={"gift_card_id": card_id, "status": status},
+            )
+        return record_gift_event(
+            store,
+            card_id,
+            kind="adjust",
+            amount_cents=amount_cents,
+            actor=actor,
+            note=note,
+            request_id=request_id,
+            now=now,
+        )
+
+
 def list_cards(
     store: Store,
     *,

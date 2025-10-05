@@ -284,3 +284,27 @@ def test_direct_issue_refuses_refund_and_replacement_methods(memory_store: Store
     for method in ("refund", "replacement"):
         with pytest.raises(ValidationError, match="own flows"):
             issue_gift_card(memory_store, amount_cents=1000, actor="desk", method=method, now=NOW)
+
+
+def test_adjust_gift_card_signed_with_note(memory_store: Store) -> None:
+    from kilnkeeper.errors import ConflictError, ValidationError
+    from kilnkeeper.gift_cards import adjust_gift_card, card_balance
+    from kilnkeeper.gift_issue import issue_gift_card
+    from kilnkeeper.gift_lifecycle import void_card
+
+    issued = issue_gift_card(memory_store, amount_cents=5000, actor="desk")
+    card_id = issued.card.id
+    with pytest.raises(ValidationError, match="note"):
+        adjust_gift_card(memory_store, card_id, amount_cents=500, actor="desk", note=" ")
+    with pytest.raises(ConflictError, match="negative"):
+        adjust_gift_card(memory_store, card_id, amount_cents=-6000, actor="desk", note="fix")
+    event = adjust_gift_card(
+        memory_store, card_id, amount_cents=500, actor="desk", note="desk under-issued"
+    )
+    assert event.kind == "adjust"
+    assert card_balance(memory_store, card_id) == 5500
+    adjust_gift_card(memory_store, card_id, amount_cents=-500, actor="desk", note="reversed")
+    assert card_balance(memory_store, card_id) == 5000
+    void_card(memory_store, card_id, actor="desk", reason="fraud")
+    with pytest.raises(ConflictError, match="cannot be adjusted"):
+        adjust_gift_card(memory_store, card_id, amount_cents=100, actor="desk", note="revive")
