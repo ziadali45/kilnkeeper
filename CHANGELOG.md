@@ -6,6 +6,8 @@ source of truth and packaging reads it from there.
 
 ## Unreleased
 
+## 0.24.0 — 2026-12-27
+
 - Exhibition/staff hardening: makers are never paid for returned
   sales (and a voided buyer charge is not refunded twice), freed
   exhibition places promote the waitlist head on sale and return,
