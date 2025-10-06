@@ -755,6 +755,9 @@ Percentages are one-decimal; a zero denominator renders `null`
 - `gift reload ID --amount AMOUNT [--extend-days N] --actor ACTOR`,
   `gift expire-sweep --actor ACTOR` — top up; write off expired
   balances (idempotent).
+- `gift adjust ID --amount SIGNED --note TEXT [--request-id ID]
+  --actor ACTOR` — signed desk correction to a live card; the note
+  is mandatory and dead cards cannot be adjusted back to life.
 - `gift redeem CODE --member ID --amount AMOUNT --actor ACTOR` —
   redeem into member billing as a `gift_card` payment.
 - `gift reverse PAYMENT_ID --reason TEXT --actor ACTOR` — reverse a
@@ -796,7 +799,9 @@ Percentages are one-decimal; a zero denominator renders `null`
   acceptance waitlists the entry (no fee) and a freed place
   promotes the head of the waitlist.
 - `exhibition entry-judge ENTRY_ID --judge NAME --award TEXT
-  [--rank N] --actor ACTOR` — awards while the show is open.
+  [--rank N] [--replace] --actor ACTOR` — awards while the show is
+  open; re-judging an awarded entry needs `--replace`, and a rank
+  stays taken after its holder sells.
 - `exhibition entry-sell ENTRY_ID [--method M] [--buyer ID]
   [--price AMOUNT] --actor ACTOR` — sell off the wall; the studio
   keeps its commission and owes the maker the rest.

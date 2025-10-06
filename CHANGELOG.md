@@ -6,6 +6,19 @@ source of truth and packaging reads it from there.
 
 ## Unreleased
 
+- Exhibition/staff hardening: makers are never paid for returned
+  sales (and a voided buyer charge is not refunded twice), freed
+  exhibition places promote the waitlist head on sale and return,
+  cancelling withdraws waitlisted entries and closing expires
+  unplaced ones, award ranks stay taken after a sale, future shifts
+  cannot be completed or marked no-show, shift swaps require the
+  receiver to hold the shift role, rota reactivation rechecks
+  overlap, kiln-duty coverage is measured in minutes (partial cover
+  is a gap), timesheets page past 1,000 shifts, staff import
+  updates relink the member account and match identity ignoring
+  case, and gift cards gain a signed desk adjustment with a
+  mandatory note. Pending migrations now apply in one transaction.
+
 ## 0.23.0 — 2026-12-27
 
 - Exhibition capacity with an entry waitlist (accepting past capacity
