@@ -9,6 +9,7 @@ the shared ``audit_log``.
 
 from __future__ import annotations
 
+from kilnkeeper.schema_depth import DEPTH_MIGRATIONS
 from kilnkeeper.schema_late import LATE_MIGRATIONS
 from kilnkeeper.schema_mid import MID_MIGRATIONS
 
@@ -537,4 +538,6 @@ _EARLY_MIGRATIONS: tuple[tuple[str, ...], ...] = (
     ),
 )
 
-MIGRATIONS: tuple[tuple[str, ...], ...] = _EARLY_MIGRATIONS + MID_MIGRATIONS + LATE_MIGRATIONS
+MIGRATIONS: tuple[tuple[str, ...], ...] = (
+    _EARLY_MIGRATIONS + MID_MIGRATIONS + LATE_MIGRATIONS + DEPTH_MIGRATIONS
+)
