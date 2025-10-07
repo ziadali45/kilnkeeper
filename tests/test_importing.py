@@ -264,3 +264,33 @@ def test_staff_import_export_roundtrip(memory_store: Store) -> None:
     )
     assert updated.rows[0].status == "updated"
     assert list_staff(memory_store)[0].hourly_rate_cents == 2200
+
+
+def test_staff_import_update_relinks_member_and_matches_case(memory_store: Store) -> None:
+    from kilnkeeper.members import create_member
+    from kilnkeeper.staff import add_staff, list_staff
+    from kilnkeeper.transfer import TransferRow
+
+    member = create_member(memory_store, name="Tess", email="tess2@example.org", actor=ACTOR)
+    add_staff(memory_store, name="Tess", role="technician", hourly_rate_cents=2000, actor=ACTOR)
+    result = import_rows(
+        memory_store,
+        "staff",
+        [
+            TransferRow(
+                1,
+                {
+                    "name": " tess ",
+                    "role": "technician",
+                    "hourly_rate_cents": 2000,
+                    "member_email": "tess2@example.org",
+                },
+            )
+        ],
+        actor=ACTOR,
+        on_duplicate="update",
+    )
+    assert result.rows[0].status == "updated"
+    people = list_staff(memory_store)
+    assert len(people) == 1
+    assert people[0].member_id == member.id

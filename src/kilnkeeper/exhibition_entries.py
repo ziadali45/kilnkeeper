@@ -196,7 +196,14 @@ def withdraw_entry(store: Store, entry_id: int, *, actor: str) -> ExhibitionEntr
 
 
 def return_entry(store: Store, entry_id: int, *, actor: str) -> ExhibitionEntry:
-    return _set_entry_status(store, entry_id, actor=actor, status="returned", allowed=("accepted",))
+    with store.transaction():
+        entry = get_entry(store, entry_id)
+        returned = _set_entry_status(
+            store, entry_id, actor=actor, status="returned", allowed=("accepted",)
+        )
+        # The freed place goes to the waitlist head, fee charged then.
+        promote_waitlisted(store, entry.exhibition_id, actor=actor)
+        return returned
 
 
 def accept_entry(store: Store, entry_id: int, *, actor: str) -> ExhibitionEntry:
@@ -290,8 +297,14 @@ def judge_entry(
     judge_name: str,
     award_label: str,
     award_rank: int | None = None,
+    replace: bool = False,
 ) -> ExhibitionEntry:
-    """Record an award on an accepted entry while the show is open."""
+    """Record an award on an accepted entry while the show is open.
+
+    Re-judging an already-awarded entry needs replace=True so an
+    award is never silently overwritten; a rank stays taken even
+    after its holder sells or is returned.
+    """
     actor = require_actor(actor)
     if not judge_name.strip() or not award_label.strip():
         raise ValidationError("judging needs a judge name and an award label")
@@ -304,10 +317,17 @@ def judge_entry(
         show = get_exhibition(store, entry.exhibition_id)
         if show.status != "open":
             raise ConflictError(f"judging needs an open exhibition, not {show.status}")
+        if entry.award_label and not replace:
+            raise ConflictError(
+                f"entry {entry_id} already holds award {entry.award_label!r};"
+                " pass replace to re-judge",
+                details={"entry_id": entry_id, "award_label": entry.award_label},
+            )
         if award_rank is not None:
             clash = store.one(
                 "SELECT id FROM exhibition_entries WHERE exhibition_id = ?"
-                " AND award_rank = ? AND id != ? AND status = 'accepted'",
+                " AND award_rank = ? AND id != ?"
+                " AND status IN ('accepted', 'sold', 'returned')",
                 (entry.exhibition_id, award_rank, entry_id),
             )
             if clash is not None:
@@ -361,36 +381,44 @@ def update_asking_price(
 
 
 def promote_waitlisted(store: Store, exhibition_id: int, *, actor: str) -> ExhibitionEntry | None:
-    """Accept the head of the entry waitlist when a place frees up."""
+    """Accept waitlisted entries while places are free, head first.
+
+    A closed or cancelled show promotes nobody — the place is gone,
+    not free — and returning None there lets withdraw/return of a
+    live entry succeed instead of rolling back on the promotion.
+    """
     actor = require_actor(actor)
     with store.transaction():
         show = get_exhibition(store, exhibition_id)
-        if show.max_entries is not None:
-            accepted = store.scalar(
-                "SELECT COUNT(*) FROM exhibition_entries"
-                " WHERE exhibition_id = ? AND status = 'accepted'",
+        if show.status not in ("draft", "open"):
+            return None
+        promoted: ExhibitionEntry | None = None
+        while True:
+            if show.max_entries is not None:
+                accepted = store.scalar(
+                    "SELECT COUNT(*) FROM exhibition_entries"
+                    " WHERE exhibition_id = ? AND status = 'accepted'",
+                    (exhibition_id,),
+                )
+                if isinstance(accepted, int) and accepted >= show.max_entries:
+                    return promoted
+            head = store.one(
+                "SELECT id FROM exhibition_entries WHERE exhibition_id = ?"
+                " AND status = 'waitlisted' ORDER BY id LIMIT 1",
                 (exhibition_id,),
             )
-            if isinstance(accepted, int) and accepted >= show.max_entries:
-                return None
-        head = store.one(
-            "SELECT id FROM exhibition_entries WHERE exhibition_id = ?"
-            " AND status = 'waitlisted' ORDER BY id LIMIT 1",
-            (exhibition_id,),
-        )
-        if head is None:
-            return None
-        entry_id = int(head["id"])
-        store.execute(
-            "UPDATE exhibition_entries SET status = 'entered', updated_at = ? WHERE id = ?",
-            (format_instant(now_utc()), entry_id),
-        )
-        promoted = accept_entry(store, entry_id, actor=actor)
-        store.audit(
-            actor=actor,
-            action="exhibition_entry.promoted",
-            entity="exhibition_entry",
-            entity_id=entry_id,
-            detail={"exhibition_id": exhibition_id},
-        )
-        return promoted
+            if head is None:
+                return promoted
+            entry_id = int(head["id"])
+            store.execute(
+                "UPDATE exhibition_entries SET status = 'entered', updated_at = ? WHERE id = ?",
+                (format_instant(now_utc()), entry_id),
+            )
+            promoted = accept_entry(store, entry_id, actor=actor)
+            store.audit(
+                actor=actor,
+                action="exhibition_entry.promoted",
+                entity="exhibition_entry",
+                entity_id=entry_id,
+                detail={"exhibition_id": exhibition_id},
+            )

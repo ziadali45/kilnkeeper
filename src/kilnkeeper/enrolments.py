@@ -16,6 +16,7 @@ from datetime import datetime
 
 from kilnkeeper.billing import create_charge, find_source_charge, void_charge
 from kilnkeeper.errors import ConflictError, ValidationError, require_actor
+from kilnkeeper.gift_redemption import redeem_to_member
 from kilnkeeper.members import get_member
 from kilnkeeper.money import format_cents, split_cents
 from kilnkeeper.offerings import get_offering, list_sessions
@@ -237,8 +238,6 @@ def enrol(
             if gift_card is not None:
                 if fee <= 0:
                     raise ValidationError("a free enrolment needs no gift card tender")
-                from kilnkeeper.gift_redemption import redeem_to_member
-
                 redeem_to_member(
                     store,
                     code=gift_card,

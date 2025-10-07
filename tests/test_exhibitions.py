@@ -285,12 +285,26 @@ def test_sale_return_refunds_and_restores_piece(memory_store: Store) -> None:
         buyer_member_id=buyer.id,
     )
     assert exhibitions_report(memory_store)["gross_cents"] == 10000
-    return_sale(memory_store, sale.id, actor=ACTOR, reason="cracked on the way home")
+    returned = return_sale(memory_store, sale.id, actor=ACTOR, reason="cracked on the way home")
     assert member_balance_cents(memory_store, buyer.id) == 0
     assert get_piece(memory_store, piece_id).state == "ready"
     assert exhibitions_report(memory_store)["gross_cents"] == 0
+    assert returned.returned_at is not None
+    assert returned.to_dict()["return_reason"] == "cracked on the way home"
     with pytest.raises(ConflictError, match="already returned"):
         return_sale(memory_store, sale.id, actor=ACTOR, reason="again")
+    # The maker must not be paid for a refunded sale, and the sale
+    # must not surface as owed anywhere.
+    from kilnkeeper.doctor import run_doctor
+    from kilnkeeper.exhibition_sales import list_sales, pay_maker
+
+    with pytest.raises(ConflictError, match="owed nothing"):
+        pay_maker(memory_store, sale.id, actor=ACTOR)
+    assert list_sales(memory_store, payout_status="owed") == []
+    report_checks = run_doctor(memory_store)["checks"]
+    assert isinstance(report_checks, list)
+    checks = {check["name"]: check for check in report_checks}
+    assert checks["exhibition_payouts"]["status"] == "ok"
 
 
 def test_exhibition_capacity_waitlist_promotion(memory_store: Store) -> None:
@@ -342,3 +356,164 @@ def test_exhibition_validation(memory_store: Store) -> None:
     assert list_exhibitions(memory_store, status="draft")[0].id == show.id
     with pytest.raises(ValidationError):
         list_exhibitions(memory_store, status="pending")
+
+
+def test_return_after_buyer_charge_voided_does_not_double_credit(memory_store: Store) -> None:
+    from kilnkeeper.billing import member_balance_cents, void_charge
+    from kilnkeeper.exhibition_entries import accept_entry, add_entry
+    from kilnkeeper.exhibition_sales import return_sale, sell_entry
+    from kilnkeeper.exhibitions import open_exhibition
+    from kilnkeeper.members import create_member
+
+    member = create_member(memory_store, name="Ada", email="ada2@example.org", actor=ACTOR)
+    buyer = create_member(memory_store, name="Ben", email="ben2@example.org", actor=ACTOR)
+    show = _show(memory_store, _room(memory_store), commission_percent=20)
+    entry = add_entry(
+        memory_store,
+        exhibition_id=show.id,
+        piece_id=_piece(memory_store, member.id),
+        asking_price_cents=10000,
+        actor=ACTOR,
+    )
+    accept_entry(memory_store, entry.id, actor=ACTOR)
+    open_exhibition(memory_store, show.id, actor=ACTOR)
+    sale = sell_entry(
+        memory_store,
+        entry.id,
+        actor=ACTOR,
+        payment_method="on_account",
+        buyer_member_id=buyer.id,
+    )
+    assert sale.charge_id is not None
+    void_charge(memory_store, sale.charge_id, actor=ACTOR, reason="desk error")
+    assert member_balance_cents(memory_store, buyer.id) == 0
+    return_sale(memory_store, sale.id, actor=ACTOR, reason="changed mind")
+    # No second credit: the void already zeroed what the buyer owed.
+    assert member_balance_cents(memory_store, buyer.id) == 0
+
+
+def test_sale_and_return_promote_waitlist_head(memory_store: Store) -> None:
+    from kilnkeeper.exhibition_entries import accept_entry, add_entry, get_entry, return_entry
+    from kilnkeeper.exhibition_sales import sell_entry
+    from kilnkeeper.exhibitions import open_exhibition
+    from kilnkeeper.members import create_member
+
+    member = create_member(memory_store, name="Ada", email="ada3@example.org", actor=ACTOR)
+    show = _show(memory_store, _room(memory_store), entry_fee_cents=500, max_entries=1)
+    entries = []
+    for _ in range(3):
+        entry = add_entry(
+            memory_store,
+            exhibition_id=show.id,
+            piece_id=_piece(memory_store, member.id),
+            asking_price_cents=1000,
+            actor=ACTOR,
+        )
+        entries.append(accept_entry(memory_store, entry.id, actor=ACTOR))
+    assert [entry.status for entry in entries] == ["accepted", "waitlisted", "waitlisted"]
+    open_exhibition(memory_store, show.id, actor=ACTOR)
+    sell_entry(memory_store, entries[0].id, actor=ACTOR)
+    assert get_entry(memory_store, entries[1].id).status == "accepted"
+    assert get_entry(memory_store, entries[2].id).status == "waitlisted"
+    return_entry(memory_store, entries[1].id, actor=ACTOR)
+    assert get_entry(memory_store, entries[2].id).status == "accepted"
+
+
+def test_cancel_withdraws_waitlisted_and_refunds(memory_store: Store) -> None:
+    from kilnkeeper.billing import member_balance_cents
+    from kilnkeeper.exhibition_entries import accept_entry, add_entry, list_entries
+    from kilnkeeper.exhibitions import cancel_exhibition
+    from kilnkeeper.members import create_member
+
+    member = create_member(memory_store, name="Ada", email="ada4@example.org", actor=ACTOR)
+    show = _show(memory_store, _room(memory_store), entry_fee_cents=500, max_entries=1)
+    for _ in range(3):
+        entry = add_entry(
+            memory_store,
+            exhibition_id=show.id,
+            piece_id=_piece(memory_store, member.id),
+            asking_price_cents=1000,
+            actor=ACTOR,
+        )
+        accept_entry(memory_store, entry.id, actor=ACTOR)
+    assert member_balance_cents(memory_store, member.id) == 500
+    cancel_exhibition(memory_store, show.id, actor=ACTOR, reason="venue lost")
+    statuses = [entry.status for entry in list_entries(memory_store, exhibition_id=show.id)]
+    assert statuses == ["withdrawn", "withdrawn", "withdrawn"]
+    assert member_balance_cents(memory_store, member.id) == 0
+
+
+def test_award_rank_stays_taken_after_sale_and_no_silent_rejudge(memory_store: Store) -> None:
+    from kilnkeeper.exhibition_entries import accept_entry, add_entry, judge_entry
+    from kilnkeeper.exhibition_sales import sell_entry
+    from kilnkeeper.exhibitions import open_exhibition
+    from kilnkeeper.members import create_member
+
+    member = create_member(memory_store, name="Ada", email="ada5@example.org", actor=ACTOR)
+    show = _show(memory_store, _room(memory_store))
+    first = accept_entry(
+        memory_store,
+        add_entry(
+            memory_store,
+            exhibition_id=show.id,
+            piece_id=_piece(memory_store, member.id),
+            asking_price_cents=1000,
+            actor=ACTOR,
+        ).id,
+        actor=ACTOR,
+    )
+    second = accept_entry(
+        memory_store,
+        add_entry(
+            memory_store,
+            exhibition_id=show.id,
+            piece_id=_piece(memory_store, member.id),
+            asking_price_cents=1000,
+            actor=ACTOR,
+        ).id,
+        actor=ACTOR,
+    )
+    open_exhibition(memory_store, show.id, actor=ACTOR)
+    judge_entry(
+        memory_store, first.id, actor=ACTOR, judge_name="Jo", award_label="Best", award_rank=1
+    )
+    with pytest.raises(ConflictError, match="already holds"):
+        judge_entry(
+            memory_store, first.id, actor=ACTOR, judge_name="Jo", award_label="Other", award_rank=2
+        )
+    sell_entry(memory_store, first.id, actor=ACTOR)
+    with pytest.raises(ConflictError, match="already awarded"):
+        judge_entry(
+            memory_store,
+            second.id,
+            actor=ACTOR,
+            judge_name="Jo",
+            award_label="Best",
+            award_rank=1,
+        )
+
+
+def test_close_expires_waitlist_and_withdraw_after_close_refunds(memory_store: Store) -> None:
+    from kilnkeeper.billing import member_balance_cents
+    from kilnkeeper.exhibition_entries import accept_entry, add_entry, list_entries, withdraw_entry
+    from kilnkeeper.exhibitions import close_exhibition, open_exhibition
+    from kilnkeeper.members import create_member
+
+    member = create_member(memory_store, name="Ada", email="ada6@example.org", actor=ACTOR)
+    show = _show(memory_store, _room(memory_store), entry_fee_cents=500, max_entries=1)
+    ids = []
+    for _ in range(2):
+        entry = add_entry(
+            memory_store,
+            exhibition_id=show.id,
+            piece_id=_piece(memory_store, member.id),
+            asking_price_cents=1000,
+            actor=ACTOR,
+        )
+        ids.append(accept_entry(memory_store, entry.id, actor=ACTOR).id)
+    open_exhibition(memory_store, show.id, actor=ACTOR)
+    close_exhibition(memory_store, show.id, actor=ACTOR)
+    statuses = [entry.status for entry in list_entries(memory_store, exhibition_id=show.id)]
+    assert statuses == ["accepted", "withdrawn"]
+    withdraw_entry(memory_store, ids[0], actor=ACTOR)
+    assert member_balance_cents(memory_store, member.id) == 0

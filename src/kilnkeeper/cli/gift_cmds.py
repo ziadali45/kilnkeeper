@@ -9,6 +9,7 @@ from kilnkeeper.cli.common import HandlerMap, SubParsers, add_actor, add_page_ar
 from kilnkeeper.gift_cards import (
     DIRECT_ISSUE_METHODS,
     STATUSES,
+    adjust_gift_card,
     card_balance,
     card_balances,
     effective_status,
@@ -95,6 +96,13 @@ def register(sub: SubParsers) -> HandlerMap:
     reload_parser.add_argument("--note", default="")
     add_actor(reload_parser)
 
+    adjust = commands.add_parser("adjust", help="signed desk correction, note required")
+    adjust.add_argument("card_id", type=int)
+    adjust.add_argument("--amount", required=True, help="signed decimal, e.g. -5.00")
+    adjust.add_argument("--note", required=True)
+    adjust.add_argument("--request-id")
+    add_actor(adjust)
+
     sweep = commands.add_parser("expire-sweep", help="write off expired balances")
     add_actor(sweep)
 
@@ -121,6 +129,7 @@ def register(sub: SubParsers) -> HandlerMap:
         ("gift", "void"): _void,
         ("gift", "replace"): _replace,
         ("gift", "reload"): _reload,
+        ("gift", "adjust"): _adjust,
         ("gift", "expire-sweep"): _sweep,
         ("gift", "redeem"): _redeem,
         ("gift", "reverse"): _reverse,
@@ -206,6 +215,18 @@ def _reload(store: Store, args: argparse.Namespace) -> object:
         actor=args.actor,
         extend_days=args.extend_days,
         note=args.note,
+    )
+    return _payload(store, args.card_id)
+
+
+def _adjust(store: Store, args: argparse.Namespace) -> object:
+    adjust_gift_card(
+        store,
+        args.card_id,
+        amount_cents=parse_cents(args.amount),
+        actor=args.actor,
+        note=args.note,
+        request_id=args.request_id,
     )
     return _payload(store, args.card_id)
 

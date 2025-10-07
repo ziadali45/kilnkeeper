@@ -14,6 +14,8 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from kilnkeeper.errors import ValidationError
+from kilnkeeper.kiln_maintenance import all_kiln_health
+from kilnkeeper.shift_coverage import uncovered_loads
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import format_instant, now_utc
 
@@ -246,7 +248,6 @@ def _audit(store: Store) -> Check:
 
 
 def _kiln_maintenance(store: Store) -> Check:
-    from kilnkeeper.kiln_maintenance import all_kiln_health
 
     health = all_kiln_health(store)
     overdue = [item.kiln_resource_id for item in health if item.status == "overdue"]
@@ -407,7 +408,8 @@ def _exhibitions(store: Store, moment: str) -> list[Check]:
     )
     unpaid = _count(
         store,
-        "SELECT COUNT(*) FROM exhibition_sales WHERE payout_status = 'owed'",
+        "SELECT COUNT(*) FROM exhibition_sales"
+        " WHERE payout_status = 'owed' AND returned_at IS NULL",
     )
     return [
         Check(
@@ -428,7 +430,6 @@ def _exhibitions(store: Store, moment: str) -> list[Check]:
 
 
 def _kiln_duty(store: Store, moment: datetime) -> Check:
-    from kilnkeeper.shift_coverage import uncovered_loads
 
     gaps = uncovered_loads(store, now=moment, days=7)
     return Check(

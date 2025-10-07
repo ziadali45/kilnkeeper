@@ -16,6 +16,7 @@ import sqlite3
 import sys
 import time
 from collections.abc import Sequence
+from datetime import date
 from pathlib import Path
 
 from kilnkeeper import __version__
@@ -164,8 +165,6 @@ def _cmd_doctor(store: Store, args: argparse.Namespace) -> object:
 
 
 def _cmd_stats(store: Store, args: argparse.Namespace) -> object:
-    from datetime import date
-
     def parse_date(raw: str | None, field: str) -> date | None:
         if raw is None:
             return None

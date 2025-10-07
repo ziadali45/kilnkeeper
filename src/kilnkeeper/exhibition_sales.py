@@ -11,9 +11,9 @@ from __future__ import annotations
 import sqlite3
 from dataclasses import dataclass
 
-from kilnkeeper.billing import PAYMENT_METHODS, create_charge
+from kilnkeeper.billing import PAYMENT_METHODS, create_charge, get_charge
 from kilnkeeper.errors import ConflictError, ValidationError, require_actor
-from kilnkeeper.exhibition_entries import get_entry
+from kilnkeeper.exhibition_entries import get_entry, promote_waitlisted
 from kilnkeeper.exhibitions import get_exhibition
 from kilnkeeper.members import get_member
 from kilnkeeper.money import apply_percent
@@ -34,6 +34,8 @@ class ExhibitionSale:
     payment_method: str
     charge_id: int | None
     payout_status: str
+    returned_at: str | None = None
+    return_reason: str = ""
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -46,6 +48,8 @@ class ExhibitionSale:
             "payment_method": self.payment_method,
             "charge_id": self.charge_id,
             "payout_status": self.payout_status,
+            "returned_at": self.returned_at,
+            "return_reason": self.return_reason,
         }
 
 
@@ -60,6 +64,8 @@ def _from_row(row: sqlite3.Row) -> ExhibitionSale:
         payment_method=str(row["payment_method"]),
         charge_id=row["charge_id"],
         payout_status=str(row["payout_status"]),
+        returned_at=row["returned_at"],
+        return_reason=str(row["return_reason"] or ""),
     )
 
 
@@ -132,6 +138,9 @@ def sell_entry(
             entity_id=sale_id,
             detail={"entry_id": entry_id, "price_cents": price, "owed_cents": owed},
         )
+        # The sold piece leaves the wall; its place goes to the
+        # waitlist head in the same transaction.
+        promote_waitlisted(store, show.id, actor=actor)
         return get_sale(store, sale_id)
 
 
@@ -140,6 +149,9 @@ def list_sales(
 ) -> list[ExhibitionSale]:
 
     builder = ClauseBuilder().choice("payout_status", payout_status, ("owed", "paid"))
+    if payout_status == "owed":
+        # A returned sale owes the maker nothing; never list it as owed.
+        builder.raw("returned_at IS NULL")
     page, page_params = page_clause(limit, offset)
     rows = store.all(
         f"SELECT * FROM exhibition_sales{builder.where()} ORDER BY id{page}",
@@ -156,6 +168,10 @@ def pay_maker(
         raise ValidationError(f"payout method must be one of {PAYMENT_METHODS}")
     with store.transaction():
         sale = get_sale(store, sale_id)
+        if sale.returned_at is not None:
+            raise ConflictError(
+                f"exhibition sale {sale_id} was returned; the maker is owed nothing"
+            )
         if sale.payout_status == "paid":
             raise ConflictError(f"exhibition sale {sale_id} maker already paid")
         store.execute(
@@ -185,9 +201,7 @@ def return_sale(store: Store, sale_id: int, *, actor: str, reason: str) -> Exhib
         raise ValidationError("returning an exhibition sale needs a reason")
     with store.transaction():
         sale = get_sale(store, sale_id)
-        row = store.one("SELECT returned_at FROM exhibition_sales WHERE id = ?", (sale_id,))
-        assert row is not None
-        if row["returned_at"] is not None:
+        if sale.returned_at is not None:
             raise ConflictError(f"exhibition sale {sale_id} already returned")
         if sale.payout_status == "paid":
             raise ConflictError("maker already paid; sale cannot be returned")
@@ -197,7 +211,15 @@ def return_sale(store: Store, sale_id: int, *, actor: str, reason: str) -> Exhib
             "UPDATE exhibition_sales SET returned_at = ?, return_reason = ? WHERE id = ?",
             (stamp, reason.strip(), sale_id),
         )
-        if sale.charge_id is not None and sale.buyer_member_id is not None:
+        # Refund only a live charge: if the desk already voided the
+        # buyer's charge, a negative adjustment would credit them twice.
+        refund_cents = 0
+        if (
+            sale.charge_id is not None
+            and sale.buyer_member_id is not None
+            and not get_charge(store, sale.charge_id).is_voided
+        ):
+            refund_cents = sale.price_cents
             create_charge(
                 store,
                 member_id=sale.buyer_member_id,
@@ -225,6 +247,10 @@ def return_sale(store: Store, sale_id: int, *, actor: str, reason: str) -> Exhib
             action="exhibition_sale.returned",
             entity="exhibition_sale",
             entity_id=sale_id,
-            detail={"reason": reason.strip(), "price_cents": sale.price_cents},
+            detail={
+                "reason": reason.strip(),
+                "price_cents": sale.price_cents,
+                "refund_cents": refund_cents,
+            },
         )
         return get_sale(store, sale_id)

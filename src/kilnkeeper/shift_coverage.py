@@ -2,7 +2,11 @@
 
 Coverage is reported, not enforced at load-planning time: loads may
 be planned before the rota exists, so the doctor and the coverage
-report surface gaps instead of blocking the kiln.
+report surface gaps instead of blocking the kiln. Coverage is
+measured in minutes: a one-minute overlap with a ten-hour firing
+is a gap of 599 minutes, not cover, so each live load reports how
+many of its minutes have a technician on shift (union of overlaps,
+never double-counted) and how many do not.
 """
 
 from __future__ import annotations
@@ -10,34 +14,81 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 
 from kilnkeeper.store import Store
-from kilnkeeper.timewin import format_instant, now_utc
+from kilnkeeper.timewin import format_instant, now_utc, parse_instant
 
 LIVE_LOAD_STATES = ("planned", "firing", "cooling")
+
+
+def _covered_minutes(
+    load_start: datetime, load_end: datetime, shifts: list[tuple[datetime, datetime]]
+) -> int:
+    """Union of technician overlaps clipped to the load window."""
+    spans = sorted(
+        (max(start, load_start), min(end, load_end))
+        for start, end in shifts
+        if start < load_end and load_start < end
+    )
+    total = 0
+    cursor: datetime | None = None
+    span_end: datetime | None = None
+    for start, end in spans:
+        if cursor is None or span_end is None or start > span_end:
+            if cursor is not None and span_end is not None:
+                total += int((span_end - cursor).total_seconds()) // 60
+            cursor, span_end = start, end
+        else:
+            span_end = max(span_end, end)
+    if cursor is not None and span_end is not None:
+        total += int((span_end - cursor).total_seconds()) // 60
+    return total
 
 
 def uncovered_loads(
     store: Store, *, now: datetime | None = None, days: int = 7
 ) -> list[dict[str, object]]:
-    """Live kiln loads in the horizon with no technician overlapping."""
+    """Live kiln loads in the horizon not fully covered by technicians.
+
+    Each row carries load_minutes, covered_minutes and
+    uncovered_minutes so a partial rota reads as partial.
+    """
     moment = now or now_utc()
     horizon = moment + timedelta(days=days)
-    rows = store.all(
-        """
-        SELECT l.id, l.kiln_resource_id, l.state, l.starts_at, l.ends_at
-        FROM kiln_loads l
-        WHERE l.state IN ('planned', 'firing', 'cooling')
-          AND l.ends_at > ? AND l.starts_at < ?
-          AND NOT EXISTS (
-            SELECT 1 FROM staff_shifts s
-            WHERE s.role = 'technician'
-              AND s.status IN ('scheduled', 'completed')
-              AND s.starts_at < l.ends_at AND l.starts_at < s.ends_at
-          )
-        ORDER BY l.starts_at, l.id
-        """,
+    loads = store.all(
+        "SELECT id, kiln_resource_id, state, starts_at, ends_at FROM kiln_loads"
+        " WHERE state IN ('planned', 'firing', 'cooling')"
+        " AND ends_at > ? AND starts_at < ? ORDER BY starts_at, id",
         (format_instant(moment), format_instant(horizon)),
     )
-    return [dict(row) for row in rows]
+    if not loads:
+        return []
+    shifts = [
+        (parse_instant(str(row["starts_at"])), parse_instant(str(row["ends_at"])))
+        for row in store.all(
+            "SELECT starts_at, ends_at FROM staff_shifts"
+            " WHERE role = 'technician' AND status IN ('scheduled', 'completed')"
+            " AND ends_at > ? AND starts_at < ?",
+            (
+                min(str(row["starts_at"]) for row in loads),
+                max(str(row["ends_at"]) for row in loads),
+            ),
+        )
+    ]
+    gaps: list[dict[str, object]] = []
+    for row in loads:
+        start = parse_instant(str(row["starts_at"]))
+        end = parse_instant(str(row["ends_at"]))
+        load_minutes = int((end - start).total_seconds()) // 60
+        covered = _covered_minutes(start, end, shifts)
+        if covered < load_minutes:
+            gaps.append(
+                {
+                    **dict(row),
+                    "load_minutes": load_minutes,
+                    "covered_minutes": covered,
+                    "uncovered_minutes": load_minutes - covered,
+                }
+            )
+    return gaps
 
 
 def coverage_report(
@@ -50,11 +101,14 @@ def coverage_report(
         " AND ends_at > ? AND starts_at < ?",
         (format_instant(moment), format_instant(moment + timedelta(days=days))),
     )
+    live_count = int(live) if isinstance(live, int) else 0
     return {
         "report": "shift-coverage",
         "as_of": format_instant(moment),
         "horizon_days": days,
-        "live_loads": int(live) if isinstance(live, int) else 0,
+        "live_loads": live_count,
+        "fully_covered_loads": live_count - len(gaps),
         "uncovered_loads": gaps,
         "uncovered_count": len(gaps),
+        "uncovered_minutes": sum(int(str(gap["uncovered_minutes"])) for gap in gaps),
     }

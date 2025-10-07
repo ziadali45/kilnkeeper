@@ -55,7 +55,7 @@ def test_timesheet_pay_once(memory_store: Store) -> None:
         window=Window(START, START + timedelta(minutes=90)),
         actor=ACTOR,
     )
-    complete_shift(memory_store, shift.id, actor=ACTOR)
+    complete_shift(memory_store, shift.id, actor=ACTOR, now=START + timedelta(hours=5))
     sheet = timesheet(memory_store, staff_id)
     assert sheet["earned_cents"] == 3000
     assert sheet["unpaid_cents"] == 3000
@@ -105,6 +105,22 @@ def test_uncovered_kiln_load_gap(memory_store: Store) -> None:
         window=Window(START, START + timedelta(hours=4)),
         actor=ACTOR,
     )
+    # Four hours on a ten-hour firing is partial cover, not cover.
+    gaps = uncovered_loads(memory_store, now=START - timedelta(days=1), days=7)
+    assert len(gaps) == 1
+    assert gaps[0]["covered_minutes"] == 240
+    assert gaps[0]["uncovered_minutes"] == 360
+    from kilnkeeper.staff import add_staff
+
+    second = add_staff(
+        memory_store, name="Sam", role="technician", hourly_rate_cents=2000, actor=ACTOR
+    ).id
+    schedule_shift(
+        memory_store,
+        staff_id=second,
+        window=Window(START + timedelta(hours=4), START + timedelta(hours=10)),
+        actor=ACTOR,
+    )
     assert uncovered_loads(memory_store, now=START - timedelta(days=1), days=7) == []
 
 
@@ -122,7 +138,7 @@ def test_shift_payment_void_and_guards(memory_store: Store) -> None:
     )
     with pytest.raises(ConflictError, match="cannot be paid"):
         pay_shift(memory_store, shift.id, actor=ACTOR)
-    complete_shift(memory_store, shift.id, actor=ACTOR)
+    complete_shift(memory_store, shift.id, actor=ACTOR, now=START + timedelta(hours=5))
     payment = pay_shift(memory_store, shift.id, actor=ACTOR)
     voided = void_shift_payment(memory_store, payment.id, actor=ACTOR, reason="wrong rate")
     assert voided.voided
@@ -138,7 +154,10 @@ def test_shift_payment_void_and_guards(memory_store: Store) -> None:
         window=Window(START + timedelta(days=1), START + timedelta(days=1, hours=2)),
         actor=ACTOR,
     )
-    assert no_show_shift(memory_store, other.id, actor=ACTOR).status == "no_show"
+    assert (
+        no_show_shift(memory_store, other.id, actor=ACTOR, now=START + timedelta(days=2)).status
+        == "no_show"
+    )
     third = schedule_shift(
         memory_store,
         staff_id=staff_id,
@@ -194,13 +213,18 @@ def test_shift_swap_resnapshots_rate(memory_store: Store) -> None:
     from kilnkeeper.staff import add_staff
 
     tess = _tech(memory_store)
-    sam = add_staff(memory_store, name="Sam", role="desk", hourly_rate_cents=1500, actor=ACTOR).id
+    sam = add_staff(
+        memory_store, name="Sam", role="technician", hourly_rate_cents=1500, actor=ACTOR
+    ).id
+    dee = add_staff(memory_store, name="Dee", role="desk", hourly_rate_cents=1200, actor=ACTOR).id
     shift = schedule_shift(
         memory_store,
         staff_id=tess,
         window=Window(START, START + timedelta(hours=4)),
         actor=ACTOR,
     )
+    with pytest.raises(ConflictError, match="technician shift"):
+        swap_shift(memory_store, shift.id, to_staff_id=dee, actor=ACTOR)
     swapped = swap_shift(memory_store, shift.id, to_staff_id=sam, actor=ACTOR)
     assert swapped.staff_id == sam
     assert swapped.hourly_rate_cents == 1500
@@ -321,3 +345,63 @@ def test_staff_and_rota_validation(memory_store: Store) -> None:
         materialise_weeks(memory_store, week_start=date(2027, 5, 3), weeks=0, actor=ACTOR)
     with pytest.raises(NotFoundError):
         get_unavailability(memory_store, 999)
+
+
+def test_future_shift_cannot_complete_or_no_show(memory_store: Store) -> None:
+    from kilnkeeper.shifts import cancel_shift, no_show_shift
+
+    staff_id = _tech(memory_store)
+    shift = schedule_shift(
+        memory_store,
+        staff_id=staff_id,
+        window=Window(START, START + timedelta(hours=4)),
+        actor=ACTOR,
+    )
+    before = START - timedelta(hours=1)
+    with pytest.raises(ConflictError, match="not started"):
+        complete_shift(memory_store, shift.id, actor=ACTOR, now=before)
+    with pytest.raises(ConflictError, match="not started"):
+        no_show_shift(memory_store, shift.id, actor=ACTOR, now=before)
+    # Cancelling ahead of time stays legitimate.
+    assert cancel_shift(memory_store, shift.id, actor=ACTOR).status == "cancelled"
+
+
+def test_timesheet_pages_past_one_thousand_shifts(memory_store: Store) -> None:
+    from kilnkeeper.timewin import format_instant
+
+    staff_id = _tech(memory_store)
+    stamp = format_instant(START)
+    for day in range(1001):
+        start = START + timedelta(days=day)
+        memory_store.execute(
+            "INSERT INTO staff_shifts (staff_id, role, starts_at, ends_at, status,"
+            " hourly_rate_cents, notes, created_by, created_at, updated_at)"
+            " VALUES (?, 'technician', ?, ?, 'completed', 6000, '', ?, ?, ?)",
+            (
+                staff_id,
+                format_instant(start),
+                format_instant(start + timedelta(hours=1)),
+                ACTOR,
+                stamp,
+                stamp,
+            ),
+        )
+    sheet = timesheet(memory_store, staff_id)
+    assert len(sheet["shifts"]) == 1001  # type: ignore[arg-type]
+    assert sheet["unpaid_cents"] == 1001 * 6000
+    assert len(pay_timesheet(memory_store, staff_id, actor=ACTOR)) == 1001
+
+
+def test_rota_reactivation_rechecks_overlap(memory_store: Store) -> None:
+    from kilnkeeper.rota import add_template, set_template_status
+
+    staff_id = _tech(memory_store)
+    first = add_template(
+        memory_store, staff_id=staff_id, weekday=1, start_minute=540, end_minute=780, actor=ACTOR
+    )
+    set_template_status(memory_store, first.id, "inactive", actor=ACTOR)
+    add_template(
+        memory_store, staff_id=staff_id, weekday=1, start_minute=600, end_minute=840, actor=ACTOR
+    )
+    with pytest.raises(ConflictError, match="already covers"):
+        set_template_status(memory_store, first.id, "active", actor=ACTOR)

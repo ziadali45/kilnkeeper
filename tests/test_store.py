@@ -1,4 +1,5 @@
 import os
+import sqlite3
 import stat
 from pathlib import Path
 
@@ -18,6 +19,27 @@ def test_create_applies_all_migrations(tmp_path: Path) -> None:
     with Store.open(tmp_path / "studio.db", create=True) as store:
         assert store.schema_version() == len(MIGRATIONS)
         assert store.migrate() == []
+
+
+def test_failed_migration_batch_rolls_back_everything(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import kilnkeeper.store as store_module
+
+    broken = [
+        ["CREATE TABLE first_table (id INTEGER PRIMARY KEY)"],
+        ["CREATE TABLE second_table (id INTEGER PRIMARY KEY)", "NOT SQL AT ALL"],
+    ]
+    monkeypatch.setattr(store_module, "MIGRATIONS", broken)
+    with pytest.raises(sqlite3.OperationalError), Store.open(tmp_path / "studio.db", create=True):
+        pass
+    # Nothing from the batch survived: no tables, no version rows.
+    with Store.open(tmp_path / "studio.db", migrate=False) as store:
+        tables = {
+            row["name"] for row in store.all("SELECT name FROM sqlite_master WHERE type = 'table'")
+        }
+        assert "first_table" not in tables
+        assert store.applied_migrations() == []
 
 
 @pytest.mark.skipif(os.name != "posix", reason="POSIX file modes only")

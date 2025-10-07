@@ -71,9 +71,9 @@ ledger sums) are done in SQL, not by loading tables into Python.
 
 `schema.py` holds append-only migrations; a shipped migration is never
 edited, the next change is the next migration. Applied versions must be
-contiguous from 1, each migration runs in its own transaction, and
+contiguous from 1, all pending migrations run in one transaction, and
 `Store.open()` migrates on open, so any command brings an older database
-forward. Current schema (migration 53) covers the audit log, members,
+forward. Current schema (migration 57) covers the audit log, members,
 resources and maintenance, bookings, pieces and their events, firing
 programs, kiln loads and items, charges and payments, membership plans,
 periods, freezes and the allowance ledger, glaze materials and stock
@@ -88,7 +88,8 @@ purchase orders, lines and goods receipts, commissions with
 milestones, piece links, payment links and cancellation refunds,
 gift cards with their signed event ledger, promotion rules and
 snapshot applications, exhibitions with entries and sales, and
-staff with shifts and shift payments. The migration list is split
+staff with shifts, rota templates, unavailability and shift
+payments. The migration list is split
 across `schema.py`, `schema_mid.py` and `schema_late.py` in order;
 each file is append-only SQL, which is why those three files alone
 may exceed the module size budget.

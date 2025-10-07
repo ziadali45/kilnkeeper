@@ -64,6 +64,36 @@ def test_no_secret_patterns_tracked() -> None:
     assert offenders == []
 
 
+# Function-local imports hide layering and slow first calls; the only
+# sanctioned sites break genuine import cycles (each carries a comment
+# naming the cycle). Anything else must hoist to module level.
+ALLOWED_LOCAL_IMPORTS = {
+    ("src/kilnkeeper/memberships.py", "kilnkeeper.promo_applications"),
+    ("src/kilnkeeper/exhibitions.py", "kilnkeeper.exhibition_entries"),
+}
+
+
+def test_no_function_local_imports_outside_cycle_sites() -> None:
+    import ast
+
+    root = Path(__file__).resolve().parent.parent
+    offenders: list[str] = []
+    for path in tracked_files():
+        if not path.startswith("src/") or not path.endswith(".py"):
+            continue
+        tree = ast.parse((root / path).read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            for child in ast.walk(node):
+                if isinstance(child, ast.ImportFrom) and child.module:
+                    if (path, child.module) not in ALLOWED_LOCAL_IMPORTS:
+                        offenders.append(f"{path}:{child.lineno} from {child.module}")
+                elif isinstance(child, ast.Import):
+                    offenders.append(f"{path}:{child.lineno} import")
+    assert offenders == []
+
+
 def test_version_is_semver() -> None:
     from kilnkeeper import __version__
 

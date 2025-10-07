@@ -105,3 +105,24 @@ def test_gift_cli_lifecycle(cli_db_with_member: str, capsys: pytest.CaptureFixtu
     assert _json(capsys)["balance_cents"] == 0
     assert run_cli(db, "--json", "gift", "expire-sweep", "--actor", "desk") == 0
     assert json.loads(capsys.readouterr().out) == []
+
+
+def test_gift_adjust_cli(cli_db: str, capsys: pytest.CaptureFixture[str]) -> None:
+    assert run_cli(cli_db, "--json", "gift", "issue", "--amount", "50.00", "--actor", "desk") == 0
+    capsys.readouterr()
+    assert (
+        run_cli(
+            cli_db,
+            "--json",
+            "gift",
+            "adjust",
+            "1",
+            "--amount=-5.00",
+            "--note",
+            "desk over-issued",
+            "--actor",
+            "desk",
+        )
+        == 0
+    )
+    assert _json(capsys)["balance_cents"] == 4500
