@@ -14,9 +14,14 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
+from kilnkeeper.errors import ConflictError, StateTransitionError, ValidationError, require_actor
+from kilnkeeper.members import get_member
+from kilnkeeper.pieces import get_piece
+from kilnkeeper.programs import INPUT_STATE, get_program
 from kilnkeeper.query import get_or_404
+from kilnkeeper.resources import get_resource
 from kilnkeeper.store import Store
-from kilnkeeper.timewin import parse_instant
+from kilnkeeper.timewin import format_instant, now_utc, parse_instant
 
 KINDS = ("bisque", "glaze")
 STATUSES = ("waiting", "assigned", "fulfilled", "cancelled", "expired")
@@ -87,3 +92,104 @@ def _from_row(row: sqlite3.Row) -> QueueEntry:
 
 def get_entry(store: Store, entry_id: int) -> QueueEntry:
     return _from_row(get_or_404(store, "firing queue entry", entry_id))
+
+
+def enqueue_piece(
+    store: Store,
+    piece_id: int,
+    *,
+    kind: str,
+    actor: str,
+    preferred_program_id: int | None = None,
+    preferred_kiln_resource_id: int | None = None,
+    priority: str = "normal",
+    rush_fee_cents: int = 0,
+    not_before: datetime | None = None,
+    expires_at: datetime | None = None,
+    now: datetime | None = None,
+) -> QueueEntry:
+    """Queue a piece for its next firing; the piece does not move."""
+    actor = require_actor(actor)
+    if kind not in KINDS:
+        raise ValidationError(f"kind must be one of {KINDS}, got {kind!r}")
+    if priority not in PRIORITIES:
+        raise ValidationError(f"priority must be one of {PRIORITIES}, got {priority!r}")
+    if rush_fee_cents < 0:
+        raise ValidationError("rush fee must not be negative")
+    if rush_fee_cents and priority != "rush":
+        raise ValidationError("a rush fee needs rush priority")
+    moment = now or now_utc()
+    if expires_at is not None and expires_at <= moment:
+        raise ValidationError("queue expiry must be in the future")
+    if not_before is not None and expires_at is not None and expires_at <= not_before:
+        raise ValidationError("queue expiry must be after not-before")
+    with store.transaction():
+        piece = get_piece(store, piece_id)
+        expected = INPUT_STATE[kind]
+        if piece.state != expected:
+            raise StateTransitionError(
+                f"a {piece.state} piece cannot queue for {kind} firing; it must be {expected}",
+                details={"piece_id": piece_id, "state": piece.state, "expected": expected},
+            )
+        member = get_member(store, piece.member_id)
+        if member.status == "left":
+            raise ConflictError(
+                f"member {member.id} has left; their pieces cannot queue",
+                details={"member_id": member.id},
+            )
+        if preferred_program_id is not None:
+            program = get_program(store, preferred_program_id)
+            if program.kind != kind:
+                raise ValidationError(
+                    f"program {program.id} is a {program.kind} program, not {kind}"
+                )
+        if preferred_kiln_resource_id is not None:
+            kiln = get_resource(store, preferred_kiln_resource_id)
+            if kiln.kind != "kiln":
+                raise ValidationError(f"resource {kiln.id} is a {kiln.kind}, not a kiln")
+        live = store.one(
+            "SELECT id FROM firing_queue_entries WHERE piece_id = ?"
+            " AND status IN ('waiting', 'assigned')",
+            (piece_id,),
+        )
+        if live is not None:
+            raise ConflictError(
+                f"piece {piece_id} already has live queue entry {int(live['id'])}",
+                details={"piece_id": piece_id, "entry_id": int(live["id"])},
+            )
+        stamp = format_instant(moment)
+        cursor = store.execute(
+            "INSERT INTO firing_queue_entries (piece_id, kind,"
+            " preferred_program_id, preferred_kiln_resource_id, priority,"
+            " rush_fee_cents, enqueued_at, not_before, expires_at,"
+            " created_by, created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                piece_id,
+                kind,
+                preferred_program_id,
+                preferred_kiln_resource_id,
+                PRIORITIES.index(priority),
+                rush_fee_cents,
+                stamp,
+                format_instant(not_before) if not_before else None,
+                format_instant(expires_at) if expires_at else None,
+                actor,
+                stamp,
+                stamp,
+            ),
+        )
+        entry_id = int(cursor.lastrowid or 0)
+        store.audit(
+            actor=actor,
+            action="queue.enqueued",
+            entity="firing_queue_entry",
+            entity_id=entry_id,
+            detail={
+                "piece_id": piece_id,
+                "kind": kind,
+                "priority": priority,
+                "rush_fee_cents": rush_fee_cents,
+            },
+        )
+        return get_entry(store, entry_id)
