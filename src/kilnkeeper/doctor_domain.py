@@ -1,0 +1,229 @@
+"""Domain health checks for doctor: kilns, orders, commissions,
+gift/promo liability, exhibitions and kiln-duty coverage.
+
+Split from :mod:`kilnkeeper.doctor`, which keeps the structural
+checks and the runner. Every check is aggregate SQL with bounded
+example ids and no member PII; doctor reports, never repairs.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime
+
+from kilnkeeper.kiln_maintenance import all_kiln_health
+from kilnkeeper.shift_coverage import uncovered_loads
+from kilnkeeper.store import Store
+
+
+@dataclass(frozen=True)
+class Check:
+    name: str
+    status: str  # ok | warn | fail
+    detail: str
+
+    def to_dict(self) -> dict[str, object]:
+        return {"name": self.name, "status": self.status, "detail": self.detail}
+
+
+def _count(store: Store, sql: str, params: tuple[object, ...] = ()) -> int:
+    value = store.scalar(sql, params)
+    return value if isinstance(value, int) else 0
+
+
+def _example_ids(store: Store, sql: str, params: tuple[object, ...] = ()) -> list[int]:
+    return [int(row["id"]) for row in store.all(sql, params)]
+
+
+def _kiln_maintenance(store: Store) -> Check:
+
+    health = all_kiln_health(store)
+    overdue = [item.kiln_resource_id for item in health if item.status == "overdue"]
+    due = [item.kiln_resource_id for item in health if item.status == "due_soon"]
+    if overdue:
+        return Check("kiln_maintenance", "warn", f"kilns overdue for element service: {overdue}")
+    if due:
+        return Check("kiln_maintenance", "warn", f"kilns due soon for service: {due}")
+    return Check("kiln_maintenance", "ok", "no kiln overdue for element service")
+
+
+def _purchase_orders(store: Store, today: str, stale_before: str) -> list[Check]:
+    overdue = _example_ids(
+        store,
+        "SELECT id FROM purchase_orders WHERE status IN ('placed', 'partially_received')"
+        " AND expected_on IS NOT NULL AND expected_on < ? ORDER BY id",
+        (today,),
+    )
+    stale_drafts = _example_ids(
+        store,
+        "SELECT id FROM purchase_orders WHERE status = 'draft' AND created_at < ? ORDER BY id",
+        (stale_before,),
+    )
+    orphan_lines = _count(
+        store,
+        "SELECT COUNT(*) FROM goods_receipt_lines WHERE stock_movement_id IS NULL",
+    )
+    checks = []
+    checks.append(
+        Check(
+            "overdue_purchase_orders",
+            "warn" if overdue else "ok",
+            f"overdue purchase orders: {overdue}" if overdue else "none overdue",
+        )
+    )
+    checks.append(
+        Check(
+            "stale_draft_orders",
+            "warn" if stale_drafts else "ok",
+            f"stale draft purchase orders: {stale_drafts}" if stale_drafts else "none stale",
+        )
+    )
+    checks.append(
+        Check(
+            "receipt_stock_links",
+            "fail" if orphan_lines else "ok",
+            f"{orphan_lines} receipt line(s) without a stock movement"
+            if orphan_lines
+            else "every receipt line posts stock",
+        )
+    )
+    return checks
+
+
+def _commissions(store: Store, today: str, stale_before: str) -> list[Check]:
+    overdue = _example_ids(
+        store,
+        "SELECT id FROM commissions"
+        " WHERE status IN ('accepted', 'in_progress', 'ready')"
+        " AND due_on IS NOT NULL AND due_on < ? ORDER BY id",
+        (today,),
+    )
+    unpaid_refunds = _example_ids(
+        store,
+        "SELECT commission_id FROM commission_refunds WHERE paid_out_at IS NULL"
+        " ORDER BY commission_id",
+    )
+    stale_ready = _example_ids(
+        store,
+        "SELECT id FROM commissions WHERE status = 'ready' AND ready_at < ? ORDER BY id",
+        (stale_before,),
+    )
+    return [
+        Check(
+            "overdue_commissions",
+            "warn" if overdue else "ok",
+            f"overdue commissions: {overdue}" if overdue else "none overdue",
+        ),
+        Check(
+            "unpaid_commission_refunds",
+            "warn" if unpaid_refunds else "ok",
+            f"refunds awaiting payout: {unpaid_refunds}"
+            if unpaid_refunds
+            else "no refunds awaiting payout",
+        ),
+        Check(
+            "stale_ready_commissions",
+            "warn" if stale_ready else "ok",
+            f"ready but not delivered: {stale_ready}" if stale_ready else "none stale",
+        ),
+    ]
+
+
+def _gift_promos(store: Store, moment: str) -> list[Check]:
+    negative = _count(
+        store,
+        "SELECT COUNT(*) FROM (SELECT gift_card_id FROM gift_card_events"
+        " GROUP BY gift_card_id HAVING SUM(amount_cents) < 0)",
+    )
+    expired_value = _count(
+        store,
+        "SELECT COUNT(*) FROM gift_cards gc WHERE gc.status = 'active'"
+        " AND gc.expires_at IS NOT NULL AND gc.expires_at <= ?"
+        " AND (SELECT COALESCE(SUM(amount_cents), 0) FROM gift_card_events e"
+        " WHERE e.gift_card_id = gc.id) > 0",
+        (moment,),
+    )
+    dead_value = _count(
+        store,
+        "SELECT COUNT(*) FROM gift_cards gc WHERE gc.status IN ('voided', 'replaced')"
+        " AND (SELECT COALESCE(SUM(amount_cents), 0) FROM gift_card_events e"
+        " WHERE e.gift_card_id = gc.id) != 0",
+    )
+    orphan_apps = _count(
+        store,
+        "SELECT COUNT(*) FROM promo_applications pa WHERE pa.released_at IS NULL"
+        " AND pa.source_type = 'shop_sale' AND NOT EXISTS"
+        " (SELECT 1 FROM shop_sales s WHERE s.id = pa.source_id"
+        " AND s.status = 'completed')",
+    )
+    return [
+        Check(
+            "gift_card_balances",
+            "fail" if negative else "ok",
+            f"cards with negative ledger balance: {negative}"
+            if negative
+            else "no negative gift card balances",
+        ),
+        Check(
+            "expired_gift_value",
+            "warn" if expired_value else "ok",
+            f"expired cards still holding value: {expired_value}; run expire-sweep"
+            if expired_value
+            else "no expired gift value awaiting sweep",
+        ),
+        Check(
+            "dead_gift_value",
+            "warn" if dead_value else "ok",
+            f"voided/replaced cards holding trapped value: {dead_value}"
+            if dead_value
+            else "no value trapped on voided or replaced cards",
+        ),
+        Check(
+            "promo_applications",
+            "warn" if orphan_apps else "ok",
+            f"live promo applications on voided sales: {orphan_apps}"
+            if orphan_apps
+            else "promo applications consistent",
+        ),
+    ]
+
+
+def _exhibitions(store: Store, moment: str) -> list[Check]:
+    stale_open = _count(
+        store,
+        "SELECT COUNT(*) FROM exhibitions WHERE status = 'open' AND ends_at <= ?",
+        (moment,),
+    )
+    unpaid = _count(
+        store,
+        "SELECT COUNT(*) FROM exhibition_sales"
+        " WHERE payout_status = 'owed' AND returned_at IS NULL",
+    )
+    return [
+        Check(
+            "stale_exhibitions",
+            "warn" if stale_open else "ok",
+            f"open exhibitions past their window: {stale_open}; close them"
+            if stale_open
+            else "no stale open exhibitions",
+        ),
+        Check(
+            "exhibition_payouts",
+            "warn" if unpaid else "ok",
+            f"exhibition sales with maker unpaid: {unpaid}"
+            if unpaid
+            else "exhibition makers paid up",
+        ),
+    ]
+
+
+def _kiln_duty(store: Store, moment: datetime) -> Check:
+
+    gaps = uncovered_loads(store, now=moment, days=7)
+    return Check(
+        "kiln_duty_coverage",
+        "warn" if gaps else "ok",
+        f"kiln loads without technician cover in 7 days: {len(gaps)}"
+        if gaps
+        else "kiln loads have technician cover",
+    )
