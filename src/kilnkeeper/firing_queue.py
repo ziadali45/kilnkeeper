@@ -18,7 +18,7 @@ from kilnkeeper.errors import ConflictError, StateTransitionError, ValidationErr
 from kilnkeeper.members import get_member
 from kilnkeeper.pieces import get_piece
 from kilnkeeper.programs import INPUT_STATE, get_program
-from kilnkeeper.query import get_or_404
+from kilnkeeper.query import ClauseBuilder, get_or_404, page_clause
 from kilnkeeper.resources import get_resource
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import format_instant, now_utc, parse_instant
@@ -193,3 +193,57 @@ def enqueue_piece(
             },
         )
         return get_entry(store, entry_id)
+
+
+def list_entries(
+    store: Store,
+    *,
+    kind: str | None = None,
+    status: str | None = None,
+    member_id: int | None = None,
+    limit: int | None = None,
+    offset: int = 0,
+) -> list[QueueEntry]:
+    builder = ClauseBuilder().choice("kind", kind, KINDS).choice("status", status, STATUSES)
+    page, page_params = page_clause(limit, offset)
+    join = ""
+    if member_id is not None:
+        join = " JOIN pieces ON pieces.id = firing_queue_entries.piece_id"
+        builder.raw("pieces.member_id = ?", member_id)
+    rows = store.all(
+        f"SELECT firing_queue_entries.* FROM firing_queue_entries{join}"
+        f"{builder.where()} ORDER BY firing_queue_entries.id{page}",
+        [*builder.params, *page_params],
+    )
+    return [_from_row(row) for row in rows]
+
+
+def waiting_entries(store: Store, kind: str) -> list[QueueEntry]:
+    """Waiting entries of one kind in queue order (aged priority,
+    then enqueue time): the order packing and ETA both consume."""
+    rows = store.all(
+        "SELECT * FROM firing_queue_entries WHERE status = 'waiting' AND kind = ?"
+        " ORDER BY enqueued_at, id",
+        (kind,),
+    )
+    entries = [_from_row(row) for row in rows]
+    moment = now_utc()
+    return sorted(
+        entries,
+        key=lambda entry: (-entry.effective_priority(moment), entry.enqueued_at, entry.id),
+    )
+
+
+def queue_position(store: Store, entry_id: int) -> int | None:
+    """1-based place among waiting entries of the same kind.
+
+    Indicative, not a promise: fit-skip packing and preferences
+    mean a later entry can legitimately fire first.
+    """
+    entry = get_entry(store, entry_id)
+    if entry.status != "waiting":
+        return None
+    for position, waiting in enumerate(waiting_entries(store, entry.kind), start=1):
+        if waiting.id == entry_id:
+            return position
+    return None
