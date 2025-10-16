@@ -247,3 +247,58 @@ def queue_position(store: Store, entry_id: int) -> int | None:
         if waiting.id == entry_id:
             return position
     return None
+
+
+def cancel_entry(store: Store, entry_id: int, *, actor: str, reason: str = "") -> QueueEntry:
+    """Withdraw a waiting entry; no money has moved, none refunds."""
+    actor = require_actor(actor)
+    with store.transaction():
+        entry = get_entry(store, entry_id)
+        if entry.status != "waiting":
+            raise StateTransitionError(
+                f"a {entry.status} queue entry cannot be cancelled",
+                details={"entry_id": entry_id, "from": entry.status},
+            )
+        stamp = format_instant(now_utc())
+        store.execute(
+            "UPDATE firing_queue_entries SET status = 'cancelled',"
+            " cancelled_at = ?, cancelled_by = ?, cancel_reason = ?,"
+            " updated_at = ? WHERE id = ?",
+            (stamp, actor, reason.strip(), stamp, entry_id),
+        )
+        store.audit(
+            actor=actor,
+            action="queue.cancelled",
+            entity="firing_queue_entry",
+            entity_id=entry_id,
+            detail={"piece_id": entry.piece_id, "reason": reason.strip()},
+        )
+        return get_entry(store, entry_id)
+
+
+def expire_entries(store: Store, *, actor: str, now: datetime | None = None) -> list[QueueEntry]:
+    """Sweep waiting entries past their expiry; explicit, audited."""
+    actor = require_actor(actor)
+    moment = now or now_utc()
+    with store.transaction():
+        rows = store.all(
+            "SELECT id FROM firing_queue_entries WHERE status = 'waiting'"
+            " AND expires_at IS NOT NULL AND expires_at <= ? ORDER BY id",
+            (format_instant(moment),),
+        )
+        expired = []
+        for row in rows:
+            entry_id = int(row["id"])
+            store.execute(
+                "UPDATE firing_queue_entries SET status = 'expired', updated_at = ? WHERE id = ?",
+                (format_instant(moment), entry_id),
+            )
+            store.audit(
+                actor=actor,
+                action="queue.expired",
+                entity="firing_queue_entry",
+                entity_id=entry_id,
+                detail={},
+            )
+            expired.append(get_entry(store, entry_id))
+        return expired
