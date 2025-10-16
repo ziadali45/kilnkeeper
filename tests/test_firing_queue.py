@@ -1,0 +1,153 @@
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from kilnkeeper.errors import ConflictError, StateTransitionError, ValidationError
+from kilnkeeper.firing_queue import (
+    cancel_entry,
+    enqueue_piece,
+    expire_entries,
+    list_entries,
+    queue_position,
+)
+from kilnkeeper.members import create_member, set_member_status
+from kilnkeeper.pieces import create_piece, get_piece, transition_piece
+from kilnkeeper.programs import create_program
+from kilnkeeper.resources import create_resource
+from kilnkeeper.store import Store
+
+ACTOR = "desk"
+NOW = datetime(2027, 5, 1, 9, tzinfo=UTC)
+
+
+def _member(store: Store, email: str = "ada@example.org") -> int:
+    return create_member(store, name="Ada", email=email, actor=ACTOR).id
+
+
+def _piece(store: Store, member_id: int, *, units: int = 1, state: str = "trimmed") -> int:
+    piece = create_piece(
+        store,
+        member_id=member_id,
+        title="Mug",
+        clay_body="stoneware",
+        weight_grams=300,
+        shelf_units=units,
+        actor=ACTOR,
+    )
+    if state != "thrown":
+        transition_piece(store, piece.id, "drying", actor=ACTOR)
+        transition_piece(store, piece.id, "trimmed", actor=ACTOR)
+    if state == "glazing":
+        transition_piece(store, piece.id, "bisque_queued", actor=ACTOR)
+        transition_piece(store, piece.id, "bisque_fired", actor=ACTOR)
+        transition_piece(store, piece.id, "glazing", actor=ACTOR)
+    return piece.id
+
+
+def test_enqueue_keeps_piece_state_and_refuses_duplicates(memory_store: Store) -> None:
+    member_id = _member(memory_store)
+    piece_id = _piece(memory_store, member_id)
+    entry = enqueue_piece(memory_store, piece_id, kind="bisque", actor=ACTOR, now=NOW)
+    assert entry.status == "waiting"
+    assert entry.priority_name == "normal"
+    # The queue row waits; the piece itself does not move.
+    assert get_piece(memory_store, piece_id).state == "trimmed"
+    with pytest.raises(ConflictError, match="already has live"):
+        enqueue_piece(memory_store, piece_id, kind="bisque", actor=ACTOR, now=NOW)
+    assert [item.id for item in list_entries(memory_store, status="waiting")] == [entry.id]
+    assert queue_position(memory_store, entry.id) == 1
+
+
+def test_enqueue_validation(memory_store: Store) -> None:
+    member_id = _member(memory_store)
+    thrown = _piece(memory_store, member_id, state="thrown")
+    with pytest.raises(StateTransitionError, match="cannot queue"):
+        enqueue_piece(memory_store, thrown, kind="bisque", actor=ACTOR, now=NOW)
+    piece_id = _piece(memory_store, member_id)
+    with pytest.raises(ValidationError, match="rush fee needs rush"):
+        enqueue_piece(
+            memory_store, piece_id, kind="bisque", actor=ACTOR, rush_fee_cents=500, now=NOW
+        )
+    with pytest.raises(ValidationError, match="expiry must be in the future"):
+        enqueue_piece(
+            memory_store,
+            piece_id,
+            kind="bisque",
+            actor=ACTOR,
+            expires_at=NOW - timedelta(days=1),
+            now=NOW,
+        )
+    glaze = create_program(
+        memory_store,
+        name="Cone 6",
+        kind="glaze",
+        target_temp_c=1222,
+        ramp_c_per_hour=200,
+        actor=ACTOR,
+    )
+    with pytest.raises(ValidationError, match="not bisque"):
+        enqueue_piece(
+            memory_store,
+            piece_id,
+            kind="bisque",
+            actor=ACTOR,
+            preferred_program_id=glaze.id,
+            now=NOW,
+        )
+    wheel = create_resource(memory_store, kind="wheel", name="Wheel 1", actor=ACTOR)
+    with pytest.raises(ValidationError, match="not a kiln"):
+        enqueue_piece(
+            memory_store,
+            piece_id,
+            kind="bisque",
+            actor=ACTOR,
+            preferred_kiln_resource_id=wheel.id,
+            now=NOW,
+        )
+    set_member_status(memory_store, member_id, "left", actor=ACTOR)
+    with pytest.raises(ConflictError, match="has left"):
+        enqueue_piece(memory_store, piece_id, kind="bisque", actor=ACTOR, now=NOW)
+
+
+def test_cancel_expire_and_aging_order(memory_store: Store) -> None:
+    member_id = _member(memory_store)
+    old = enqueue_piece(
+        memory_store,
+        _piece(memory_store, member_id),
+        kind="bisque",
+        actor=ACTOR,
+        priority="low",
+        now=NOW - timedelta(days=20),
+    )
+    rush = enqueue_piece(
+        memory_store,
+        _piece(memory_store, member_id),
+        kind="bisque",
+        actor=ACTOR,
+        priority="rush",
+        rush_fee_cents=500,
+        now=NOW,
+    )
+    normal = enqueue_piece(
+        memory_store,
+        _piece(memory_store, member_id),
+        kind="bisque",
+        actor=ACTOR,
+        expires_at=NOW + timedelta(days=1),
+        now=NOW,
+    )
+    # Aged low (20 days) ties normal and wins on enqueue time;
+    # rush still heads the queue.
+    assert queue_position(memory_store, rush.id, now=NOW) == 1
+    assert queue_position(memory_store, old.id, now=NOW) == 2
+    assert queue_position(memory_store, normal.id, now=NOW) == 3
+    cancelled = cancel_entry(memory_store, rush.id, actor=ACTOR, reason="changed mind")
+    assert cancelled.status == "cancelled"
+    with pytest.raises(StateTransitionError, match="cannot be cancelled"):
+        cancel_entry(memory_store, rush.id, actor=ACTOR)
+    expired = expire_entries(memory_store, actor=ACTOR, now=NOW + timedelta(days=2))
+    assert [entry.id for entry in expired] == [normal.id]
+    assert expire_entries(memory_store, actor=ACTOR, now=NOW + timedelta(days=3)) == []
+    assert queue_position(memory_store, old.id, now=NOW) == 1

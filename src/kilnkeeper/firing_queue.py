@@ -218,7 +218,7 @@ def list_entries(
     return [_from_row(row) for row in rows]
 
 
-def waiting_entries(store: Store, kind: str) -> list[QueueEntry]:
+def waiting_entries(store: Store, kind: str, *, now: datetime | None = None) -> list[QueueEntry]:
     """Waiting entries of one kind in queue order (aged priority,
     then enqueue time): the order packing and ETA both consume."""
     rows = store.all(
@@ -227,14 +227,14 @@ def waiting_entries(store: Store, kind: str) -> list[QueueEntry]:
         (kind,),
     )
     entries = [_from_row(row) for row in rows]
-    moment = now_utc()
+    moment = now or now_utc()
     return sorted(
         entries,
         key=lambda entry: (-entry.effective_priority(moment), entry.enqueued_at, entry.id),
     )
 
 
-def queue_position(store: Store, entry_id: int) -> int | None:
+def queue_position(store: Store, entry_id: int, *, now: datetime | None = None) -> int | None:
     """1-based place among waiting entries of the same kind.
 
     Indicative, not a promise: fit-skip packing and preferences
@@ -243,7 +243,7 @@ def queue_position(store: Store, entry_id: int) -> int | None:
     entry = get_entry(store, entry_id)
     if entry.status != "waiting":
         return None
-    for position, waiting in enumerate(waiting_entries(store, entry.kind), start=1):
+    for position, waiting in enumerate(waiting_entries(store, entry.kind, now=now), start=1):
         if waiting.id == entry_id:
             return position
     return None

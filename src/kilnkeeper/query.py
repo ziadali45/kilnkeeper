@@ -53,6 +53,7 @@ _ENTITIES: dict[str, tuple[str, str]] = {
     "staff shift": ("staff_shifts", "shift_id"),
     "rota template": ("rota_templates", "template_id"),
     "staff unavailability": ("staff_unavailability", "unavailability_id"),
+    "firing queue entry": ("firing_queue_entries", "entry_id"),
 }
 
 _COLUMNS = frozenset(
