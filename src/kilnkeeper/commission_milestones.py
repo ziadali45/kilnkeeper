@@ -8,7 +8,7 @@ equals the total exactly at delivery.
 from __future__ import annotations
 
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 
 from kilnkeeper.billing import create_charge
 from kilnkeeper.commissions import get_commission
@@ -33,18 +33,7 @@ class Milestone:
     note: str = ""
 
     def to_dict(self) -> dict[str, object]:
-        return {
-            "id": self.id,
-            "commission_id": self.commission_id,
-            "sequence": self.sequence,
-            "name": self.name,
-            "amount_cents": self.amount_cents,
-            "due_on": self.due_on,
-            "status": self.status,
-            "completed_at": self.completed_at,
-            "charge_id": self.charge_id,
-            "note": self.note,
-        }
+        return asdict(self)
 
 
 def _from_row(row: sqlite3.Row) -> Milestone:
