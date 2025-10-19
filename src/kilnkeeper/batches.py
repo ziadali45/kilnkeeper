@@ -14,7 +14,7 @@ events (applications and waste negative, water top-ups positive).
 from __future__ import annotations
 
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import date
 
 from kilnkeeper.errors import (
@@ -56,23 +56,7 @@ class GlazeBatch:
         return self.expires_on is not None and date.fromisoformat(self.expires_on) < on
 
     def to_dict(self) -> dict[str, object]:
-        return {
-            "id": self.id,
-            "recipe_id": self.recipe_id,
-            "dry_weight_mg": self.dry_weight_mg,
-            "water_ml": self.water_ml,
-            "initial_volume_ml": self.initial_volume_ml,
-            "remaining_volume_ml": self.remaining_volume_ml,
-            "cost_cents": self.cost_cents,
-            "specific_gravity_milli": self.specific_gravity_milli,
-            "status": self.status,
-            "mixed_by": self.mixed_by,
-            "mixed_at": self.mixed_at,
-            "expires_on": self.expires_on,
-            "discarded_at": self.discarded_at,
-            "discard_reason": self.discard_reason,
-            "request_id": self.request_id,
-        }
+        return asdict(self)
 
 
 @dataclass(frozen=True)
@@ -88,17 +72,7 @@ class BatchEvent:
     created_at: str
 
     def to_dict(self) -> dict[str, object]:
-        return {
-            "id": self.id,
-            "batch_id": self.batch_id,
-            "kind": self.kind,
-            "volume_ml": self.volume_ml,
-            "source_type": self.source_type,
-            "source_id": self.source_id,
-            "note": self.note,
-            "created_by": self.created_by,
-            "created_at": self.created_at,
-        }
+        return asdict(self)
 
 
 def remaining_volume_ml(store: Store, batch_id: int, initial_volume_ml: int) -> int:
