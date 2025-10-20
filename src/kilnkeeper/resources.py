@@ -11,7 +11,7 @@ the next member does not inherit a dirty wheel.
 from __future__ import annotations
 
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import timedelta
 
 from kilnkeeper.errors import ConflictError, ValidationError, require_actor
@@ -46,17 +46,7 @@ class Resource:
         )
 
     def to_dict(self) -> dict[str, object]:
-        return {
-            "id": self.id,
-            "kind": self.kind,
-            "name": self.name,
-            "capacity": self.capacity,
-            "max_temp_c": self.max_temp_c,
-            "hourly_rate_cents": self.hourly_rate_cents,
-            "setup_minutes": self.setup_minutes,
-            "cleanup_minutes": self.cleanup_minutes,
-            "status": self.status,
-        }
+        return asdict(self)
 
 
 @dataclass(frozen=True)

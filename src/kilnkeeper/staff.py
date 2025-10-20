@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 
 from kilnkeeper.errors import ValidationError, require_actor
 from kilnkeeper.members import get_member
@@ -25,14 +25,7 @@ class StaffMember:
     status: str
 
     def to_dict(self) -> dict[str, object]:
-        return {
-            "id": self.id,
-            "name": self.name,
-            "member_id": self.member_id,
-            "role": self.role,
-            "hourly_rate_cents": self.hourly_rate_cents,
-            "status": self.status,
-        }
+        return asdict(self)
 
 
 def _from_row(row: sqlite3.Row) -> StaffMember:

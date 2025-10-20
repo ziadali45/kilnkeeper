@@ -9,7 +9,7 @@ so re-running a week is safe.
 from __future__ import annotations
 
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import date, datetime, time, timedelta, timezone
 
 from kilnkeeper.errors import ConflictError, ValidationError, require_actor
@@ -33,15 +33,7 @@ class RotaTemplate:
     status: str
 
     def to_dict(self) -> dict[str, object]:
-        return {
-            "id": self.id,
-            "staff_id": self.staff_id,
-            "weekday": self.weekday,
-            "start_minute": self.start_minute,
-            "end_minute": self.end_minute,
-            "role": self.role,
-            "status": self.status,
-        }
+        return asdict(self)
 
 
 def _from_row(row: sqlite3.Row) -> RotaTemplate:
