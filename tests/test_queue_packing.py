@@ -117,3 +117,25 @@ def test_suggest_refuses_kiln_that_cannot_reach_temperature(memory_store: Store)
         now=NOW,
     )
     assert empty["pieces_suggested"] == 0
+
+
+def test_eta_loads_ahead_and_null_reasons(memory_store: Store) -> None:
+    from kilnkeeper.queue_eta import queue_eta
+
+    ids = _studio(memory_store)
+    no_program = _queue(memory_store, ids["member"], 1)
+    eta = queue_eta(memory_store, no_program, now=NOW)
+    assert eta["eta_start"] is None and eta["reason"] == "no_program"
+    from kilnkeeper.firing_queue import cancel_entry
+
+    cancel_entry(memory_store, no_program, actor=ACTOR)
+    # Capacity 4: two full loads ahead of the target piece.
+    _queue(memory_store, ids["member"], 4, preferred_program_id=ids["program"])
+    _queue(memory_store, ids["member"], 4, preferred_program_id=ids["program"])
+    target = _queue(memory_store, ids["member"], 2, preferred_program_id=ids["program"])
+    eta = queue_eta(memory_store, target, now=NOW)
+    assert eta["loads_ahead"] == 2
+    assert eta["position"] == 3
+    assert eta["is_estimate"] is True
+    assert eta["eta_start"] > eta["next_free_at"]  # type: ignore[operator]
+    assert eta["eta_finish"] > eta["eta_start"]  # type: ignore[operator]
