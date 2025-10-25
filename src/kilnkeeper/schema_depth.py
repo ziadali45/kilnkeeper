@@ -52,4 +52,12 @@ DEPTH_MIGRATIONS: tuple[tuple[str, ...], ...] = (
         " ON firing_queue_entries (status, kind, priority, enqueued_at, id)",
         "CREATE INDEX firing_queue_load_idx ON firing_queue_entries (assigned_load_id, status)",
     ),
+    # 59: rush fee snapshot on the load item it is charged through.
+    # Folding rush into the item fee reuses unload charging and its
+    # sourced-charge idempotency; membership allowance covers shelf
+    # units only, never the rush fee.
+    (
+        "ALTER TABLE kiln_load_items ADD COLUMN rush_fee_cents"
+        " INTEGER NOT NULL DEFAULT 0 CHECK (rush_fee_cents >= 0)",
+    ),
 )

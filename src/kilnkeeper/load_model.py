@@ -60,6 +60,7 @@ class LoadItem:
     covered_units: int
     membership_period_id: int | None
     outcome: str | None
+    rush_fee_cents: int = 0
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -72,6 +73,7 @@ class LoadItem:
             "covered_units": self.covered_units,
             "membership_period_id": self.membership_period_id,
             "outcome": self.outcome,
+            "rush_fee_cents": self.rush_fee_cents,
         }
 
 
@@ -115,6 +117,7 @@ def item_from_row(row: sqlite3.Row) -> LoadItem:
         covered_units=int(row["covered_units"]),
         membership_period_id=row["membership_period_id"],
         outcome=row["outcome"],
+        rush_fee_cents=int(row["rush_fee_cents"]),
     )
 
 
