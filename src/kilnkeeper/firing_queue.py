@@ -302,3 +302,92 @@ def expire_entries(store: Store, *, actor: str, now: datetime | None = None) -> 
             )
             expired.append(get_entry(store, entry_id))
         return expired
+
+
+def live_entry_for_piece(store: Store, piece_id: int) -> QueueEntry | None:
+    row = store.one(
+        "SELECT * FROM firing_queue_entries WHERE piece_id = ?"
+        " AND status IN ('waiting', 'assigned')",
+        (piece_id,),
+    )
+    return None if row is None else _from_row(row)
+
+
+def assign_entry(store: Store, entry_id: int, *, load_id: int, actor: str) -> QueueEntry:
+    """Mark a waiting entry assigned to the load its piece joined."""
+    actor = require_actor(actor)
+    with store.transaction():
+        entry = get_entry(store, entry_id)
+        if entry.status != "waiting":
+            raise StateTransitionError(
+                f"a {entry.status} queue entry cannot be assigned",
+                details={"entry_id": entry_id, "from": entry.status},
+            )
+        stamp = format_instant(now_utc())
+        store.execute(
+            "UPDATE firing_queue_entries SET status = 'assigned',"
+            " assigned_load_id = ?, assigned_at = ?, updated_at = ? WHERE id = ?",
+            (load_id, stamp, stamp, entry_id),
+        )
+        store.audit(
+            actor=actor,
+            action="queue.assigned",
+            entity="firing_queue_entry",
+            entity_id=entry_id,
+            detail={"piece_id": entry.piece_id, "load_id": load_id},
+        )
+        return get_entry(store, entry_id)
+
+
+def requeue_load_entries(store: Store, load_id: int, *, actor: str) -> int:
+    """Assigned entries return to waiting, place preserved: the
+    original enqueue time and priority never change."""
+    actor = require_actor(actor)
+    with store.transaction():
+        rows = store.all(
+            "SELECT id, piece_id FROM firing_queue_entries"
+            " WHERE assigned_load_id = ? AND status = 'assigned' ORDER BY id",
+            (load_id,),
+        )
+        for row in rows:
+            store.execute(
+                "UPDATE firing_queue_entries SET status = 'waiting',"
+                " assigned_load_id = NULL, assigned_at = NULL, updated_at = ?"
+                " WHERE id = ?",
+                (format_instant(now_utc()), int(row["id"])),
+            )
+            store.audit(
+                actor=actor,
+                action="queue.requeued",
+                entity="firing_queue_entry",
+                entity_id=int(row["id"]),
+                detail={"piece_id": int(row["piece_id"]), "load_id": load_id},
+            )
+        return len(rows)
+
+
+def fulfil_load_entries(store: Store, load_id: int, *, actor: str) -> int:
+    """Unload fulfils assigned entries whatever the piece outcome:
+    the firing happened, cracked ware was still fired and charged."""
+    actor = require_actor(actor)
+    with store.transaction():
+        rows = store.all(
+            "SELECT id, piece_id FROM firing_queue_entries"
+            " WHERE assigned_load_id = ? AND status = 'assigned' ORDER BY id",
+            (load_id,),
+        )
+        stamp = format_instant(now_utc())
+        for row in rows:
+            store.execute(
+                "UPDATE firing_queue_entries SET status = 'fulfilled',"
+                " fulfilled_at = ?, updated_at = ? WHERE id = ?",
+                (stamp, stamp, int(row["id"])),
+            )
+            store.audit(
+                actor=actor,
+                action="queue.fulfilled",
+                entity="firing_queue_entry",
+                entity_id=int(row["id"]),
+                detail={"piece_id": int(row["piece_id"]), "load_id": load_id},
+            )
+        return len(rows)
