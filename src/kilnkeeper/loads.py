@@ -27,6 +27,7 @@ from kilnkeeper.errors import (
     ValidationError,
     require_actor,
 )
+from kilnkeeper.firing_queue import fulfil_load_entries, requeue_load_entries
 from kilnkeeper.kiln_maintenance import check_kiln_usable
 from kilnkeeper.load_model import _LOAD_TRANSITIONS
 from kilnkeeper.load_model import OUTCOMES as OUTCOMES  # re-export
@@ -280,6 +281,7 @@ def unload_load(
                     source_type="kiln_load_item",
                     source_id=item.id,
                 )
+        fulfil_load_entries(store, load_id, actor=actor)
         return updated
 
 
@@ -301,6 +303,7 @@ def cancel_load(store: Store, load_id: int, *, actor: str, now: datetime | None 
             transition_piece(
                 store, item.piece_id, INPUT_STATE[program.kind], actor=actor, via_load=True
             )
+        requeue_load_entries(store, load_id, actor=actor)
         # The freed kiln window may fit a waiting entry.
         expire_waitlist(store, actor=actor, now=now, resource_id=load.kiln_resource_id)
         promote_waitlist(store, load.kiln_resource_id, actor=actor, now=now)
