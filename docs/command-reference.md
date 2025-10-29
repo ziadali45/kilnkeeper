@@ -840,3 +840,35 @@ Percentages are one-decimal; a zero denominator renders `null`
   scheduling, swaps and rota materialisation.
 - `report shift-coverage [--days N]` — live kiln loads with no
   technician shift overlapping.
+
+## `queue`
+
+The firing queue holds pieces waiting for a kiln load. A queued
+piece keeps its input state (`trimmed` for bisque, `glazing` for
+glaze); adding it to a planned load assigns its entry, removing it
+or cancelling the load returns it to waiting with its place
+preserved, and unloading fulfils it. Suggestions are read-only:
+nothing is created, filled or reserved until a human runs the
+printed load commands.
+
+- `queue enqueue PIECE_ID --kind bisque|glaze [--program ID]
+  [--kiln ID] [--priority low|normal|rush] [--rush-fee AMOUNT]
+  [--not-before ISO] [--expires ISO] --actor ACTOR` — one live
+  entry per piece; a rush fee needs rush priority and is charged
+  at unload through the load item (membership allowance covers
+  shelf units only, never the rush fee).
+- `queue list [--kind K] [--status S] [--member ID]`,
+  `queue show ENTRY_ID` — position is indicative, not a promise:
+  fit-skip packing and preferences can fire a later entry first.
+  Two weeks waiting lifts low/normal priority one step.
+- `queue cancel ENTRY_ID [--reason TEXT] --actor ACTOR`,
+  `queue sweep --actor ACTOR` — cancel a waiting entry; expire
+  entries past their expiry (explicit, audited).
+- `queue suggest --kiln ID --program ID [--start ISO] [--loads N]`
+  — greedy fit-skip packing in queue order with skipped reasons,
+  fill and a gross fee estimate; exit 1 when nothing fits. The
+  window is a proposal: `load plan` re-checks it for real.
+- `queue eta ENTRY_ID [--kiln ID] [--program ID]` — labelled
+  estimate from the next-free kiln slot plus simulated packing of
+  entries ahead; `eta_start` is null with a reason when no program
+  or capable kiln is known.
