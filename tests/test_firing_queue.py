@@ -151,3 +151,67 @@ def test_cancel_expire_and_aging_order(memory_store: Store) -> None:
     assert [entry.id for entry in expired] == [normal.id]
     assert expire_entries(memory_store, actor=ACTOR, now=NOW + timedelta(days=3)) == []
     assert queue_position(memory_store, old.id, now=NOW) == 1
+
+
+def test_queue_hooks_assign_requeue_fulfil_and_rush_money(memory_store: Store) -> None:
+    from kilnkeeper.billing import member_balance_cents
+    from kilnkeeper.firing_queue import get_entry
+    from kilnkeeper.load_items import add_piece_to_load, remove_piece_from_load
+    from kilnkeeper.loads import cancel_load, cool_load, plan_load, start_load, unload_load
+    from kilnkeeper.programs import create_program
+    from kilnkeeper.resources import create_resource
+    from kilnkeeper.timewin import Window
+
+    member_id = _member(memory_store)
+    kiln = create_resource(
+        memory_store, kind="kiln", name="Kiln 1", actor=ACTOR, capacity=10, max_temp_c=1300
+    )
+    program = create_program(
+        memory_store,
+        name="Bisque",
+        kind="bisque",
+        target_temp_c=1000,
+        ramp_c_per_hour=200,
+        hold_minutes=10,
+        cool_minutes=60,
+        fee_per_unit_cents=250,
+        actor=ACTOR,
+    )
+    piece_id = _piece(memory_store, member_id, units=2)
+    entry = enqueue_piece(
+        memory_store,
+        piece_id,
+        kind="bisque",
+        actor=ACTOR,
+        priority="rush",
+        rush_fee_cents=500,
+        now=NOW,
+    )
+    window = Window(NOW + timedelta(days=1), NOW + timedelta(days=1, hours=12))
+    load = plan_load(
+        memory_store, kiln_resource_id=kiln.id, program_id=program.id, window=window, actor=ACTOR
+    )
+    item = add_piece_to_load(memory_store, load.id, piece_id, actor=ACTOR)
+    assert get_entry(memory_store, entry.id).status == "assigned"
+    assert item.rush_fee_cents == 500
+    assert item.fee_cents == 2 * 250 + 500
+    assert item.gross_fee_cents == item.fee_cents
+    remove_piece_from_load(memory_store, load.id, piece_id, actor=ACTOR)
+    assert get_entry(memory_store, entry.id).status == "waiting"
+    assert member_balance_cents(memory_store, member_id) == 0
+    add_piece_to_load(memory_store, load.id, piece_id, actor=ACTOR)
+    cancel_load(memory_store, load.id, actor=ACTOR)
+    assert get_entry(memory_store, entry.id).status == "waiting"
+    load2 = plan_load(
+        memory_store,
+        kiln_resource_id=kiln.id,
+        program_id=program.id,
+        window=Window(NOW + timedelta(days=2), NOW + timedelta(days=2, hours=12)),
+        actor=ACTOR,
+    )
+    add_piece_to_load(memory_store, load2.id, piece_id, actor=ACTOR)
+    start_load(memory_store, load2.id, actor=ACTOR)
+    cool_load(memory_store, load2.id, actor=ACTOR)
+    unload_load(memory_store, load2.id, actor=ACTOR, outcomes={piece_id: "cracked"})
+    assert get_entry(memory_store, entry.id).status == "fulfilled"
+    assert member_balance_cents(memory_store, member_id) == 1000
