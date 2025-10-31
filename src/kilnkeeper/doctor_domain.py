@@ -227,3 +227,56 @@ def _kiln_duty(store: Store, moment: datetime) -> Check:
         if gaps
         else "kiln loads have technician cover",
     )
+
+
+def _firing_queue(store: Store, moment: str, stale_before: str) -> list[Check]:
+    stale_state = _count(
+        store,
+        "SELECT COUNT(*) FROM firing_queue_entries q JOIN pieces p ON p.id = q.piece_id"
+        " WHERE q.status = 'waiting'"
+        " AND p.state != CASE q.kind WHEN 'bisque' THEN 'trimmed' ELSE 'glazing' END",
+    )
+    orphaned = _count(
+        store,
+        "SELECT COUNT(*) FROM firing_queue_entries q"
+        " LEFT JOIN kiln_loads l ON l.id = q.assigned_load_id"
+        " WHERE q.status = 'assigned'"
+        " AND (l.id IS NULL OR l.state IN ('cancelled', 'unloaded'))",
+    )
+    stale = _count(
+        store,
+        "SELECT COUNT(*) FROM firing_queue_entries WHERE status = 'waiting' AND enqueued_at <= ?",
+        (stale_before,),
+    )
+    unswept = _count(
+        store,
+        "SELECT COUNT(*) FROM firing_queue_entries WHERE status = 'waiting'"
+        " AND expires_at IS NOT NULL AND expires_at <= ?",
+        (moment,),
+    )
+    oversize = _count(
+        store,
+        "SELECT COUNT(*) FROM firing_queue_entries q JOIN pieces p ON p.id = q.piece_id"
+        " WHERE q.status = 'waiting' AND p.shelf_units > COALESCE("
+        " (SELECT MAX(capacity) FROM resources"
+        "  WHERE kind = 'kiln' AND status = 'in_service'), 0)",
+    )
+    failed = stale_state + orphaned
+    warned = stale + unswept + oversize
+    return [
+        Check(
+            "firing_queue_integrity",
+            "fail" if failed else "ok",
+            f"waiting entries in wrong piece state: {stale_state};"
+            f" assigned to dead loads: {orphaned}"
+            if failed
+            else "firing queue entries are consistent",
+        ),
+        Check(
+            "firing_queue_stale",
+            "warn" if warned else "ok",
+            f"stale waiting: {stale}; expired unswept: {unswept}; oversize: {oversize}"
+            if warned
+            else "no stale firing queue entries",
+        ),
+    ]

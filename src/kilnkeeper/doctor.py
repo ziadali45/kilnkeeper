@@ -18,6 +18,7 @@ from kilnkeeper.doctor_domain import (
     _count,
     _example_ids,
     _exhibitions,
+    _firing_queue,
     _gift_promos,
     _kiln_duty,
     _kiln_maintenance,
@@ -267,6 +268,11 @@ def run_doctor(
         *_gift_promos(store, format_instant(moment)),
         *_exhibitions(store, format_instant(moment)),
         _kiln_duty(store, moment),
+        *_firing_queue(
+            store,
+            format_instant(moment),
+            format_instant(moment - timedelta(days=stale_days)),
+        ),
     ]
     failed = sum(1 for check in checks if check.status == "fail")
     warned = sum(1 for check in checks if check.status == "warn")
