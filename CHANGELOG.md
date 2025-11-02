@@ -6,6 +6,15 @@ source of truth and packaging reads it from there.
 
 ## Unreleased
 
+- Firing queue: pieces wait for a kiln load without leaving their
+  input state, ordered by priority with 14-day aging; rush fees
+  snapshot per entry and charge at unload through the load item
+  (allowance never covers rush). Greedy fit-skip load suggestions
+  with skipped reasons and gross fee estimates, ETA estimates from
+  the next-free kiln slot, a firing-queue report, and doctor
+  integrity/staleness checks. Adding a queued piece assigns its
+  entry; remove/cancel requeues it with its place preserved.
+
 ## 0.24.0 — 2026-12-27
 
 - Exhibition/staff hardening: makers are never paid for returned
