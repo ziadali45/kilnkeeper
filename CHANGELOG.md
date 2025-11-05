@@ -6,6 +6,8 @@ source of truth and packaging reads it from there.
 
 ## Unreleased
 
+## 0.25.0 — 2026-12-27
+
 - Firing queue: pieces wait for a kiln load without leaving their
   input state, ordered by priority with 14-day aging; rush fees
   snapshot per entry and charge at unload through the load item
