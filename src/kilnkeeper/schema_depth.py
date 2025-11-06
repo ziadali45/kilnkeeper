@@ -60,4 +60,36 @@ DEPTH_MIGRATIONS: tuple[tuple[str, ...], ...] = (
         "ALTER TABLE kiln_load_items ADD COLUMN rush_fee_cents"
         " INTEGER NOT NULL DEFAULT 0 CHECK (rush_fee_cents >= 0)",
     ),
+    # 60: notification template overrides and member preferences.
+    # Default templates live in code; a row here overrides per
+    # (kind, channel) and reset deletes the override.
+    (
+        """
+        CREATE TABLE notification_templates (
+            kind TEXT NOT NULL CHECK (kind IN ('booking_reminder',
+                'piece_ready', 'waitlist_offer', 'membership_expiring',
+                'overdue_balance', 'manual')),
+            channel TEXT NOT NULL CHECK (channel IN ('email', 'sms')),
+            subject TEXT NOT NULL DEFAULT '',
+            body TEXT NOT NULL CHECK (length(trim(body)) > 0),
+            updated_by TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY (kind, channel)
+        )
+        """,
+        """
+        CREATE TABLE member_notification_preferences (
+            member_id INTEGER NOT NULL REFERENCES members(id),
+            kind TEXT NOT NULL CHECK (kind IN ('all', 'booking_reminder',
+                'piece_ready', 'waitlist_offer', 'membership_expiring',
+                'overdue_balance', 'manual')),
+            channel TEXT NOT NULL CHECK (channel IN ('all', 'email', 'sms')),
+            opted_out INTEGER NOT NULL CHECK (opted_out IN (0, 1)),
+            updated_by TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY (member_id, kind, channel)
+        )
+        """,
+    ),
 )
