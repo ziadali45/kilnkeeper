@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import date
 
 from kilnkeeper.errors import ConflictError, ValidationError, require_actor
@@ -35,17 +35,7 @@ class Member:
     updated_at: str
 
     def to_dict(self) -> dict[str, object]:
-        return {
-            "id": self.id,
-            "name": self.name,
-            "email": self.email,
-            "phone": self.phone,
-            "status": self.status,
-            "joined_on": self.joined_on,
-            "notes": self.notes,
-            "created_at": self.created_at,
-            "updated_at": self.updated_at,
-        }
+        return asdict(self)
 
 
 def _from_row(row: sqlite3.Row) -> Member:

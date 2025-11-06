@@ -12,7 +12,7 @@ conflict, never a silent rewrite.
 from __future__ import annotations
 
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import timedelta
 
 from kilnkeeper.errors import ConflictError, InsufficientAllowanceError, ValidationError
@@ -40,18 +40,7 @@ class AllowanceEvent:
     created_at: str
 
     def to_dict(self) -> dict[str, object]:
-        return {
-            "id": self.id,
-            "period_id": self.period_id,
-            "allowance": self.allowance,
-            "kind": self.kind,
-            "amount": self.amount,
-            "source_type": self.source_type,
-            "source_id": self.source_id,
-            "note": self.note,
-            "created_by": self.created_by,
-            "created_at": self.created_at,
-        }
+        return asdict(self)
 
 
 def _event_from_row(row: sqlite3.Row) -> AllowanceEvent:

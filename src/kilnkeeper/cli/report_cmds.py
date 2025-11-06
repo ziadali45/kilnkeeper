@@ -7,6 +7,7 @@ import argparse
 from kilnkeeper.cli.common import HandlerMap, SubParsers
 from kilnkeeper.reports.commissions import commissions_report
 from kilnkeeper.reports.exhibitions import exhibitions_report
+from kilnkeeper.reports.firing_queue import firing_queue_report
 from kilnkeeper.reports.gift_promo import gift_cards_report, promo_report
 from kilnkeeper.reports.kilns import kilns_report
 from kilnkeeper.reports.members import members_report
@@ -71,6 +72,9 @@ def register(sub: SubParsers) -> HandlerMap:
     commands.add_parser("exhibitions", help="exhibition entries, sales and commission")
     coverage = commands.add_parser("shift-coverage", help="kiln loads without technician cover")
     coverage.add_argument("--days", type=int, default=7)
+    queue = commands.add_parser("firing-queue", help="waiting pieces, age and rush fees")
+    queue.add_argument("--stale-days", type=int, default=14)
+    queue.add_argument("--limit", type=int, default=20)
 
     return {
         ("report", "utilisation"): _utilisation,
@@ -86,6 +90,7 @@ def register(sub: SubParsers) -> HandlerMap:
         ("report", "promos"): _promos,
         ("report", "exhibitions"): _exhibitions,
         ("report", "shift-coverage"): _shift_coverage,
+        ("report", "firing-queue"): _firing_queue,
     }
 
 
@@ -161,3 +166,7 @@ def _exhibitions(store: Store, args: argparse.Namespace) -> object:
 
 def _shift_coverage(store: Store, args: argparse.Namespace) -> object:
     return coverage_report(store, days=args.days)
+
+
+def _firing_queue(store: Store, args: argparse.Namespace) -> object:
+    return firing_queue_report(store, stale_days=args.stale_days, limit=args.limit)

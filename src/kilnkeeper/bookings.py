@@ -25,12 +25,16 @@ Rules, all checked inside one write transaction so two desks cannot race:
 from __future__ import annotations
 
 import json
-import sqlite3
-from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from kilnkeeper.allowance import consume_allowance, release_allowance
 from kilnkeeper.billing import create_charge, find_source_charge, void_charge
+from kilnkeeper.booking_model import STATUSES as STATUSES  # re-export
+from kilnkeeper.booking_model import Booking as Booking  # re-export
+from kilnkeeper.booking_model import booking_from_row as _from_row
+from kilnkeeper.booking_model import booking_from_row as booking_from_row  # re-export
+from kilnkeeper.booking_model import get_booking as get_booking  # re-export
+from kilnkeeper.booking_model import list_bookings as list_bookings  # re-export
 from kilnkeeper.booking_rules import (
     capacity_peak,
     check_kiln_loads,
@@ -46,83 +50,11 @@ from kilnkeeper.memberships import coverage
 from kilnkeeper.pricing import BasketLine, evaluate_promos, require_coded_applied
 from kilnkeeper.promo_applications import record_applications, release_applications
 from kilnkeeper.promos import automatic_rules, find_rule_by_code
-from kilnkeeper.query import ClauseBuilder, get_or_404, page_clause
 from kilnkeeper.store import Store
-from kilnkeeper.timewin import Window, format_instant, now_utc, parse_instant
+from kilnkeeper.timewin import Window, format_instant, now_utc
 from kilnkeeper.waitlist import expire_waitlist, promote_waitlist
 
-STATUSES = ("confirmed", "cancelled", "completed", "no_show")
 LATE_CANCEL_WINDOW = timedelta(hours=24)
-
-
-@dataclass(frozen=True)
-class Booking:
-    id: int
-    member_id: int
-    resource_id: int
-    window: Window
-    quantity: int
-    status: str
-    price_cents: int
-    gross_price_cents: int
-    covered_minutes: int
-    membership_period_id: int | None
-    cancellation_fee_cents: int
-    cancelled_at: str | None
-    created_by: str
-    series_id: int | None = None
-    occurrence_date: str | None = None
-    promo_discount_cents: int = 0
-
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "id": self.id,
-            "member_id": self.member_id,
-            "resource_id": self.resource_id,
-            "window": self.window.to_dict(),
-            "quantity": self.quantity,
-            "status": self.status,
-            "price_cents": self.price_cents,
-            "gross_price_cents": self.gross_price_cents,
-            "covered_minutes": self.covered_minutes,
-            "membership_period_id": self.membership_period_id,
-            "cancellation_fee_cents": self.cancellation_fee_cents,
-            "cancelled_at": self.cancelled_at,
-            "created_by": self.created_by,
-            "series_id": self.series_id,
-            "occurrence_date": self.occurrence_date,
-            "promo_discount_cents": self.promo_discount_cents,
-        }
-
-
-def _from_row(row: sqlite3.Row) -> Booking:
-    return Booking(
-        id=int(row["id"]),
-        member_id=int(row["member_id"]),
-        resource_id=int(row["resource_id"]),
-        window=Window(parse_instant(str(row["starts_at"])), parse_instant(str(row["ends_at"]))),
-        quantity=int(row["quantity"]),
-        status=str(row["status"]),
-        price_cents=int(row["price_cents"]),
-        gross_price_cents=int(row["gross_price_cents"]),
-        covered_minutes=int(row["covered_minutes"]),
-        membership_period_id=row["membership_period_id"],
-        cancellation_fee_cents=int(row["cancellation_fee_cents"]),
-        cancelled_at=row["cancelled_at"],
-        created_by=str(row["created_by"]),
-        series_id=row["series_id"],
-        occurrence_date=row["occurrence_date"],
-        promo_discount_cents=int(row["promo_discount_cents"]),
-    )
-
-
-def get_booking(store: Store, booking_id: int) -> Booking:
-    return _from_row(get_or_404(store, "booking", booking_id))
-
-
-def booking_from_row(row: sqlite3.Row) -> Booking:
-    """Map a bookings row; shared by series occurrence listing."""
-    return _from_row(row)
 
 
 def create_booking(
@@ -501,27 +433,3 @@ def complete_booking(
             expire_waitlist(store, actor=actor, now=moment, resource_id=booking.resource_id)
             promote_waitlist(store, booking.resource_id, actor=actor, now=moment)
         return get_booking(store, booking_id)
-
-
-def list_bookings(
-    store: Store,
-    *,
-    member_id: int | None = None,
-    resource_id: int | None = None,
-    status: str | None = None,
-    overlapping: Window | None = None,
-    limit: int | None = None,
-    offset: int = 0,
-) -> list[Booking]:
-    builder = ClauseBuilder().eq("member_id", member_id).eq("resource_id", resource_id)
-    builder.choice("status", status, STATUSES)
-    if overlapping is not None:
-        builder.raw(
-            "starts_at < ? AND ? < ends_at",
-            format_instant(overlapping.end),
-            format_instant(overlapping.start),
-        )
-    page, page_params = page_clause(limit, offset)
-    sql = f"SELECT * FROM bookings{builder.where()} ORDER BY starts_at, id{page}"
-    rows = store.all(sql, [*builder.params, *page_params])
-    return [_from_row(row) for row in rows]

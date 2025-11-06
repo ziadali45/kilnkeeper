@@ -94,7 +94,7 @@ documented in the command reference; a healthy run is silent.
 - `backup create|verify|restore` — checksum-manifest snapshots via
   the SQLite online backup API, read-only verification, and restore
   with a verified pre-restore safety backup.
-- `report utilisation|revenue|pieces|kilns|members|procurement|open-orders|reorder|commissions|gift-cards|promos|exhibitions|shift-coverage`
+- `report utilisation|revenue|pieces|kilns|members|procurement|open-orders|reorder|commissions|gift-cards|promos|exhibitions|shift-coverage|firing-queue`
   — read-only reports over a half-open period: utilisation with
   no-show/buffer separation, charged beside collected revenue, piece
   aging with a stale-pickup list, kiln fill/outcomes/fees, member
@@ -141,6 +141,11 @@ documented in the command reference; a healthy run is silent.
 - `staff add|list|show|status|shift-schedule|shift-list|shift-complete|shift-cancel|shift-no-show|timesheet|pay-timesheet`
   — staff roles and rates, overlap-free shifts, kiln-duty coverage
   gaps, and timesheets that pay each completed shift once.
+- `queue enqueue|list|show|cancel|sweep|suggest|eta` — firing queue
+  for pieces waiting on a kiln: priority with aging, rush fees
+  charged at unload, greedy fit-skip load suggestions with skipped
+  reasons, and labelled ETA estimates. Suggestions never create or
+  fill a load; a human runs the printed commands.
 
 Run `kilnkeeper <command> --help` for the flags of any command. Booking
 and load windows are ISO-8601 datetimes with a timezone, for example

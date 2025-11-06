@@ -1,0 +1,63 @@
+"""Migrations 58 onwards: firing queue and notifications outbox.
+
+Split from :mod:`kilnkeeper.schema_late` so no single module carries
+the whole append-only history; order is preserved by concatenation
+in ``schema.MIGRATIONS`` and never edited after shipping.
+"""
+
+from __future__ import annotations
+
+DEPTH_MIGRATIONS: tuple[tuple[str, ...], ...] = (
+    # 58: firing queue entries — pieces waiting for a load. The piece
+    # itself stays in its input state (trimmed/glazing); this row is
+    # the waiting record, so the stranded-piece doctor check that
+    # guards *_queued states never fires on a merely queued piece.
+    (
+        """
+        CREATE TABLE firing_queue_entries (
+            id INTEGER PRIMARY KEY,
+            piece_id INTEGER NOT NULL REFERENCES pieces(id),
+            kind TEXT NOT NULL CHECK (kind IN ('bisque', 'glaze')),
+            preferred_program_id INTEGER REFERENCES firing_programs(id),
+            preferred_kiln_resource_id INTEGER REFERENCES resources(id),
+            priority INTEGER NOT NULL DEFAULT 1
+                CHECK (priority BETWEEN 0 AND 2),
+            rush_fee_cents INTEGER NOT NULL DEFAULT 0
+                CHECK (rush_fee_cents >= 0),
+            status TEXT NOT NULL DEFAULT 'waiting'
+                CHECK (status IN ('waiting', 'assigned', 'fulfilled',
+                    'cancelled', 'expired')),
+            enqueued_at TEXT NOT NULL,
+            not_before TEXT,
+            expires_at TEXT,
+            assigned_load_id INTEGER REFERENCES kiln_loads(id),
+            assigned_at TEXT,
+            fulfilled_at TEXT,
+            cancelled_at TEXT,
+            cancelled_by TEXT,
+            cancel_reason TEXT NOT NULL DEFAULT '',
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            CHECK (expires_at IS NULL OR expires_at > enqueued_at),
+            CHECK (rush_fee_cents = 0 OR priority = 2),
+            CHECK (status != 'assigned'
+                OR (assigned_load_id IS NOT NULL AND assigned_at IS NOT NULL))
+        )
+        """,
+        "CREATE UNIQUE INDEX firing_queue_live_piece_idx"
+        " ON firing_queue_entries (piece_id)"
+        " WHERE status IN ('waiting', 'assigned')",
+        "CREATE INDEX firing_queue_order_idx"
+        " ON firing_queue_entries (status, kind, priority, enqueued_at, id)",
+        "CREATE INDEX firing_queue_load_idx ON firing_queue_entries (assigned_load_id, status)",
+    ),
+    # 59: rush fee snapshot on the load item it is charged through.
+    # Folding rush into the item fee reuses unload charging and its
+    # sourced-charge idempotency; membership allowance covers shelf
+    # units only, never the rush fee.
+    (
+        "ALTER TABLE kiln_load_items ADD COLUMN rush_fee_cents"
+        " INTEGER NOT NULL DEFAULT 0 CHECK (rush_fee_cents >= 0)",
+    ),
+)

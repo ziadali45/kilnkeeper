@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 
 from kilnkeeper.query import get_or_404
 from kilnkeeper.store import Store
@@ -41,32 +41,7 @@ class Commission:
     piece_disposition: str | None
 
     def to_dict(self) -> dict[str, object]:
-        return {
-            "id": self.id,
-            "client_member_id": self.client_member_id,
-            "maker_member_id": self.maker_member_id,
-            "title": self.title,
-            "description": self.description,
-            "quantity": self.quantity,
-            "status": self.status,
-            "total_price_cents": self.total_price_cents,
-            "deposit_percent": self.deposit_percent,
-            "deposit_due_cents": self.deposit_due_cents,
-            "nonrefundable_deposit_percent": self.nonrefundable_deposit_percent,
-            "cancellation_fee_percent": self.cancellation_fee_percent,
-            "cancellation_terms": self.cancellation_terms,
-            "due_on": self.due_on,
-            "clay_body": self.clay_body,
-            "glaze_notes": self.glaze_notes,
-            "notes": self.notes,
-            "accepted_at": self.accepted_at,
-            "deposit_waived_at": self.deposit_waived_at,
-            "ready_at": self.ready_at,
-            "delivered_at": self.delivered_at,
-            "cancelled_at": self.cancelled_at,
-            "cancel_reason": self.cancel_reason,
-            "piece_disposition": self.piece_disposition,
-        }
+        return asdict(self)
 
 
 def commission_from_row(row: sqlite3.Row) -> Commission:
