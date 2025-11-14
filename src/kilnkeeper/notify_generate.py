@@ -239,7 +239,7 @@ def _aged_balances(
     balance outstanding with an old charge and no recent payment —
     labelled as such, never "past due since". Weekly dedupe caps it."""
     iso_year, iso_week, _ = gen.moment.isocalendar()
-    for row in gen.store.all("SELECT id FROM members WHERE status != 'left' OR 1 ORDER BY id"):
+    for row in gen.store.all("SELECT id FROM members ORDER BY id"):
         member_id = int(row["id"])
         balance = member_balance_cents(gen.store, member_id)
         if balance <= min_balance_cents:
