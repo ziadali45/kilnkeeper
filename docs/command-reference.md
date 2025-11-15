@@ -876,3 +876,52 @@ printed load commands.
   estimate from the next-free kiln slot plus simulated packing of
   entries ahead; `eta_start` is null with a reason when no program
   or capable kiln is known.
+
+## `notify`
+
+The notifications outbox queues templated messages and exports them
+for an external sender. Kilnkeeper sends nothing: export is not
+sending, and `mark-sent` records the operator's assertion of what
+the external sender reported. Rendered subject/body are snapshotted
+at enqueue; later template edits never mutate queued mail. Audit
+rows carry kind/channel/source only, never recipient or body.
+
+- `notify template list`, `notify template show KIND
+  [--channel email|sms]`, `notify template set KIND [--channel C]
+  [--subject TEXT] --body TEXT --actor ACTOR`,
+  `notify template reset KIND [--channel C] --actor ACTOR` —
+  in-code defaults with per-kind/channel overrides. Placeholders
+  are allowlisted plain `{name}` only. SMS has no default template.
+- `notify prefs show MEMBER_ID`, `notify prefs set MEMBER_ID
+  [--kind KIND|all] [--channel C|all] --opt-out|--opt-in
+  --actor ACTOR` — resolution: exact, then kind, then channel,
+  then all.
+- `notify generate [--kind K] [--lead-hours N] [--within-days N]
+  [--grace-days N] [--quiet-days N] [--min-balance AMOUNT]
+  [--dry-run] [--actor ACTOR]` — explicit, idempotent scan for
+  booking reminders, ready pieces, waitlist offers, expiring
+  memberships and aged balances (billing has no due dates, so the
+  balance message says "balance outstanding", never past due).
+  Opted-out members are skipped and counted; stale queued rows
+  cancel, stale exported rows are counted for the desk.
+- `notify enqueue MEMBER_ID [--kind K] [--channel C]
+  [--subject TEXT] [--body TEXT] --request-id KEY
+  [--override-reason TEXT] --actor ACTOR` — manual message; the
+  request-id is the idempotency key. Opted-out needs an override
+  reason, which is audited.
+- `notify list [--status S] [--kind K] [--member ID]`,
+  `notify show ID` — outbox rows; show includes delivery history.
+- `notify export --out PATH [--format csv|json] [--kind K]
+  [--channel C] [--include-exported] [--force] --actor ACTOR` —
+  0600 atomic file, write-then-stamp; re-export is safe and never
+  marks sent. Treat exports like the database: they contain
+  recipients and bodies.
+- `notify import-results PATH --actor ACTOR` — external sender
+  outcomes CSV (`dedupe_key,outcome,provider,provider_ref,error`),
+  per-row isolation, idempotent re-import, exit 1 if any row
+  errored.
+- `notify mark-sent ID [--provider NAME] [--provider-ref REF]
+  --actor ACTOR`, `notify mark-failed ID --error TEXT
+  [--provider NAME] [--provider-ref REF] --actor ACTOR`,
+  `notify requeue ID [--force] --actor ACTOR` (five attempts, then
+  force), `notify cancel ID [--reason TEXT] --actor ACTOR`.

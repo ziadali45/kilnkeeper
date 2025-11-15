@@ -32,6 +32,7 @@ from kilnkeeper.cli import (
     kiln_cmds,
     member_cmds,
     membership_cmds,
+    notify_cmds,
     piece_cmds,
     promo_cmds,
     purchase_cmds,
@@ -76,6 +77,7 @@ _COMMAND_MODULES = (
     exhibition_cmds,
     promo_cmds,
     queue_cmds,
+    notify_cmds,
     staff_cmds,
 )
 _SUBCOMMAND_ATTRS = (
@@ -110,6 +112,7 @@ _SUBCOMMAND_ATTRS = (
     "promo_command",
     "exhibition_command",
     "queue_command",
+    "notify_command",
     "staff_command",
 )
 
