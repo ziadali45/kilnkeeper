@@ -16,7 +16,7 @@ always new entries.
 from __future__ import annotations
 
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 
 from kilnkeeper.errors import ConflictError, ValidationError, require_actor
 from kilnkeeper.members import get_member
@@ -68,20 +68,7 @@ class Charge:
         return self.voided_at is not None
 
     def to_dict(self) -> dict[str, object]:
-        return {
-            "id": self.id,
-            "member_id": self.member_id,
-            "kind": self.kind,
-            "amount_cents": self.amount_cents,
-            "amount": format_cents(self.amount_cents),
-            "description": self.description,
-            "source_type": self.source_type,
-            "source_id": self.source_id,
-            "created_by": self.created_by,
-            "created_at": self.created_at,
-            "voided_at": self.voided_at,
-            "void_reason": self.void_reason,
-        }
+        return {**asdict(self), "amount": format_cents(self.amount_cents)}
 
 
 @dataclass(frozen=True)
@@ -103,20 +90,7 @@ class Payment:
         return self.voided_at is not None
 
     def to_dict(self) -> dict[str, object]:
-        return {
-            "id": self.id,
-            "member_id": self.member_id,
-            "amount_cents": self.amount_cents,
-            "amount": format_cents(self.amount_cents),
-            "method": self.method,
-            "reference": self.reference,
-            "source_type": self.source_type,
-            "source_id": self.source_id,
-            "received_by": self.received_by,
-            "created_at": self.created_at,
-            "voided_at": self.voided_at,
-            "void_reason": self.void_reason,
-        }
+        return {**asdict(self), "amount": format_cents(self.amount_cents)}
 
 
 def _charge_from_row(row: sqlite3.Row) -> Charge:
