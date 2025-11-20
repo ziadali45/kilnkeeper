@@ -11,6 +11,7 @@ from kilnkeeper.reports.firing_queue import firing_queue_report
 from kilnkeeper.reports.gift_promo import gift_cards_report, promo_report
 from kilnkeeper.reports.kilns import kilns_report
 from kilnkeeper.reports.members import members_report
+from kilnkeeper.reports.notifications import notifications_report
 from kilnkeeper.reports.period import parse_period_bound, resolve_period
 from kilnkeeper.reports.pieces import pieces_report
 from kilnkeeper.reports.procurement import (
@@ -75,6 +76,7 @@ def register(sub: SubParsers) -> HandlerMap:
     queue = commands.add_parser("firing-queue", help="waiting pieces, age and rush fees")
     queue.add_argument("--stale-days", type=int, default=14)
     queue.add_argument("--limit", type=int, default=20)
+    commands.add_parser("notifications", help="outbox age, failures and opt-outs")
 
     return {
         ("report", "utilisation"): _utilisation,
@@ -91,6 +93,7 @@ def register(sub: SubParsers) -> HandlerMap:
         ("report", "exhibitions"): _exhibitions,
         ("report", "shift-coverage"): _shift_coverage,
         ("report", "firing-queue"): _firing_queue,
+        ("report", "notifications"): _notifications,
     }
 
 
@@ -170,3 +173,7 @@ def _shift_coverage(store: Store, args: argparse.Namespace) -> object:
 
 def _firing_queue(store: Store, args: argparse.Namespace) -> object:
     return firing_queue_report(store, stale_days=args.stale_days, limit=args.limit)
+
+
+def _notifications(store: Store, args: argparse.Namespace) -> object:
+    return notifications_report(store)

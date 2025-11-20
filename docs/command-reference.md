@@ -505,6 +505,9 @@ Percentages are one-decimal; a zero denominator renders `null`
   cards by status, ledger totals by kind, expiry horizon value.
 - `report promos` — per-rule applications and discount from
   snapshots, maker/studio split, released count.
+- `report notifications` — outbox counts by kind/status/channel,
+  queued/exported age, repeated failures, delivery outcomes and
+  opt-outs; no recipients or bodies.
 - `report firing-queue [--stale-days N] [--limit N]` — waiting
   entries/units by kind and status, oldest waiting with wait days,
   rush count and pending rush fees, oversize entries no in-service
