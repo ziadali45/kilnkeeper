@@ -22,6 +22,7 @@ from kilnkeeper.doctor_domain import (
     _gift_promos,
     _kiln_duty,
     _kiln_maintenance,
+    _notifications,
     _purchase_orders,
 )
 from kilnkeeper.errors import ValidationError
@@ -272,6 +273,11 @@ def run_doctor(
             store,
             format_instant(moment),
             format_instant(moment - timedelta(days=stale_days)),
+        ),
+        *_notifications(
+            store,
+            format_instant(moment - timedelta(hours=48)),
+            format_instant(moment - timedelta(days=7)),
         ),
     ]
     failed = sum(1 for check in checks if check.status == "fail")

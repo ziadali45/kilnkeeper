@@ -280,3 +280,45 @@ def _firing_queue(store: Store, moment: str, stale_before: str) -> list[Check]:
             else "no stale firing queue entries",
         ),
     ]
+
+
+def _notifications(store: Store, moment: str, stale_before: str) -> list[Check]:
+    sent_without_delivery = _count(
+        store,
+        "SELECT COUNT(*) FROM notification_outbox o WHERE o.status = 'sent'"
+        " AND NOT EXISTS (SELECT 1 FROM notification_deliveries d"
+        "  WHERE d.outbox_id = o.id AND d.outcome = 'sent')",
+    )
+    queued_stale = _count(
+        store,
+        "SELECT COUNT(*) FROM notification_outbox WHERE status = 'queued' AND created_at <= ?",
+        (stale_before,),
+    )
+    exported_stale = _count(
+        store,
+        "SELECT COUNT(*) FROM notification_outbox WHERE status = 'exported'"
+        " AND exported_at IS NOT NULL AND exported_at <= ?",
+        (moment,),
+    )
+    repeated_failures = _count(
+        store,
+        "SELECT COUNT(*) FROM notification_outbox WHERE status = 'failed' AND attempt_count >= 3",
+    )
+    warned = queued_stale + exported_stale + repeated_failures
+    return [
+        Check(
+            "notifications_integrity",
+            "fail" if sent_without_delivery else "ok",
+            f"sent messages with no delivery record: {sent_without_delivery}"
+            if sent_without_delivery
+            else "notification delivery records are consistent",
+        ),
+        Check(
+            "notifications_stale",
+            "warn" if warned else "ok",
+            f"queued stale: {queued_stale}; exported unmarked: {exported_stale};"
+            f" repeated failures: {repeated_failures}"
+            if warned
+            else "no stale notifications",
+        ),
+    ]
