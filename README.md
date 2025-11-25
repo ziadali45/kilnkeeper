@@ -146,6 +146,12 @@ documented in the command reference; a healthy run is silent.
   charged at unload, greedy fit-skip load suggestions with skipped
   reasons, and labelled ETA estimates. Suggestions never create or
   fill a load; a human runs the printed commands.
+- `notify template|prefs|generate|enqueue|list|show|export|import-results|mark-sent|mark-failed|requeue|cancel`
+  — notification outbox: templated messages are generated
+  idempotently, exported to a `0600` file for the studio's own mail
+  tool, and outcomes are imported back. Kilnkeeper never sends
+  anything itself; opt-outs are honoured and audit detail carries
+  no recipients or bodies.
 
 Run `kilnkeeper <command> --help` for the flags of any command. Booking
 and load windows are ISO-8601 datetimes with a timezone, for example
