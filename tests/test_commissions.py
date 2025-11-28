@@ -544,3 +544,13 @@ def test_cancel_dispositions_and_guards(memory_store: Store) -> None:
         memory_store, second.id, actor=ACTOR, reason="no", piece_disposition="discard"
     )
     assert get_piece(memory_store, thrown.id).state == "discarded"
+
+
+def test_payment_role_other_is_rejected(memory_store: Store) -> None:
+    client = _client(memory_store)
+    commission = create_commission(
+        memory_store, client, title="Vase", total_price_cents=10_000, actor=ACTOR
+    )
+    accept_commission(memory_store, commission.id, actor=ACTOR)
+    with pytest.raises(ValidationError, match="unknown payment role"):
+        pay_commission(memory_store, commission.id, amount_cents=100, actor=ACTOR, role="other")
