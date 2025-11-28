@@ -10,93 +10,20 @@ sessions with :func:`kilnkeeper.money.split_cents`.
 
 from __future__ import annotations
 
-import sqlite3
-from dataclasses import dataclass
 from datetime import datetime
 
 from kilnkeeper.billing import create_charge, find_source_charge, void_charge
+from kilnkeeper.enrolment_model import STATUSES as STATUSES  # re-export
+from kilnkeeper.enrolment_model import Enrolment as Enrolment  # re-export
+from kilnkeeper.enrolment_model import get_enrolment as get_enrolment  # re-export
+from kilnkeeper.enrolment_model import list_enrolments as list_enrolments  # re-export
 from kilnkeeper.errors import ConflictError, ValidationError, require_actor
 from kilnkeeper.gift_redemption import redeem_to_member
 from kilnkeeper.members import get_member
-from kilnkeeper.money import format_cents, split_cents
+from kilnkeeper.money import split_cents
 from kilnkeeper.offerings import get_offering, list_sessions
-from kilnkeeper.query import ClauseBuilder, get_or_404, page_clause
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import format_instant, now_utc
-
-STATUSES = ("enrolled", "waitlisted", "withdrawn", "completed")
-
-
-@dataclass(frozen=True)
-class Enrolment:
-    id: int
-    offering_id: int
-    member_id: int
-    status: str
-    enrolled_at: str
-    withdrawn_at: str | None
-    fee_charged_cents: int
-    refund_cents: int = 0
-
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "id": self.id,
-            "offering_id": self.offering_id,
-            "member_id": self.member_id,
-            "status": self.status,
-            "enrolled_at": self.enrolled_at,
-            "withdrawn_at": self.withdrawn_at,
-            "fee_charged_cents": self.fee_charged_cents,
-            "fee_charged": format_cents(self.fee_charged_cents),
-            "refund_cents": self.refund_cents,
-        }
-
-
-_SELECT = (
-    "SELECT e.*, COALESCE(SUM(r.amount_cents), 0) AS refund_cents"
-    " FROM enrolments e LEFT JOIN enrolment_refunds r ON r.enrolment_id = e.id"
-)
-
-
-def _from_row(row: sqlite3.Row) -> Enrolment:
-    return Enrolment(
-        id=int(row["id"]),
-        offering_id=int(row["offering_id"]),
-        member_id=int(row["member_id"]),
-        status=str(row["status"]),
-        enrolled_at=str(row["enrolled_at"]),
-        withdrawn_at=row["withdrawn_at"],
-        fee_charged_cents=int(row["fee_charged_cents"]),
-        refund_cents=int(row["refund_cents"]),
-    )
-
-
-def get_enrolment(store: Store, enrolment_id: int) -> Enrolment:
-    get_or_404(store, "enrolment", enrolment_id)
-    row = store.one(f"{_SELECT} WHERE e.id = ? GROUP BY e.id", (enrolment_id,))
-    assert row is not None  # existence checked above
-    return _from_row(row)
-
-
-def list_enrolments(
-    store: Store,
-    *,
-    offering_id: int | None = None,
-    member_id: int | None = None,
-    status: str | None = None,
-    limit: int | None = None,
-    offset: int = 0,
-) -> list[Enrolment]:
-    builder = (
-        ClauseBuilder()
-        .eq("offering_id", offering_id)
-        .eq("member_id", member_id)
-        .choice("status", status, STATUSES)
-    )
-    page, page_params = page_clause(limit, offset)
-    sql = f"{_SELECT}{builder.where()} GROUP BY e.id ORDER BY e.enrolled_at, e.id{page}"
-    rows = store.all(sql, [*builder.params, *page_params])
-    return [_from_row(row) for row in rows]
 
 
 def _check_member_free(store: Store, member_id: int, offering_id: int) -> None:

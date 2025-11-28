@@ -6,6 +6,17 @@ source of truth and packaging reads it from there.
 
 ## Unreleased
 
+## 0.26.0 — 2026-12-27
+
+- Notifications outbox: templated messages (in-code defaults, strict
+  variable allowlists, database overrides), member opt-out
+  preferences, idempotent generators (booking reminder, piece ready,
+  waitlist offer, membership expiring, aged-balance notice), manual
+  enqueue with a required request id, `0600` CSV/JSON export for the
+  studio's own mail tool, provider-result import with replay-safe
+  delivery records, a notifications report and doctor checks.
+  Nothing is sent over the network.
+
 ## 0.25.0 — 2026-12-27
 
 - Firing queue: pieces wait for a kiln load without leaving their

@@ -10,7 +10,7 @@ payment. Voiding requires a reason and never deletes.
 from __future__ import annotations
 
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 
 from kilnkeeper.billing import PAYMENT_METHODS
 from kilnkeeper.errors import ConflictError, ValidationError, require_actor
@@ -33,17 +33,7 @@ class InstructorPayment:
     void_reason: str | None
 
     def to_dict(self) -> dict[str, object]:
-        return {
-            "id": self.id,
-            "instructor_id": self.instructor_id,
-            "session_id": self.session_id,
-            "amount_cents": self.amount_cents,
-            "amount": format_cents(self.amount_cents),
-            "method": self.method,
-            "reference": self.reference,
-            "voided_at": self.voided_at,
-            "void_reason": self.void_reason,
-        }
+        return {**asdict(self), "amount": format_cents(self.amount_cents)}
 
 
 def _from_row(row: sqlite3.Row) -> InstructorPayment:

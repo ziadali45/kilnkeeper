@@ -60,4 +60,98 @@ DEPTH_MIGRATIONS: tuple[tuple[str, ...], ...] = (
         "ALTER TABLE kiln_load_items ADD COLUMN rush_fee_cents"
         " INTEGER NOT NULL DEFAULT 0 CHECK (rush_fee_cents >= 0)",
     ),
+    # 60: notification template overrides and member preferences.
+    # Default templates live in code; a row here overrides per
+    # (kind, channel) and reset deletes the override.
+    (
+        """
+        CREATE TABLE notification_templates (
+            kind TEXT NOT NULL CHECK (kind IN ('booking_reminder',
+                'piece_ready', 'waitlist_offer', 'membership_expiring',
+                'overdue_balance', 'manual')),
+            channel TEXT NOT NULL CHECK (channel IN ('email', 'sms')),
+            subject TEXT NOT NULL DEFAULT '',
+            body TEXT NOT NULL CHECK (length(trim(body)) > 0),
+            updated_by TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY (kind, channel)
+        )
+        """,
+        """
+        CREATE TABLE member_notification_preferences (
+            member_id INTEGER NOT NULL REFERENCES members(id),
+            kind TEXT NOT NULL CHECK (kind IN ('all', 'booking_reminder',
+                'piece_ready', 'waitlist_offer', 'membership_expiring',
+                'overdue_balance', 'manual')),
+            channel TEXT NOT NULL CHECK (channel IN ('all', 'email', 'sms')),
+            opted_out INTEGER NOT NULL CHECK (opted_out IN (0, 1)),
+            updated_by TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY (member_id, kind, channel)
+        )
+        """,
+    ),
+    # 61: notification outbox — rendered, snapshotted, deduplicated.
+    # Export is not sending; only an explicit mark-sent records
+    # delivery, and it records the operator's assertion.
+    (
+        """
+        CREATE TABLE notification_outbox (
+            id INTEGER PRIMARY KEY,
+            member_id INTEGER NOT NULL REFERENCES members(id),
+            kind TEXT NOT NULL CHECK (kind IN ('booking_reminder',
+                'piece_ready', 'waitlist_offer', 'membership_expiring',
+                'overdue_balance', 'manual')),
+            channel TEXT NOT NULL CHECK (channel IN ('email', 'sms')),
+            recipient TEXT NOT NULL CHECK (length(trim(recipient)) > 0),
+            subject TEXT NOT NULL DEFAULT '',
+            body TEXT NOT NULL CHECK (length(trim(body)) > 0),
+            variables_json TEXT NOT NULL DEFAULT '{}',
+            dedupe_key TEXT NOT NULL UNIQUE,
+            source_type TEXT,
+            source_id INTEGER,
+            status TEXT NOT NULL DEFAULT 'queued'
+                CHECK (status IN ('queued', 'exported', 'sent', 'failed',
+                    'cancelled')),
+            scheduled_for TEXT,
+            exported_at TEXT,
+            export_batch_id TEXT,
+            sent_at TEXT,
+            attempt_count INTEGER NOT NULL DEFAULT 0
+                CHECK (attempt_count >= 0),
+            last_error TEXT NOT NULL DEFAULT '',
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            CHECK ((source_type IS NULL) = (source_id IS NULL))
+        )
+        """,
+        "CREATE INDEX notification_outbox_status_idx"
+        " ON notification_outbox (status, scheduled_for, created_at, id)",
+        "CREATE INDEX notification_outbox_member_idx"
+        " ON notification_outbox (member_id, status, id)",
+        "CREATE INDEX notification_outbox_source_idx"
+        " ON notification_outbox (source_type, source_id)",
+    ),
+    # 62: delivery attempts (operator-asserted outcomes).
+    (
+        """
+        CREATE TABLE notification_deliveries (
+            id INTEGER PRIMARY KEY,
+            outbox_id INTEGER NOT NULL REFERENCES notification_outbox(id),
+            outcome TEXT NOT NULL CHECK (outcome IN ('sent', 'failed')),
+            provider TEXT NOT NULL DEFAULT '',
+            provider_ref TEXT NOT NULL DEFAULT '',
+            error TEXT NOT NULL DEFAULT '',
+            actor TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        )
+        """,
+        "CREATE UNIQUE INDEX notification_deliveries_ref_idx"
+        " ON notification_deliveries (outbox_id, provider_ref)"
+        " WHERE provider_ref <> ''",
+        "CREATE INDEX notification_deliveries_outbox_idx"
+        " ON notification_deliveries (outbox_id, id)",
+    ),
 )

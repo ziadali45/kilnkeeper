@@ -73,7 +73,7 @@ ledger sums) are done in SQL, not by loading tables into Python.
 edited, the next change is the next migration. Applied versions must be
 contiguous from 1, all pending migrations run in one transaction, and
 `Store.open()` migrates on open, so any command brings an older database
-forward. Current schema (migration 59) covers the audit log, members,
+forward. Current schema (migration 62) covers the audit log, members,
 resources and maintenance, bookings, pieces and their events, firing
 programs, kiln loads and items, charges and payments, membership plans,
 periods, freezes and the allowance ledger, glaze materials and stock
