@@ -293,3 +293,16 @@ def test_session_refund_retry_at_cap_is_idempotent(memory_store: Store) -> None:
             actor=ACTOR,
             session_id=session_id,
         )
+
+
+def test_enrol_refused_when_all_sessions_cancelled(memory_store: Store) -> None:
+    from kilnkeeper.class_sessions import cancel_session
+    from kilnkeeper.offerings import list_sessions
+
+    oid = offering_id(memory_store)
+    for session in list_sessions(memory_store, oid):
+        cancel_session(memory_store, session.id, actor=ACTOR, reason="kiln down")
+    ada = member(memory_store, "Ada")
+    with pytest.raises(ConflictError, match="no scheduled sessions remain"):
+        enrol(memory_store, offering_id=oid, member_id=ada, actor=ACTOR, now=NOW)
+    assert member_balance_cents(memory_store, ada) == 0
