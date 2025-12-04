@@ -306,3 +306,24 @@ def test_enrol_refused_when_all_sessions_cancelled(memory_store: Store) -> None:
     with pytest.raises(ConflictError, match="no scheduled sessions remain"):
         enrol(memory_store, offering_id=oid, member_id=ada, actor=ACTOR, now=NOW)
     assert member_balance_cents(memory_store, ada) == 0
+
+
+def test_enrol_gift_card_tender_pays_fee(memory_store: Store) -> None:
+    from kilnkeeper.gift_cards import card_balance
+    from kilnkeeper.gift_issue import issue_gift_card
+
+    oid = offering_id(memory_store)
+    ada = member(memory_store, "Ada")
+    issued = issue_gift_card(memory_store, amount_cents=20000, actor=ACTOR, now=NOW)
+    assert issued.code is not None
+    enrolled = enrol(
+        memory_store,
+        offering_id=oid,
+        member_id=ada,
+        actor=ACTOR,
+        now=NOW,
+        gift_card=issued.code,
+    )
+    assert enrolled.fee_charged_cents == 12000
+    assert member_balance_cents(memory_store, ada) == 0
+    assert card_balance(memory_store, issued.card.id) == 8000
