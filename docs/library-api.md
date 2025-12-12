@@ -96,8 +96,16 @@ the original record; the same key with a different payload conflicts.
 | Exhibitions | `exhibitions`, `exhibition_entries`, `exhibition_sales` |
 | Staff | `staff`, `shifts`, `shift_coverage`, `timesheets` |
 | Promotions | `promos`, `pricing`, `promo_applications` |
+| Firing queue | `firing_queue`, `queue_packing`, `queue_eta` |
+| Notifications | `notifications`, `notify_outbox`, `notify_generate`, `notify_transfer` |
 | Reports, health, metrics | `reports.*`, `doctor`, `stats` |
 | Import, export, backup | `importing`, `exporting`, `backup` |
+
+`queue_packing.suggest_load` and `queue_eta.estimate` are read-only:
+they explain a packing and an ETA without creating loads or charges.
+`notify_generate.generate` is idempotent by dedupe key, and
+`notify_transfer` writes `0600` exports for an external mail tool —
+no function in the package opens a network connection.
 
 `pricing.evaluate_promos` is pure (no store access) and can price a
 basket before anything is written; `promo_applications` records the
