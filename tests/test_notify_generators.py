@@ -105,3 +105,32 @@ def test_aged_balance_generator(memory_store: Store) -> None:
     assert "past due" not in message.body
     again = generate_notifications(memory_store, actor=ACTOR, kind="overdue_balance", now=later)
     assert again.created == 0 and again.existing == 1
+
+
+def test_membership_expiring_generator(memory_store: Store) -> None:
+    from kilnkeeper.membership_plans import create_plan
+    from kilnkeeper.memberships import sell_period
+
+    member_id = _member(memory_store)
+    plan = create_plan(
+        memory_store,
+        name="Monthly",
+        price_cents=9000,
+        period_days=30,
+        included_wheel_minutes=600,
+        included_firing_units=10,
+        actor=ACTOR,
+    )
+    sell_period(
+        memory_store,
+        member_id=member_id,
+        plan_id=plan.id,
+        actor=ACTOR,
+        starts_at=NOW - timedelta(days=25),
+    )
+    report = generate_notifications(memory_store, actor=ACTOR, kind="membership_expiring", now=NOW)
+    assert report.created == 1
+    again = generate_notifications(memory_store, actor=ACTOR, kind="membership_expiring", now=NOW)
+    assert again.created == 0 and again.existing == 1
+    message = list_messages(memory_store, kind="membership_expiring")[0]
+    assert "Monthly" in message.body
