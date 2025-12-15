@@ -134,3 +134,30 @@ def test_membership_expiring_generator(memory_store: Store) -> None:
     assert again.created == 0 and again.existing == 1
     message = list_messages(memory_store, kind="membership_expiring")[0]
     assert "Monthly" in message.body
+
+
+def test_waitlist_offer_generator(memory_store: Store) -> None:
+    from kilnkeeper.bookings import cancel_booking
+    from kilnkeeper.waitlist import join_waitlist
+
+    ada = _member(memory_store)
+    grace = create_member(memory_store, name="Grace", email="grace@example.org", actor=ACTOR).id
+    wheel = create_resource(memory_store, kind="wheel", name="Wheel 1", actor=ACTOR)
+    window = Window(NOW + timedelta(days=1), NOW + timedelta(days=1, hours=2))
+    booking = create_booking(
+        memory_store, member_id=ada, resource_id=wheel.id, window=window, actor=ACTOR
+    )
+    join_waitlist(
+        memory_store,
+        member_id=grace,
+        resource_id=wheel.id,
+        window=window,
+        actor=ACTOR,
+        now=NOW,
+    )
+    cancel_booking(memory_store, booking.id, actor=ACTOR, now=NOW)
+    report = generate_notifications(memory_store, actor=ACTOR, kind="waitlist_offer", now=NOW)
+    assert report.created == 1
+    message = list_messages(memory_store, kind="waitlist_offer")[0]
+    assert message.member_id == grace
+    assert "Wheel 1" in message.body
