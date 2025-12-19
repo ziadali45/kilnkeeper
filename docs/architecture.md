@@ -89,7 +89,9 @@ milestones, piece links, payment links and cancellation refunds,
 gift cards with their signed event ledger, promotion rules and
 snapshot applications, exhibitions with entries and sales, and
 staff with shifts, rota templates, unavailability and shift
-payments, and firing queue entries with rush fees on load items.
+payments, firing queue entries with rush fees on load items, and
+notification templates, member preferences, the outbox and its
+delivery records.
 The migration list is split across `schema.py`, `schema_mid.py`,
 `schema_late.py` and `schema_depth.py` in order; each file is
 append-only SQL, which is why those files alone may exceed the
@@ -208,3 +210,27 @@ writes roll back whole. The README quick start is executed by a test
 against a fresh database, so documented commands cannot silently drift
 from the parser. Branch coverage is gated in CI at the measured floor,
 which only ever ratchets up.
+
+## Firing queue and notifications
+
+The firing queue is a waiting record, not a piece state: a queued
+piece stays `trimmed` or `glazing`, and the `*_queued` states still
+mean "in an active load". Order is priority, then an aging bump
+after fourteen days, then enqueue time. Load suggestion is greedy
+fit-skip — explainable, and it never jumps a piece ahead of an older
+one that fits — and it is read-only: a human creates the load.
+Adding a queued piece to a load assigns its entry; removing it or
+cancelling the load requeues it with its place preserved. Rush fees
+snapshot per entry and fold into the load item at add-piece time;
+allowance covers units, never rush.
+
+Notifications follow the same local-only rule as the rest of the
+system: messages are generated into an outbox, exported to a `0600`
+file for the studio's own mail tool, and outcomes are imported back
+as delivery records. Generation is explicit and idempotent by
+dedupe key; there are no hooks in other domains, so a booking never
+fails because a reminder could not be queued. Templates render with
+a strict per-kind variable allowlist, recipients and bodies are
+snapshotted at enqueue, opt-outs are honoured unless an override
+reason is recorded, and audit detail carries kind, channel and
+source only — never a recipient or a body.
