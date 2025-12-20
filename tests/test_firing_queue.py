@@ -215,3 +215,24 @@ def test_queue_hooks_assign_requeue_fulfil_and_rush_money(memory_store: Store) -
     unload_load(memory_store, load2.id, actor=ACTOR, outcomes={piece_id: "cracked"})
     assert get_entry(memory_store, entry.id).status == "fulfilled"
     assert member_balance_cents(memory_store, member_id) == 1000
+
+
+def test_doctor_warns_on_stale_queue_entry(memory_store: Store) -> None:
+    from kilnkeeper.doctor import run_doctor
+
+    member_id = _member(memory_store)
+    piece_id = _piece(memory_store, member_id)
+    enqueue_piece(
+        memory_store,
+        piece_id,
+        kind="bisque",
+        actor=ACTOR,
+        now=NOW - timedelta(days=40),
+    )
+    checks = {
+        check["name"]: check
+        for check in run_doctor(memory_store, now=NOW)["checks"]  # type: ignore[union-attr]
+    }
+    assert checks["firing_queue_integrity"]["status"] == "ok"
+    assert checks["firing_queue_stale"]["status"] == "warn"
+    assert checks["notifications_stale"]["status"] == "ok"
