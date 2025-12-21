@@ -327,3 +327,49 @@ def test_enrol_gift_card_tender_pays_fee(memory_store: Store) -> None:
     assert enrolled.fee_charged_cents == 12000
     assert member_balance_cents(memory_store, ada) == 0
     assert card_balance(memory_store, issued.card.id) == 8000
+
+
+def test_enrol_gift_card_refusals_roll_back(memory_store: Store) -> None:
+    from kilnkeeper.errors import ValidationError
+    from kilnkeeper.gift_cards import card_balance
+    from kilnkeeper.gift_issue import issue_gift_card
+
+    issued = issue_gift_card(memory_store, amount_cents=20000, actor=ACTOR, now=NOW)
+    assert issued.code is not None
+    free = offering_id(memory_store, fee_cents=0)
+    ada = member(memory_store, "Ada")
+    with pytest.raises(ValidationError, match="free enrolment"):
+        enrol(
+            memory_store,
+            offering_id=free,
+            member_id=ada,
+            actor=ACTOR,
+            now=NOW,
+            gift_card=issued.code,
+        )
+    assert list_enrolments(memory_store, offering_id=free) == []
+    assert card_balance(memory_store, issued.card.id) == 20000
+
+
+def test_enrol_waitlist_gift_card_refused(memory_store: Store) -> None:
+    from kilnkeeper.errors import ValidationError
+    from kilnkeeper.gift_cards import card_balance
+    from kilnkeeper.gift_issue import issue_gift_card
+
+    issued = issue_gift_card(memory_store, amount_cents=20000, actor=ACTOR, now=NOW)
+    assert issued.code is not None
+    paid = offering_id(memory_store, capacity=1)
+    bob, cid = member(memory_store, "Bob"), member(memory_store, "Cid")
+    enrol(memory_store, offering_id=paid, member_id=bob, actor=ACTOR, now=NOW)
+    with pytest.raises(ValidationError, match="seat is confirmed"):
+        enrol(
+            memory_store,
+            offering_id=paid,
+            member_id=cid,
+            actor=ACTOR,
+            now=NOW,
+            waitlist=True,
+            gift_card=issued.code,
+        )
+    assert [e.member_id for e in list_enrolments(memory_store, offering_id=paid)] == [bob]
+    assert card_balance(memory_store, issued.card.id) == 20000
