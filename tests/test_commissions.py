@@ -554,3 +554,41 @@ def test_payment_role_other_is_rejected(memory_store: Store) -> None:
     accept_commission(memory_store, commission.id, actor=ACTOR)
     with pytest.raises(ValidationError, match="unknown payment role"):
         pay_commission(memory_store, commission.id, amount_cents=100, actor=ACTOR, role="other")
+
+
+def test_create_update_guards(memory_store: Store) -> None:
+    from kilnkeeper.errors import NotFoundError
+
+    client = _client(memory_store)
+    with pytest.raises(ValidationError):
+        create_commission(
+            memory_store,
+            client,
+            title="Vase",
+            total_price_cents=100,
+            actor=ACTOR,
+            quantity=0,
+        )
+    with pytest.raises(NotFoundError):
+        create_commission(
+            memory_store,
+            client,
+            title="Vase",
+            total_price_cents=100,
+            actor=ACTOR,
+            maker_member_id=999,
+        )
+    commission = create_commission(
+        memory_store, client, title="Vase", total_price_cents=10_000, actor=ACTOR
+    )
+    with pytest.raises(NotFoundError):
+        update_commission(memory_store, commission.id, actor=ACTOR, maker_member_id=999)
+    with pytest.raises(ValidationError):
+        update_commission(memory_store, commission.id, actor=ACTOR, total_price_cents=0)
+    assert get_commission(memory_store, commission.id).total_price_cents == 10_000
+    accept_commission(memory_store, commission.id, actor=ACTOR)
+    with pytest.raises(ConflictError, match="frozen"):
+        update_commission(memory_store, commission.id, actor=ACTOR, title="New")
+    noted = update_commission(memory_store, commission.id, actor=ACTOR, notes="glaze: ash")
+    assert noted.notes == "glaze: ash"
+    assert noted.total_price_cents == 10_000
