@@ -592,3 +592,24 @@ def test_create_update_guards(memory_store: Store) -> None:
     noted = update_commission(memory_store, commission.id, actor=ACTOR, notes="glaze: ash")
     assert noted.notes == "glaze: ash"
     assert noted.total_price_cents == 10_000
+
+
+def test_transition_guards(memory_store: Store) -> None:
+    client = _client(memory_store)
+    commission = create_commission(
+        memory_store, client, title="Vase", total_price_cents=10_000, actor=ACTOR
+    )
+    with pytest.raises(ConflictError):
+        start_commission(memory_store, commission.id, actor=ACTOR)
+    accept_commission(memory_store, commission.id, actor=ACTOR)
+    with pytest.raises(ConflictError, match="only quoted"):
+        accept_commission(memory_store, commission.id, actor=ACTOR)
+    with pytest.raises(ConflictError):
+        mark_ready(memory_store, commission.id, actor=ACTOR)
+    with pytest.raises(ValidationError):
+        mark_ready(memory_store, commission.id, actor=ACTOR, allow_short=True)
+    with pytest.raises(ValidationError):
+        deliver_commission(memory_store, commission.id, actor=ACTOR, allow_balance_due=True)
+    with pytest.raises(ConflictError):
+        deliver_commission(memory_store, commission.id, actor=ACTOR)
+    assert get_commission(memory_store, commission.id).status == "accepted"
