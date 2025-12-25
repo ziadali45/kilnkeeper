@@ -613,3 +613,25 @@ def test_transition_guards(memory_store: Store) -> None:
     with pytest.raises(ConflictError):
         deliver_commission(memory_store, commission.id, actor=ACTOR)
     assert get_commission(memory_store, commission.id).status == "accepted"
+
+
+def test_milestone_sequence_and_zero_amount(memory_store: Store) -> None:
+    client = _client(memory_store)
+    commission = create_commission(
+        memory_store, client, title="Set", total_price_cents=10_000, actor=ACTOR
+    )
+    first = add_milestone(memory_store, commission.id, name="Thrown", actor=ACTOR)
+    second = add_milestone(
+        memory_store, commission.id, name="Glazed", actor=ACTOR, amount_cents=1_000
+    )
+    accept_commission(memory_store, commission.id, actor=ACTOR)
+    pay_commission(memory_store, commission.id, amount_cents=5_000, actor=ACTOR)
+    start_commission(memory_store, commission.id, actor=ACTOR)
+    with pytest.raises(ConflictError):
+        complete_milestone(memory_store, commission.id, second.id, actor=ACTOR)
+    done = complete_milestone(memory_store, commission.id, first.id, actor=ACTOR)
+    assert done.status == "done"
+    assert done.charge_id is None
+    assert member_balance_cents(memory_store, client) == 0
+    with pytest.raises(ConflictError):
+        waive_milestone(memory_store, commission.id, first.id, actor=ACTOR)
