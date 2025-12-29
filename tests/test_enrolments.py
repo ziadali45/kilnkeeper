@@ -373,3 +373,26 @@ def test_enrol_waitlist_gift_card_refused(memory_store: Store) -> None:
         )
     assert [e.member_id for e in list_enrolments(memory_store, offering_id=paid)] == [bob]
     assert card_balance(memory_store, issued.card.id) == 20000
+
+
+def test_withdraw_free_course_promotes_without_charges(memory_store: Store) -> None:
+    from kilnkeeper.enrolments import withdraw
+
+    oid = offering_id(memory_store, capacity=1, fee_cents=0)
+    ada, bob = member(memory_store, "Ada"), member(memory_store, "Bob")
+    first = enrol(memory_store, offering_id=oid, member_id=ada, actor=ACTOR, now=NOW)
+    waiting = enrol(
+        memory_store,
+        offering_id=oid,
+        member_id=bob,
+        actor=ACTOR,
+        now=NOW,
+        waitlist=True,
+    )
+    assert waiting.status == "waitlisted"
+    withdraw(memory_store, first.id, actor=ACTOR, now=NOW)
+    entries = {e.member_id: e for e in list_enrolments(memory_store, offering_id=oid)}
+    assert entries[bob].status == "enrolled"
+    assert entries[bob].fee_charged_cents == 0
+    assert member_balance_cents(memory_store, ada) == 0
+    assert member_balance_cents(memory_store, bob) == 0
