@@ -635,3 +635,26 @@ def test_milestone_sequence_and_zero_amount(memory_store: Store) -> None:
     assert member_balance_cents(memory_store, client) == 0
     with pytest.raises(ConflictError):
         waive_milestone(memory_store, commission.id, first.id, actor=ACTOR)
+
+
+def test_money_guards_and_installment(memory_store: Store) -> None:
+    client = _client(memory_store)
+    commission = create_commission(
+        memory_store, client, title="Vase", total_price_cents=10_000, actor=ACTOR
+    )
+    with pytest.raises(ConflictError):
+        pay_commission(memory_store, commission.id, amount_cents=100, actor=ACTOR)
+    accept_commission(memory_store, commission.id, actor=ACTOR)
+    with pytest.raises(ValidationError):
+        pay_commission(memory_store, commission.id, amount_cents=0, actor=ACTOR)
+    with pytest.raises(ValidationError):
+        pay_commission(memory_store, commission.id, amount_cents=100, actor=ACTOR, request_id=" ")
+    pay_commission(memory_store, commission.id, amount_cents=5_000, actor=ACTOR)
+    pay_commission(memory_store, commission.id, amount_cents=1_000, actor=ACTOR)
+    money = commission_money(memory_store, commission.id)
+    assert money.deposit_paid_cents == 5_000
+    assert money.paid_cents == 6_000
+    with pytest.raises(ValidationError):
+        pay_refund(memory_store, commission.id, actor=ACTOR, method="cheque")
+    with pytest.raises(ConflictError):
+        pay_refund(memory_store, commission.id, actor=ACTOR)
