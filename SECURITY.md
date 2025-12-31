@@ -67,6 +67,13 @@ being true, the suite goes red before the docs can lie:
 - Database, backup, manifest and export files are created `0600`
   (`tests/test_store.py`, `tests/test_backup.py`,
   `tests/test_exporting.py`).
+- Notification exports carry recipients and bodies by design; they
+  are written `0600`, formula-escaped for spreadsheets, and audit
+  detail for every notify action carries kind, channel and source
+  only — never a recipient or a body
+  (`tests/test_notifications.py`, `tests/test_notify_transfer.py`).
+  Nothing in the package opens a network connection; sending is the
+  studio mail tool's job, outside this threat model.
 - Log events carry only allowlisted fields, never member PII
   (`tests/test_observability.py`).
 - No secret-shaped strings or internal notes are tracked in the repo
