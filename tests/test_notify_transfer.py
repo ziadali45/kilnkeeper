@@ -72,3 +72,16 @@ def test_import_results_rejects_bad_header(memory_store: Store, tmp_path: Path) 
     bad.write_text("key,outcome\nmanual:t1,sent\n")
     with pytest.raises(ValidationError):
         import_results(memory_store, bad, actor=ACTOR)
+
+
+def test_notifications_report_counts(memory_store: Store) -> None:
+    from kilnkeeper.reports.notifications import notifications_report
+
+    _queued(memory_store, subject="Hello")
+    report = notifications_report(memory_store)
+    assert report["report"] == "notifications"
+    counts = report["counts"]  # type: ignore[assignment]
+    assert counts == [{"kind": "manual", "status": "queued", "channel": "email", "messages": 1}]
+    assert report["queued_over_48h"] == 0
+    assert report["failed_attempts_at_least_3"] == 0
+    assert report["opt_outs"] == []
