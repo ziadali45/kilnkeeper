@@ -94,7 +94,7 @@ documented in the command reference; a healthy run is silent.
 - `backup create|verify|restore` — checksum-manifest snapshots via
   the SQLite online backup API, read-only verification, and restore
   with a verified pre-restore safety backup.
-- `report utilisation|revenue|pieces|kilns|members|procurement|open-orders|reorder|commissions|gift-cards|promos|exhibitions|shift-coverage|firing-queue`
+- `report utilisation|revenue|pieces|kilns|members|procurement|open-orders|reorder|commissions|gift-cards|promos|exhibitions|shift-coverage|firing-queue|notifications`
   — read-only reports over a half-open period: utilisation with
   no-show/buffer separation, charged beside collected revenue, piece
   aging with a stale-pickup list, kiln fill/outcomes/fees, member
