@@ -544,3 +544,117 @@ def test_cancel_dispositions_and_guards(memory_store: Store) -> None:
         memory_store, second.id, actor=ACTOR, reason="no", piece_disposition="discard"
     )
     assert get_piece(memory_store, thrown.id).state == "discarded"
+
+
+def test_payment_role_other_is_rejected(memory_store: Store) -> None:
+    client = _client(memory_store)
+    commission = create_commission(
+        memory_store, client, title="Vase", total_price_cents=10_000, actor=ACTOR
+    )
+    accept_commission(memory_store, commission.id, actor=ACTOR)
+    with pytest.raises(ValidationError, match="unknown payment role"):
+        pay_commission(memory_store, commission.id, amount_cents=100, actor=ACTOR, role="other")
+
+
+def test_create_update_guards(memory_store: Store) -> None:
+    from kilnkeeper.errors import NotFoundError
+
+    client = _client(memory_store)
+    with pytest.raises(ValidationError):
+        create_commission(
+            memory_store,
+            client,
+            title="Vase",
+            total_price_cents=100,
+            actor=ACTOR,
+            quantity=0,
+        )
+    with pytest.raises(NotFoundError):
+        create_commission(
+            memory_store,
+            client,
+            title="Vase",
+            total_price_cents=100,
+            actor=ACTOR,
+            maker_member_id=999,
+        )
+    commission = create_commission(
+        memory_store, client, title="Vase", total_price_cents=10_000, actor=ACTOR
+    )
+    with pytest.raises(NotFoundError):
+        update_commission(memory_store, commission.id, actor=ACTOR, maker_member_id=999)
+    with pytest.raises(ValidationError):
+        update_commission(memory_store, commission.id, actor=ACTOR, total_price_cents=0)
+    assert get_commission(memory_store, commission.id).total_price_cents == 10_000
+    accept_commission(memory_store, commission.id, actor=ACTOR)
+    with pytest.raises(ConflictError, match="frozen"):
+        update_commission(memory_store, commission.id, actor=ACTOR, title="New")
+    noted = update_commission(memory_store, commission.id, actor=ACTOR, notes="glaze: ash")
+    assert noted.notes == "glaze: ash"
+    assert noted.total_price_cents == 10_000
+
+
+def test_transition_guards(memory_store: Store) -> None:
+    client = _client(memory_store)
+    commission = create_commission(
+        memory_store, client, title="Vase", total_price_cents=10_000, actor=ACTOR
+    )
+    with pytest.raises(ConflictError):
+        start_commission(memory_store, commission.id, actor=ACTOR)
+    accept_commission(memory_store, commission.id, actor=ACTOR)
+    with pytest.raises(ConflictError, match="only quoted"):
+        accept_commission(memory_store, commission.id, actor=ACTOR)
+    with pytest.raises(ConflictError):
+        mark_ready(memory_store, commission.id, actor=ACTOR)
+    with pytest.raises(ValidationError):
+        mark_ready(memory_store, commission.id, actor=ACTOR, allow_short=True)
+    with pytest.raises(ValidationError):
+        deliver_commission(memory_store, commission.id, actor=ACTOR, allow_balance_due=True)
+    with pytest.raises(ConflictError):
+        deliver_commission(memory_store, commission.id, actor=ACTOR)
+    assert get_commission(memory_store, commission.id).status == "accepted"
+
+
+def test_milestone_sequence_and_zero_amount(memory_store: Store) -> None:
+    client = _client(memory_store)
+    commission = create_commission(
+        memory_store, client, title="Set", total_price_cents=10_000, actor=ACTOR
+    )
+    first = add_milestone(memory_store, commission.id, name="Thrown", actor=ACTOR)
+    second = add_milestone(
+        memory_store, commission.id, name="Glazed", actor=ACTOR, amount_cents=1_000
+    )
+    accept_commission(memory_store, commission.id, actor=ACTOR)
+    pay_commission(memory_store, commission.id, amount_cents=5_000, actor=ACTOR)
+    start_commission(memory_store, commission.id, actor=ACTOR)
+    with pytest.raises(ConflictError):
+        complete_milestone(memory_store, commission.id, second.id, actor=ACTOR)
+    done = complete_milestone(memory_store, commission.id, first.id, actor=ACTOR)
+    assert done.status == "done"
+    assert done.charge_id is None
+    assert member_balance_cents(memory_store, client) == 0
+    with pytest.raises(ConflictError):
+        waive_milestone(memory_store, commission.id, first.id, actor=ACTOR)
+
+
+def test_money_guards_and_installment(memory_store: Store) -> None:
+    client = _client(memory_store)
+    commission = create_commission(
+        memory_store, client, title="Vase", total_price_cents=10_000, actor=ACTOR
+    )
+    with pytest.raises(ConflictError):
+        pay_commission(memory_store, commission.id, amount_cents=100, actor=ACTOR)
+    accept_commission(memory_store, commission.id, actor=ACTOR)
+    with pytest.raises(ValidationError):
+        pay_commission(memory_store, commission.id, amount_cents=0, actor=ACTOR)
+    with pytest.raises(ValidationError):
+        pay_commission(memory_store, commission.id, amount_cents=100, actor=ACTOR, request_id=" ")
+    pay_commission(memory_store, commission.id, amount_cents=5_000, actor=ACTOR)
+    pay_commission(memory_store, commission.id, amount_cents=1_000, actor=ACTOR)
+    money = commission_money(memory_store, commission.id)
+    assert money.deposit_paid_cents == 5_000
+    assert money.paid_cents == 6_000
+    with pytest.raises(ValidationError):
+        pay_refund(memory_store, commission.id, actor=ACTOR, method="cheque")
+    with pytest.raises(ConflictError):
+        pay_refund(memory_store, commission.id, actor=ACTOR)

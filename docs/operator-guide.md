@@ -185,6 +185,29 @@ kilnkeeper staff add --name "Tess" --role technician \
 kilnkeeper report shift-coverage --days 7
 ```
 
+## Firing queue and notifications
+
+Pieces waiting for a kiln join the firing queue (`queue enqueue`)
+without leaving their input state. Order is priority first (rush,
+normal, low), then waiting time, with a 14-day aging bump so nothing
+waits forever. `queue suggest --program N` packs the queue greedily
+into one load, skipping pieces that do not fit and saying why; it
+never creates or fills a load — run the printed commands yourself.
+Rush fees snapshot per entry and are charged at unload; membership
+allowance never covers rush.
+
+Notifications are an outbox, not a sender. `notify generate` queues
+templated messages (booking reminders, piece-ready, waitlist offers,
+membership expiry, aged balances) idempotently — running it twice
+queues nothing twice. `notify export` writes a `0600` CSV or JSON
+file for the studio's own mail tool; treat that file as personal
+data, because it carries recipients and bodies. After sending,
+`notify import-results` records provider outcomes, and re-importing
+the same file is safe. Members can opt out per kind or channel
+(`notify prefs set`); opted-out members are skipped and counted,
+never silently queued. `report notifications` and `doctor` flag
+stale queued or exported messages.
+
 ## Weekly rhythm
 
 ```sh

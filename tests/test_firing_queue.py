@@ -164,7 +164,12 @@ def test_queue_hooks_assign_requeue_fulfil_and_rush_money(memory_store: Store) -
 
     member_id = _member(memory_store)
     kiln = create_resource(
-        memory_store, kind="kiln", name="Kiln 1", actor=ACTOR, capacity=10, max_temp_c=1300
+        memory_store,
+        kind="kiln",
+        name="Kiln 1",
+        actor=ACTOR,
+        capacity=10,
+        max_temp_c=1300,
     )
     program = create_program(
         memory_store,
@@ -215,3 +220,58 @@ def test_queue_hooks_assign_requeue_fulfil_and_rush_money(memory_store: Store) -
     unload_load(memory_store, load2.id, actor=ACTOR, outcomes={piece_id: "cracked"})
     assert get_entry(memory_store, entry.id).status == "fulfilled"
     assert member_balance_cents(memory_store, member_id) == 1000
+
+
+def test_doctor_warns_on_stale_queue_entry(memory_store: Store) -> None:
+    from kilnkeeper.doctor import run_doctor
+
+    member_id = _member(memory_store)
+    piece_id = _piece(memory_store, member_id)
+    enqueue_piece(
+        memory_store,
+        piece_id,
+        kind="bisque",
+        actor=ACTOR,
+        now=NOW - timedelta(days=40),
+    )
+    checks = {
+        check["name"]: check
+        for check in run_doctor(memory_store, now=NOW)["checks"]  # type: ignore[union-attr]
+    }
+    assert checks["firing_queue_integrity"]["status"] == "ok"
+    assert checks["firing_queue_stale"]["status"] == "warn"
+    assert checks["notifications_stale"]["status"] == "ok"
+
+
+def test_firing_queue_report(memory_store: Store) -> None:
+    from kilnkeeper.reports.firing_queue import firing_queue_report
+
+    member_id = _member(memory_store)
+    create_resource(
+        memory_store, kind="kiln", name="Kiln 1", actor=ACTOR, capacity=10, max_temp_c=1300
+    )
+    old = _piece(memory_store, member_id, units=3)
+    enqueue_piece(
+        memory_store,
+        old,
+        kind="bisque",
+        actor=ACTOR,
+        priority="rush",
+        rush_fee_cents=500,
+        now=NOW - timedelta(days=20),
+    )
+    fresh = _piece(memory_store, member_id, units=2)
+    enqueue_piece(memory_store, fresh, kind="bisque", actor=ACTOR, now=NOW)
+    report = firing_queue_report(memory_store, now=NOW)
+    assert report["waiting_entries"] == 2
+    assert report["waiting_units"] == 5
+    assert report["rush_entries"] == 1
+    assert report["pending_rush_fee_cents"] == 500
+    assert report["in_service_kiln_capacity"] == 10
+    oldest = report["oldest_waiting"]  # type: ignore[assignment]
+    assert oldest[0]["wait_days"] == 20 and oldest[0]["stale"] is True
+    assert oldest[1]["stale"] is False
+    with pytest.raises(ValidationError):
+        firing_queue_report(memory_store, stale_days=-1)
+    with pytest.raises(ValidationError):
+        firing_queue_report(memory_store, limit=0)

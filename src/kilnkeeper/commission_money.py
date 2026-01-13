@@ -98,7 +98,7 @@ def pay_commission(
     actor = require_actor(actor)
     if amount_cents <= 0:
         raise ValidationError("a payment must be greater than zero")
-    if role is not None and role not in ("deposit", "installment", "final", "other"):
+    if role is not None and role not in ("deposit", "installment", "final"):
         raise ValidationError(f"unknown payment role: {role!r}")
     request = request_id.strip() if request_id is not None else None
     if request_id is not None and not request:

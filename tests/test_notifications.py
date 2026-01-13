@@ -188,3 +188,40 @@ def test_delivery_lifecycle_and_replay(memory_store: Store) -> None:
     assert len(deliveries(memory_store, message.id)) == 2
     with pytest.raises(StateTransitionError, match="cannot be cancelled"):
         cancel_message(memory_store, message.id, actor=ACTOR)
+
+
+def test_cancel_and_requeue_guards(memory_store: Store) -> None:
+    member_id = _member(memory_store)
+    message = enqueue_message(
+        memory_store,
+        member_id=member_id,
+        kind="manual",
+        actor=ACTOR,
+        subject="Hi",
+        body="Hello {member_name}",
+        dedupe_key="manual:cancel",
+    )
+    with pytest.raises(StateTransitionError):
+        requeue_message(memory_store, message.id, actor=ACTOR)
+    cancelled = cancel_message(memory_store, message.id, actor=ACTOR, reason="sent by hand")
+    assert cancelled.status == "cancelled"
+    with pytest.raises(StateTransitionError):
+        cancel_message(memory_store, message.id, actor=ACTOR)
+    with pytest.raises(StateTransitionError):
+        mark_delivery(memory_store, message.id, outcome="sent", actor=ACTOR)
+    other = enqueue_message(
+        memory_store,
+        member_id=member_id,
+        kind="manual",
+        actor=ACTOR,
+        subject="Hi",
+        body="Hello {member_name}",
+        dedupe_key="manual:fail",
+    )
+    with pytest.raises(ValidationError, match="needs the error"):
+        mark_delivery(memory_store, other.id, outcome="failed", actor=ACTOR)
+    failed = mark_delivery(
+        memory_store, other.id, outcome="failed", actor=ACTOR, error="mailbox full"
+    )
+    assert failed.status == "failed" and failed.attempt_count == 1
+    assert requeue_message(memory_store, other.id, actor=ACTOR).status == "queued"

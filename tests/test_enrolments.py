@@ -293,3 +293,106 @@ def test_session_refund_retry_at_cap_is_idempotent(memory_store: Store) -> None:
             actor=ACTOR,
             session_id=session_id,
         )
+
+
+def test_enrol_refused_when_all_sessions_cancelled(memory_store: Store) -> None:
+    from kilnkeeper.class_sessions import cancel_session
+    from kilnkeeper.offerings import list_sessions
+
+    oid = offering_id(memory_store)
+    for session in list_sessions(memory_store, oid):
+        cancel_session(memory_store, session.id, actor=ACTOR, reason="kiln down")
+    ada = member(memory_store, "Ada")
+    with pytest.raises(ConflictError, match="no scheduled sessions remain"):
+        enrol(memory_store, offering_id=oid, member_id=ada, actor=ACTOR, now=NOW)
+    assert member_balance_cents(memory_store, ada) == 0
+
+
+def test_enrol_gift_card_tender_pays_fee(memory_store: Store) -> None:
+    from kilnkeeper.gift_cards import card_balance
+    from kilnkeeper.gift_issue import issue_gift_card
+
+    oid = offering_id(memory_store)
+    ada = member(memory_store, "Ada")
+    issued = issue_gift_card(memory_store, amount_cents=20000, actor=ACTOR, now=NOW)
+    assert issued.code is not None
+    enrolled = enrol(
+        memory_store,
+        offering_id=oid,
+        member_id=ada,
+        actor=ACTOR,
+        now=NOW,
+        gift_card=issued.code,
+    )
+    assert enrolled.fee_charged_cents == 12000
+    assert member_balance_cents(memory_store, ada) == 0
+    assert card_balance(memory_store, issued.card.id) == 8000
+
+
+def test_enrol_gift_card_refusals_roll_back(memory_store: Store) -> None:
+    from kilnkeeper.errors import ValidationError
+    from kilnkeeper.gift_cards import card_balance
+    from kilnkeeper.gift_issue import issue_gift_card
+
+    issued = issue_gift_card(memory_store, amount_cents=20000, actor=ACTOR, now=NOW)
+    assert issued.code is not None
+    free = offering_id(memory_store, fee_cents=0)
+    ada = member(memory_store, "Ada")
+    with pytest.raises(ValidationError, match="free enrolment"):
+        enrol(
+            memory_store,
+            offering_id=free,
+            member_id=ada,
+            actor=ACTOR,
+            now=NOW,
+            gift_card=issued.code,
+        )
+    assert list_enrolments(memory_store, offering_id=free) == []
+    assert card_balance(memory_store, issued.card.id) == 20000
+
+
+def test_enrol_waitlist_gift_card_refused(memory_store: Store) -> None:
+    from kilnkeeper.errors import ValidationError
+    from kilnkeeper.gift_cards import card_balance
+    from kilnkeeper.gift_issue import issue_gift_card
+
+    issued = issue_gift_card(memory_store, amount_cents=20000, actor=ACTOR, now=NOW)
+    assert issued.code is not None
+    paid = offering_id(memory_store, capacity=1)
+    bob, cid = member(memory_store, "Bob"), member(memory_store, "Cid")
+    enrol(memory_store, offering_id=paid, member_id=bob, actor=ACTOR, now=NOW)
+    with pytest.raises(ValidationError, match="seat is confirmed"):
+        enrol(
+            memory_store,
+            offering_id=paid,
+            member_id=cid,
+            actor=ACTOR,
+            now=NOW,
+            waitlist=True,
+            gift_card=issued.code,
+        )
+    assert [e.member_id for e in list_enrolments(memory_store, offering_id=paid)] == [bob]
+    assert card_balance(memory_store, issued.card.id) == 20000
+
+
+def test_withdraw_free_course_promotes_without_charges(memory_store: Store) -> None:
+    from kilnkeeper.enrolments import withdraw
+
+    oid = offering_id(memory_store, capacity=1, fee_cents=0)
+    ada, bob = member(memory_store, "Ada"), member(memory_store, "Bob")
+    first = enrol(memory_store, offering_id=oid, member_id=ada, actor=ACTOR, now=NOW)
+    waiting = enrol(
+        memory_store,
+        offering_id=oid,
+        member_id=bob,
+        actor=ACTOR,
+        now=NOW,
+        waitlist=True,
+    )
+    assert waiting.status == "waitlisted"
+    withdraw(memory_store, first.id, actor=ACTOR, now=NOW)
+    entries = {e.member_id: e for e in list_enrolments(memory_store, offering_id=oid)}
+    assert entries[bob].status == "enrolled"
+    assert entries[bob].fee_charged_cents == 0
+    assert member_balance_cents(memory_store, ada) == 0
+    assert member_balance_cents(memory_store, bob) == 0

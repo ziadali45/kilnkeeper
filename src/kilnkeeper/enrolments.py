@@ -119,8 +119,10 @@ def enrol(
         if member.status == "left":
             raise ConflictError(f"member {member_id} has left the studio")
         sessions = list_sessions(store, offering_id)
-        if sessions and all(session.window.end <= moment for session in sessions):
-            raise ConflictError("offering has already finished")
+        if sessions and not any(
+            session.status == "scheduled" and session.window.end > moment for session in sessions
+        ):
+            raise ConflictError("no scheduled sessions remain in this offering")
         existing = store.one(
             "SELECT id, status FROM enrolments WHERE offering_id = ? AND member_id = ?"
             " AND status != 'withdrawn'",

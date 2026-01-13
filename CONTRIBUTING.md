@@ -44,7 +44,11 @@ See `docs/architecture.md` for the layering. The short version:
   function, render, set the exit status. No business rules here.
 - Domain modules (`members`, `bookings`, `pieces`, `loads`, `billing`,
   `memberships`, `materials`, `glazes`, `batches`, `glazing`, …) own
-  every rule and take the store explicitly.
+  every rule and take the store explicitly. Large domains split at
+  real seams — record/read models (`*_model.py`), lifecycle halves,
+  money and reporting — with the original module re-exporting the
+  public names, so imports stay stable while each file stays small
+  enough to review whole.
 - `store.py` / `schema.py` — SQLite connection, transactions, audit
   writes, append-only migrations. Never edit a shipped migration; add
   the next one.

@@ -198,3 +198,12 @@ recovery — fix the request, not the database.
   long-standing positive balances via `billing balance`.
 - After any restore or upgrade: confirm `--version`, schema version
   via `init`, and one known balance.
+- Notifications: `notify generate` is safe to run on a schedule — it
+  is idempotent and cancels queued messages whose reason has gone
+  (a booking cancelled, a piece collected). Exported files carry
+  recipients and bodies: keep them `0600`, send promptly, and delete
+  the export once outcomes are imported. If `doctor` warns about
+  exported-but-unmarked messages, the mail tool's results were never
+  imported; importing the same results file twice is safe. A message
+  that fails five times needs `--force` to requeue — check the
+  recipient address first rather than forcing blindly.
