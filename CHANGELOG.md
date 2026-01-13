@@ -6,6 +6,20 @@ source of truth and packaging reads it from there.
 
 ## Unreleased
 
+## 0.27.0 — 2026-12-27
+
+- Coverage-audit fixes: enrolment refused when no scheduled sessions
+  remain (a makeup added later would have been free), underivable
+  commission payment role `other` rejected, gift-card tender and
+  milestone-sequence behaviour pinned by tests.
+- Module splits at real seams (supplier quotes, enrolment/commission/
+  glaze/material/batch/exhibition/gift/piece/billing/queue/notify
+  records, membership freezes and coverage, waitlist promotion,
+  booking cancellation, load lifecycle, shop payouts and sale lines,
+  purchase-order totals, supplier CLI commands, notification
+  preferences) with public names re-exported from the original
+  modules. No behaviour change.
+
 ## 0.26.0 — 2026-12-27
 
 - Notifications outbox: templated messages (in-code defaults, strict
