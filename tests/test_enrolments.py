@@ -396,3 +396,39 @@ def test_withdraw_free_course_promotes_without_charges(memory_store: Store) -> N
     assert entries[bob].fee_charged_cents == 0
     assert member_balance_cents(memory_store, ada) == 0
     assert member_balance_cents(memory_store, bob) == 0
+
+
+def test_enrol_class_vs_class_clash(memory_store: Store) -> None:
+    from kilnkeeper.instructors import create_instructor
+    from kilnkeeper.offerings import schedule_offering
+    from kilnkeeper.resources import create_resource
+    from test_offerings import windows
+
+    first = offering_id(memory_store)
+    from kilnkeeper.offerings import get_offering
+
+    course_id = get_offering(memory_store, first).course_id
+    ada = member(memory_store, "Ada")
+    enrol(memory_store, offering_id=first, member_id=ada, actor=ACTOR, now=NOW)
+    instructor = create_instructor(
+        memory_store,
+        name="Grace",
+        email="grace@example.org",
+        actor=ACTOR,
+        hourly_pay_cents=4500,
+    )
+    room = create_resource(memory_store, kind="room", name="Annex", actor=ACTOR, capacity=1)
+    second = schedule_offering(
+        memory_store,
+        course_id=course_id,
+        instructor_id=instructor.id,
+        room_resource_id=room.id,
+        windows=windows(),
+        actor=ACTOR,
+        wheel_count=0,
+        now=NOW,
+    )
+    with pytest.raises(ConflictError, match="overlapping"):
+        enrol(memory_store, offering_id=second.id, member_id=ada, actor=ACTOR, now=NOW)
+    assert list_enrolments(memory_store, offering_id=second.id) == []
+    assert member_balance_cents(memory_store, ada) == 12000
