@@ -171,6 +171,7 @@ and load windows are ISO-8601 datetimes with a timezone, for example
 - [Contributing](CONTRIBUTING.md) — setup, the quality gate, and
   commit/release conventions.
 - [Security](SECURITY.md) — the local threat model.
+- [FAQ](docs/faq.md) — sending, queue order, balances and retries.
 
 ## Development
 
