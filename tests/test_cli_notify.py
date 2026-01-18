@@ -83,3 +83,49 @@ def test_notify_cli_flow(cli_db: str, capsys: pytest.CaptureFixture[str], tmp_pa
     capsys.readouterr()
     assert run_cli(cli_db, "--json", "notify", "prefs", "show", "1") == 0
     assert json.loads(capsys.readouterr().out)[0]["opted_out"] is True
+
+
+def test_notify_template_cli(cli_db: str, capsys: pytest.CaptureFixture[str]) -> None:
+    assert run_cli(cli_db, "--json", "notify", "template", "list") == 0
+    templates = json.loads(capsys.readouterr().out)
+    assert {item["kind"] for item in templates} >= {"piece_ready", "manual"}
+    assert (
+        run_cli(
+            cli_db,
+            "notify",
+            "template",
+            "set",
+            "piece_ready",
+            "--subject",
+            "Ready!",
+            "--body",
+            "Hi {member_name}, collect {piece_title}.",
+            "--actor",
+            "desk",
+        )
+        == 0
+    )
+    capsys.readouterr()
+    assert run_cli(cli_db, "--json", "notify", "template", "show", "piece_ready") == 0
+    shown = _json(capsys)
+    assert shown["subject"] == "Ready!"
+    assert shown["is_default"] is False
+    assert (
+        run_cli(
+            cli_db,
+            "notify",
+            "template",
+            "set",
+            "piece_ready",
+            "--body",
+            "Hi {member_name}, {unknown_variable}",
+            "--actor",
+            "desk",
+        )
+        == 2
+    )
+    capsys.readouterr()
+    assert run_cli(cli_db, "notify", "template", "reset", "piece_ready", "--actor", "desk") == 0
+    capsys.readouterr()
+    assert run_cli(cli_db, "--json", "notify", "template", "show", "piece_ready") == 0
+    assert _json(capsys)["is_default"] is True
