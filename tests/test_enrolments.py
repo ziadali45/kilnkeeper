@@ -432,3 +432,31 @@ def test_enrol_class_vs_class_clash(memory_store: Store) -> None:
         enrol(memory_store, offering_id=second.id, member_id=ada, actor=ACTOR, now=NOW)
     assert list_enrolments(memory_store, offering_id=second.id) == []
     assert member_balance_cents(memory_store, ada) == 12000
+
+
+def test_withdraw_waitlisted_keeps_queue(memory_store: Store) -> None:
+    from kilnkeeper.enrolments import withdraw
+
+    oid = offering_id(memory_store, capacity=1)
+    ada, bob, cid = (member(memory_store, name) for name in ("Ada", "Bob", "Cid"))
+    enrol(memory_store, offering_id=oid, member_id=ada, actor=ACTOR, now=NOW)
+    waiting_bob = enrol(
+        memory_store,
+        offering_id=oid,
+        member_id=bob,
+        actor=ACTOR,
+        now=NOW,
+        waitlist=True,
+    )
+    enrol(
+        memory_store,
+        offering_id=oid,
+        member_id=cid,
+        actor=ACTOR,
+        now=NOW,
+        waitlist=True,
+    )
+    withdraw(memory_store, waiting_bob.id, actor=ACTOR, now=NOW)
+    entries = {e.member_id: e.status for e in list_enrolments(memory_store, offering_id=oid)}
+    assert entries == {ada: "enrolled", bob: "withdrawn", cid: "waitlisted"}
+    assert member_balance_cents(memory_store, bob) == 0
