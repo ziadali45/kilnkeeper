@@ -181,3 +181,22 @@ def test_generate_dry_run_writes_nothing(memory_store: Store) -> None:
     real = generate_notifications(memory_store, actor=ACTOR, now=NOW)
     assert real.created == 1
     assert len(list_messages(memory_store)) == 1
+
+
+def test_left_member_skipped_by_generators(memory_store: Store) -> None:
+    from kilnkeeper.members import set_member_status
+
+    member_id = _member(memory_store)
+    create_piece(
+        memory_store,
+        member_id=member_id,
+        title="Mug",
+        clay_body="stoneware",
+        weight_grams=300,
+        actor=ACTOR,
+        initial_state="ready",
+    )
+    set_member_status(memory_store, member_id, "left", actor=ACTOR)
+    report = generate_notifications(memory_store, actor=ACTOR, now=NOW)
+    assert report.created == 0
+    assert list_messages(memory_store) == []
