@@ -225,3 +225,47 @@ def test_cancel_and_requeue_guards(memory_store: Store) -> None:
     )
     assert failed.status == "failed" and failed.attempt_count == 1
     assert requeue_message(memory_store, other.id, actor=ACTOR).status == "queued"
+
+
+def test_sms_needs_template_and_phone(memory_store: Store) -> None:
+    from kilnkeeper.notifications import set_template
+
+    member_id = _member(memory_store)
+    with pytest.raises(ValidationError, match="no sms template"):
+        enqueue_message(
+            memory_store,
+            member_id=member_id,
+            kind="piece_ready",
+            channel="sms",
+            actor=ACTOR,
+            dedupe_key="sms:1",
+            variables={
+                "piece_title": "Mug",
+                "piece_id": 1,
+                "ready_since": "2027-05-01T09:00:00Z",
+            },
+        )
+    set_template(
+        memory_store,
+        "piece_ready",
+        channel="sms",
+        subject="",
+        body="Hi {member_name}, {piece_title} is ready.",
+        actor=ACTOR,
+    )
+    message = enqueue_message(
+        memory_store,
+        member_id=member_id,
+        kind="piece_ready",
+        channel="sms",
+        actor=ACTOR,
+        dedupe_key="sms:1",
+        variables={
+            "piece_title": "Mug",
+            "piece_id": 1,
+            "ready_since": "2027-05-01T09:00:00Z",
+        },
+    )
+    assert message.channel == "sms"
+    assert message.recipient == "+201000000000"
+    assert "Mug is ready" in message.body
