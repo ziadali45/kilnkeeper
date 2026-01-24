@@ -129,3 +129,76 @@ def test_notify_template_cli(cli_db: str, capsys: pytest.CaptureFixture[str]) ->
     capsys.readouterr()
     assert run_cli(cli_db, "--json", "notify", "template", "show", "piece_ready") == 0
     assert _json(capsys)["is_default"] is True
+
+
+def test_notify_mark_and_requeue_cli(cli_db: str, capsys: pytest.CaptureFixture[str]) -> None:
+    assert (
+        run_cli(
+            cli_db,
+            "member",
+            "add",
+            "--name",
+            "Ada",
+            "--email",
+            "ada@example.org",
+            "--actor",
+            "desk",
+        )
+        == 0
+    )
+    capsys.readouterr()
+    assert (
+        run_cli(
+            cli_db,
+            "--json",
+            "notify",
+            "enqueue",
+            "1",
+            "--subject",
+            "Hi",
+            "--body",
+            "Hello {member_name}",
+            "--request-id",
+            "manual:cli",
+            "--actor",
+            "desk",
+        )
+        == 0
+    )
+    capsys.readouterr()
+    assert (
+        run_cli(
+            cli_db,
+            "--json",
+            "notify",
+            "mark-failed",
+            "1",
+            "--error",
+            "mailbox full",
+            "--actor",
+            "desk",
+        )
+        == 0
+    )
+    assert _json(capsys)["status"] == "failed"
+    assert run_cli(cli_db, "--json", "notify", "requeue", "1", "--actor", "desk") == 0
+    assert _json(capsys)["status"] == "queued"
+    assert (
+        run_cli(
+            cli_db,
+            "--json",
+            "notify",
+            "mark-sent",
+            "1",
+            "--provider",
+            "studio-mailer",
+            "--provider-ref",
+            "ref-9",
+            "--actor",
+            "desk",
+        )
+        == 0
+    )
+    assert _json(capsys)["status"] == "sent"
+    assert run_cli(cli_db, "notify", "cancel", "1", "--actor", "desk") == 1
+    capsys.readouterr()
