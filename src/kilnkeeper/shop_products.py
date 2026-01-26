@@ -9,9 +9,6 @@ average value flows out on sale.
 
 from __future__ import annotations
 
-import sqlite3
-from dataclasses import dataclass
-
 from kilnkeeper.errors import (
     ConflictError,
     InsufficientStockError,
@@ -19,64 +16,15 @@ from kilnkeeper.errors import (
     require_actor,
 )
 from kilnkeeper.materials import consume_material, get_material, stock_balance_mg
-from kilnkeeper.money import format_cents
-from kilnkeeper.query import ClauseBuilder, get_or_404, page_clause
+from kilnkeeper.query import ClauseBuilder, page_clause
+from kilnkeeper.shop_product_model import STATUSES as STATUSES  # re-export
+from kilnkeeper.shop_product_model import ShopProduct as ShopProduct  # re-export
+from kilnkeeper.shop_product_model import _from_row
+from kilnkeeper.shop_product_model import find_product_by_sku as find_product_by_sku  # re-export
+from kilnkeeper.shop_product_model import get_product as get_product  # re-export
 from kilnkeeper.stock_adjustments import return_stock
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import format_instant, now_utc
-
-STATUSES = ("active", "retired")
-
-
-@dataclass(frozen=True)
-class ShopProduct:
-    id: int
-    sku: str
-    name: str
-    description: str
-    price_cents: int
-    material_id: int | None
-    material_mg_per_unit: int | None
-    status: str
-
-    @property
-    def is_material_linked(self) -> bool:
-        return self.material_id is not None
-
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "id": self.id,
-            "sku": self.sku,
-            "name": self.name,
-            "description": self.description,
-            "price_cents": self.price_cents,
-            "price": format_cents(self.price_cents),
-            "material_id": self.material_id,
-            "material_mg_per_unit": self.material_mg_per_unit,
-            "status": self.status,
-        }
-
-
-def _from_row(row: sqlite3.Row) -> ShopProduct:
-    return ShopProduct(
-        id=int(row["id"]),
-        sku=str(row["sku"]),
-        name=str(row["name"]),
-        description=str(row["description"]),
-        price_cents=int(row["price_cents"]),
-        material_id=row["material_id"],
-        material_mg_per_unit=row["material_mg_per_unit"],
-        status=str(row["status"]),
-    )
-
-
-def get_product(store: Store, product_id: int) -> ShopProduct:
-    return _from_row(get_or_404(store, "shop product", product_id))
-
-
-def find_product_by_sku(store: Store, sku: str) -> ShopProduct | None:
-    row = store.one("SELECT * FROM shop_products WHERE sku = ?", (sku.strip(),))
-    return None if row is None else _from_row(row)
 
 
 def create_product(

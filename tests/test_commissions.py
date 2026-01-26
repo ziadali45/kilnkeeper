@@ -658,3 +658,18 @@ def test_money_guards_and_installment(memory_store: Store) -> None:
         pay_refund(memory_store, commission.id, actor=ACTOR, method="cheque")
     with pytest.raises(ConflictError):
         pay_refund(memory_store, commission.id, actor=ACTOR)
+
+
+def test_cancelled_commission_is_terminal(memory_store: Store) -> None:
+    client = _client(memory_store)
+    commission = create_commission(
+        memory_store, client, title="Vase", total_price_cents=10_000, actor=ACTOR
+    )
+    cancel_commission(memory_store, commission.id, actor=ACTOR, reason="changed mind")
+    with pytest.raises(ConflictError):
+        add_milestone(memory_store, commission.id, name="Late", actor=ACTOR)
+    with pytest.raises(ConflictError):
+        cancel_commission(memory_store, commission.id, actor=ACTOR, reason="again")
+    with pytest.raises(ConflictError, match="cannot be edited"):
+        update_commission(memory_store, commission.id, actor=ACTOR, notes="late")
+    assert get_commission(memory_store, commission.id).status == "cancelled"

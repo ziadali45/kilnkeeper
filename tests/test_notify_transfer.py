@@ -85,3 +85,33 @@ def test_notifications_report_counts(memory_store: Store) -> None:
     assert report["queued_over_48h"] == 0
     assert report["failed_attempts_at_least_3"] == 0
     assert report["opt_outs"] == []
+
+
+def test_export_respects_schedule_and_json(memory_store: Store, tmp_path: Path) -> None:
+    import json as json_module
+    from datetime import UTC, datetime, timedelta
+
+    member = create_member(memory_store, name="Bob", email="bob@example.org", actor=ACTOR)
+    enqueue_message(
+        memory_store,
+        member_id=member.id,
+        kind="manual",
+        actor=ACTOR,
+        subject="Later",
+        body="Hello {member_name}",
+        dedupe_key="manual:later",
+        scheduled_for=datetime.now(UTC) + timedelta(days=1),
+    )
+    out = tmp_path / "out.json"
+    summary = export_messages(memory_store, out, actor=ACTOR)
+    assert summary["exported"] == 0
+    payload = json_module.loads(out.read_text())
+    assert payload["messages"] == []
+    assert payload["batch_id"].startswith("batch:")
+    later = export_messages(
+        memory_store,
+        tmp_path / "out2.json",
+        actor=ACTOR,
+        now=datetime.now(UTC) + timedelta(days=2),
+    )
+    assert later["exported"] == 1

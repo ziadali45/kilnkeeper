@@ -6,6 +6,14 @@ source of truth and packaging reads it from there.
 
 ## Unreleased
 
+## 0.28.0 — 2026-12-27
+
+- FAQ document; deeper tests for notification generators (dry run,
+  left members, SMS template requirement), CLI template/mark/requeue
+  flows, scheduled export gating, class-vs-class enrolment clash and
+  cancelled-commission terminality. Shop product record split into
+  `shop_product_model`.
+
 ## 0.27.0 — 2026-12-27
 
 - Coverage-audit fixes: enrolment refused when no scheduled sessions
