@@ -200,3 +200,14 @@ def test_left_member_skipped_by_generators(memory_store: Store) -> None:
     report = generate_notifications(memory_store, actor=ACTOR, now=NOW)
     assert report.created == 0
     assert list_messages(memory_store) == []
+
+
+def test_generate_unknown_kind_refused(memory_store: Store) -> None:
+    import pytest
+
+    from kilnkeeper.errors import ValidationError
+
+    with pytest.raises(ValidationError):
+        generate_notifications(memory_store, actor=ACTOR, kind="manual", now=NOW)
+    with pytest.raises(ValidationError):
+        generate_notifications(memory_store, actor=ACTOR, kind="bogus", now=NOW)

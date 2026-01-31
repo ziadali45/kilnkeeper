@@ -269,3 +269,52 @@ def test_sms_needs_template_and_phone(memory_store: Store) -> None:
     assert message.channel == "sms"
     assert message.recipient == "+201000000000"
     assert "Mug is ready" in message.body
+
+
+def test_manual_enqueue_left_member_allowed(memory_store: Store) -> None:
+    member_id = _member(memory_store)
+    set_member_status(memory_store, member_id, "left", actor=ACTOR)
+    message = enqueue_message(
+        memory_store,
+        member_id=member_id,
+        kind="manual",
+        actor=ACTOR,
+        subject="Final statement",
+        body="Hi {member_name}, your final statement.",
+        dedupe_key="manual:left",
+    )
+    assert message.status == "queued"
+    with pytest.raises(ConflictError):
+        enqueue_message(
+            memory_store,
+            member_id=member_id,
+            kind="piece_ready",
+            actor=ACTOR,
+            dedupe_key="ready:left",
+            variables={
+                "piece_title": "Mug",
+                "piece_id": 1,
+                "ready_since": "2027-05-01T09:00:00Z",
+            },
+        )
+
+
+def test_enqueue_unknown_kind_and_channel_refused(memory_store: Store) -> None:
+    member_id = _member(memory_store)
+    with pytest.raises(ValidationError):
+        enqueue_message(
+            memory_store,
+            member_id=member_id,
+            kind="bogus",
+            actor=ACTOR,
+            dedupe_key="bogus:1",
+        )
+    with pytest.raises(ValidationError):
+        enqueue_message(
+            memory_store,
+            member_id=member_id,
+            kind="manual",
+            channel="pigeon",
+            actor=ACTOR,
+            dedupe_key="bogus:2",
+        )
