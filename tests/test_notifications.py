@@ -297,3 +297,24 @@ def test_manual_enqueue_left_member_allowed(memory_store: Store) -> None:
                 "ready_since": "2027-05-01T09:00:00Z",
             },
         )
+
+
+def test_enqueue_unknown_kind_and_channel_refused(memory_store: Store) -> None:
+    member_id = _member(memory_store)
+    with pytest.raises(ValidationError):
+        enqueue_message(
+            memory_store,
+            member_id=member_id,
+            kind="bogus",
+            actor=ACTOR,
+            dedupe_key="bogus:1",
+        )
+    with pytest.raises(ValidationError):
+        enqueue_message(
+            memory_store,
+            member_id=member_id,
+            kind="manual",
+            channel="pigeon",
+            actor=ACTOR,
+            dedupe_key="bogus:2",
+        )
