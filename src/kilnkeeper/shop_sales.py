@@ -27,6 +27,7 @@ from kilnkeeper.money import apply_percent, split_cents
 from kilnkeeper.pricing import BasketLine, evaluate_promos, require_coded_applied
 from kilnkeeper.promo_applications import record_applications
 from kilnkeeper.promos import automatic_rules, find_rule_by_code
+from kilnkeeper.shop_sale_lines import _merge_product_items, _resolve_lines, _write_line
 from kilnkeeper.shop_sale_model import (
     STATUSES,
     Sale,
@@ -307,6 +308,3 @@ def create_sale(
             detail={"receipt_number": receipt, "total_cents": total},
         )
         return get_sale(store, sale_id)
-
-
-from kilnkeeper.shop_sale_lines import _merge_product_items, _resolve_lines, _write_line  # noqa: E402
