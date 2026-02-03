@@ -22,6 +22,6 @@ VOLUME ["/data"]
 # Doctor exits 2 on a fresh volume until `init` runs: truthfully
 # unhealthy, never auto-creating a database to go green.
 HEALTHCHECK --interval=60s --timeout=10s --retries=3 \
-    CMD ["kilnkeeper", "doctor"]
+    CMD ["kilnkeeper", "healthcheck"]
 ENTRYPOINT ["kilnkeeper"]
 CMD ["--help"]

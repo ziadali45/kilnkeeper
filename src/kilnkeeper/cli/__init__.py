@@ -136,7 +136,9 @@ def build_parser() -> tuple[argparse.ArgumentParser, HandlerMap]:
     parser.add_argument("--quiet", action="store_true", help="shorthand for --log-level ERROR")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("init", help="create the database if it does not exist")
-    doctor = sub.add_parser("doctor", help="report database health (read-only)")
+    doctor = sub.add_parser(
+        "doctor", aliases=["healthcheck"], help="report database health (read-only)"
+    )
     doctor.add_argument("--stale-days", type=int, default=30)
     stats = sub.add_parser("stats", help="studio metrics report (read-only)")
     stats.add_argument("--from", dest="from_date", help="window start date YYYY-MM-DD")
@@ -222,6 +224,8 @@ def _log_level_flag(args: argparse.Namespace) -> str | None:
 def main(argv: Sequence[str] | None = None) -> int:
     parser, handlers = build_parser()
     args = parser.parse_args(argv)
+    if args.command == "healthcheck":
+        args.command = "doctor"
     handler = handlers.get((args.command, _subcommand(args)))
     if handler is None:  # pragma: no cover - argparse restricts choices
         parser.error(f"unknown command: {args.command}")

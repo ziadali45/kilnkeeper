@@ -52,7 +52,8 @@ schema. Safe to run again; reports the schema version.
 
 ## `doctor`
 
-`kilnkeeper doctor [--stale-days N]` — read-only health report:
+`kilnkeeper doctor [--stale-days N]` (alias `healthcheck`, used by
+the container HEALTHCHECK) — read-only health report:
 integrity and foreign-key checks, schema version (pending migrations
 are a warning, a newer-than-code schema a failure), journal mode, file
 permissions and size, table counts, stale loads/bookings, stranded
