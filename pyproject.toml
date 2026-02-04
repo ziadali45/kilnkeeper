@@ -19,6 +19,9 @@ classifiers = [
     "Topic :: Office/Business :: Scheduling",
 ]
 
+[project.optional-dependencies]
+sentry = ["sentry-sdk>=2.0"]
+
 [project.scripts]
 kilnkeeper = "kilnkeeper.cli:main"
 

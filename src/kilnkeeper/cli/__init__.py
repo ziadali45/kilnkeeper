@@ -48,6 +48,7 @@ from kilnkeeper.cli import (
 from kilnkeeper.cli.common import HandlerMap
 from kilnkeeper.config import resolve_config
 from kilnkeeper.doctor import run_doctor
+from kilnkeeper.error_tracking import capture_unexpected, init_error_tracking
 from kilnkeeper.errors import EnvironmentError_, KilnkeeperError, ValidationError
 from kilnkeeper.metrics import prometheus_metrics
 from kilnkeeper.observability import configure_logging, log_event
@@ -245,6 +246,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             environ=os.environ,
         )
         configure_logging(config)
+        init_error_tracking()
         log_event(logging.DEBUG, "command.started", command=command, subcommand=subcommand)
         existed = Path(config.db_path).exists()
         # Backup verify/restore must not hold the target database open:
@@ -292,20 +294,29 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         emit_error(error.to_dict(), as_json=args.json)
         return error.exit_status
-    except (sqlite3.Error, OverflowError) as error:
-        # A locked/corrupt database or an unbindable integer is an
-        # environment failure (exit 2), never a traceback.
-        wrapped = EnvironmentError_(f"database error: {error}")
+    except Exception as error:  # unexpected: report, then re-raise honestly
+        if isinstance(error, (sqlite3.Error, OverflowError)):
+            wrapped = EnvironmentError_(f"database error: {error}")
+            log_event(
+                logging.INFO,
+                "command.failed",
+                command=command,
+                subcommand=subcommand,
+                error_code=wrapped.code,
+                exit_status=wrapped.exit_status,
+            )
+            emit_error(wrapped.to_dict(), as_json=args.json)
+            return wrapped.exit_status
+        capture_unexpected(error, command=command, subcommand=subcommand)
         log_event(
-            logging.INFO,
-            "command.failed",
+            logging.ERROR,
+            "command.crashed",
             command=command,
             subcommand=subcommand,
-            error_code=wrapped.code,
-            exit_status=wrapped.exit_status,
+            error_code=type(error).__name__,
+            exit_status=2,
         )
-        emit_error(wrapped.to_dict(), as_json=args.json)
-        return wrapped.exit_status
+        raise
     exit_status = 0
     if isinstance(payload, dict) and "_exit_status" in payload:
         exit_status = int(payload.pop("_exit_status"))
