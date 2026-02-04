@@ -71,6 +71,13 @@ points, `null` when the denominator is zero. There is deliberately no
 utilisation percentage — opening hours are not modelled — and no
 per-member figures.
 
+## `metrics`
+
+`kilnkeeper metrics --prometheus` — the stats numbers as Prometheus
+text exposition (gauges, closed-vocabulary labels only, no member
+data) for a studio that already scrapes Prometheus. It renders text
+and exits; it opens no socket and runs no server.
+
 ## `member`
 
 - `member add --name NAME --email EMAIL [--phone PHONE] --actor ACTOR` —

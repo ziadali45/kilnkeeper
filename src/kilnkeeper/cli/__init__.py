@@ -49,6 +49,7 @@ from kilnkeeper.cli.common import HandlerMap
 from kilnkeeper.config import resolve_config
 from kilnkeeper.doctor import run_doctor
 from kilnkeeper.errors import EnvironmentError_, KilnkeeperError, ValidationError
+from kilnkeeper.metrics import prometheus_metrics
 from kilnkeeper.observability import configure_logging, log_event
 from kilnkeeper.render import emit, emit_error
 from kilnkeeper.stats import run_stats
@@ -144,11 +145,14 @@ def build_parser() -> tuple[argparse.ArgumentParser, HandlerMap]:
     stats.add_argument("--from", dest="from_date", help="window start date YYYY-MM-DD")
     stats.add_argument("--to", dest="to_date", help="window end date YYYY-MM-DD (exclusive)")
     stats.add_argument("--as-of", help="ISO-8601 instant the window ends at")
+    metrics = sub.add_parser("metrics", help="prometheus metrics exposition (read-only)")
+    metrics.add_argument("--prometheus", action="store_true", help="emit Prometheus text format")
 
     handlers: HandlerMap = {
         ("init", None): _cmd_init,
         ("doctor", None): _cmd_doctor,
         ("stats", None): _cmd_stats,
+        ("metrics", None): _cmd_metrics,
     }
     for module in _COMMAND_MODULES:
         handlers.update(module.register(sub))
@@ -255,7 +259,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             else Store.open(
                 config.db_path,
                 create=args.command == "init",
-                migrate=args.command not in ("doctor", "stats", "report"),
+                migrate=args.command not in ("doctor", "stats", "metrics", "report"),
             )
         )
         try:
@@ -323,3 +327,10 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 if __name__ == "__main__":  # pragma: no cover
     sys.exit(main())
+
+
+def _cmd_metrics(store: Store, args: argparse.Namespace) -> object:
+    if not args.prometheus:
+        raise ValidationError("metrics needs --prometheus (the only exposition format)")
+    log_event(logging.DEBUG, "metrics.reported", format="prometheus")
+    return {"_stdout": prometheus_metrics(store)}
