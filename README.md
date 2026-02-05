@@ -9,8 +9,13 @@ member balances, and an audit trail for every mutation.
 
 It is a single-file-database tool: all state lives in one SQLite file the
 studio owns, created with owner-only permissions. There is no server, no
-account system, and no network access. Every command can emit JSON for
-scripting, and exit codes follow a strict contract:
+account system, and no network access by default. Observability is
+built in: structured logging (allowlisted fields, text or JSON) on
+every command including error paths, a `healthcheck`/`doctor` health
+command (wired as the container HEALTHCHECK), `stats` plus
+`metrics --prometheus` for metrics, and opt-in Sentry error tracking
+that stays offline unless `SENTRY_DSN` is set. Every command can emit
+JSON for scripting, and exit codes follow a strict contract:
 
 - `0` — the command answered successfully.
 - `1` — a negative or partial answer (for example, a booking conflict).

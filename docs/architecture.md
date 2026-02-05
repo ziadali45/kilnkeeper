@@ -164,9 +164,11 @@ dev toolchain (pytest, ruff, mypy, coverage, pip-audit) is pinned in
 
 ## Logging, health, metrics, error tracking
 
-Kilnkeeper has structured logging, a `doctor` health command and a
-`stats` metrics command, all local. It has no error-tracking
-integration, by decision (below).
+Kilnkeeper has all four observability signals, local by default:
+structured logging on every command, a `healthcheck`/`doctor`
+health command, `stats` and `metrics --prometheus` metrics, and
+opt-in Sentry error tracking that is offline unless a DSN is
+configured.
 
 - **Logging is an allowlist.** Stdout is the product; logs go to stderr
   or `--log-file`, in text or JSON (`--log-format`), at `--log-level`
@@ -179,26 +181,27 @@ integration, by decision (below).
   flag over environment (`KILNKEEPER_DB`, `KILNKEEPER_LOG_LEVEL`,
   `KILNKEEPER_LOG_FORMAT`, `KILNKEEPER_LOG_FILE`) over defaults;
   `.env` files are not read.
-- **Health is a command.** `doctor` opens the database read-only —
+- **Health is a command.** `doctor` (alias `healthcheck`, the
+  container HEALTHCHECK) opens the database read-only —
   no creation, chmod, migration, or audit rows — and reports integrity,
   schema, stale and stranded state, and balance sanity. It reports; it
   never repairs. Exit 0/1/2 maps directly onto container healthchecks.
 - **Metrics are a report.** `stats` computes one window of studio
+  figures, and `metrics --prometheus` renders the same numbers as
+  Prometheus text exposition (gauges, closed-vocabulary labels).
+  `stats` computes one window of studio
   figures with aggregate SQL; ratios are basis points, `null` on a zero
   denominator. No utilisation percentage: opening hours are not
   modelled, so a denominator would be fabricated.
 - **No HTTP health or metrics endpoint.** There is no server; bolting
   one on would add a network surface to a tool whose security model is
   "the file is the boundary".
-- **No error-tracking service.** This is a local, single-operator,
-  no-network tool holding member emails and balances; phoning home
-  contradicts the model, and an unused optional SDK would be set
-  dressing. The local record already exists: typed errors with stable
-  codes, structured logs an operator can attach to a bug report, the
-  audit trail, and `doctor` output as the support bundle. If a hosted
-  deployment ever becomes real, error tracking gets its own design
-  then, gated on an explicit DSN with PII scrubbing to the log
-  allowlist.
+- **Error tracking is opt-in.** `sentry-sdk` is an optional extra
+  (`pip install .[sentry]`); with no `SENTRY_DSN` in the environment
+  nothing is initialised and nothing leaves the machine. When a DSN
+  is set, only unexpected exceptions are reported — typed domain
+  errors are answers, not bugs — and events are scrubbed to the log
+  allowlist (command, subcommand, exception type) before sending.
 
 ## Testing shape
 

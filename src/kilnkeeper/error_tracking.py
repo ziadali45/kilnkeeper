@@ -16,6 +16,11 @@ from collections.abc import Mapping
 
 from kilnkeeper.errors import KilnkeeperError
 
+try:  # optional extra: pip install .[sentry]
+    import sentry_sdk  # type: ignore[import-not-found]
+except ImportError:  # pragma: no cover - depends on install extras
+    sentry_sdk = None
+
 DSN_ENV = "SENTRY_DSN"
 _initialized = False
 
@@ -45,9 +50,7 @@ def init_error_tracking(environ: Mapping[str, str] | None = None) -> bool:
     dsn = env.get(DSN_ENV, "").strip()
     if not dsn:
         return False
-    try:
-        import sentry_sdk  # type: ignore[import-not-found]
-    except ImportError:
+    if sentry_sdk is None:
         return False
     sentry_sdk.init(
         dsn=dsn,
@@ -63,9 +66,7 @@ def capture_unexpected(error: BaseException, *, command: str, subcommand: str) -
     """Report an unexpected exception; typed errors are never sent."""
     if isinstance(error, KilnkeeperError) or not _initialized:
         return False
-    try:
-        import sentry_sdk
-    except ImportError:
+    if sentry_sdk is None:
         return False
     with sentry_sdk.push_scope() as scope:
         scope.set_tag("command", command)
