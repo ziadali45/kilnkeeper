@@ -6,6 +6,15 @@ source of truth and packaging reads it from there.
 
 ## Unreleased
 
+## 0.29.0 — 2026-12-27
+
+- Observability surfaces: `healthcheck` alias for `doctor` (container
+  HEALTHCHECK), `metrics --prometheus` exposition of the stats
+  numbers, and opt-in Sentry error tracking (`pip install .[sentry]`,
+  offline unless `SENTRY_DSN` is set, typed errors never sent, events
+  scrubbed to the log allowlist). Unexpected exceptions now log
+  `command.crashed` before re-raising.
+
 ## 0.28.0 — 2026-12-27
 
 - FAQ document; deeper tests for notification generators (dry run,
