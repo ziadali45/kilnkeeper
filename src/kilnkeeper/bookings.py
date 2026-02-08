@@ -29,6 +29,9 @@ from datetime import datetime
 
 from kilnkeeper.allowance import consume_allowance
 from kilnkeeper.billing import create_charge
+from kilnkeeper.booking_cancel import LATE_CANCEL_WINDOW as LATE_CANCEL_WINDOW
+from kilnkeeper.booking_cancel import cancel_booking as cancel_booking
+from kilnkeeper.booking_cancel import complete_booking as complete_booking
 from kilnkeeper.booking_model import STATUSES as STATUSES  # re-export
 from kilnkeeper.booking_model import Booking as Booking  # re-export
 from kilnkeeper.booking_model import booking_from_row as _from_row
@@ -285,8 +288,3 @@ def create_booking(
                 },
             )
         return get_booking(store, booking_id)
-
-
-from kilnkeeper.booking_cancel import LATE_CANCEL_WINDOW as LATE_CANCEL_WINDOW  # noqa: E402
-from kilnkeeper.booking_cancel import cancel_booking as cancel_booking  # noqa: E402
-from kilnkeeper.booking_cancel import complete_booking as complete_booking  # noqa: E402

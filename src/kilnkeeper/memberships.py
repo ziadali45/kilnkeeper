@@ -20,6 +20,12 @@ from kilnkeeper.billing import create_charge
 from kilnkeeper.errors import ConflictError, ValidationError, require_actor
 from kilnkeeper.gift_redemption import redeem_to_member
 from kilnkeeper.members import get_member
+from kilnkeeper.membership_coverage import applicable_period as applicable_period
+from kilnkeeper.membership_coverage import coverage as coverage
+from kilnkeeper.membership_coverage import grace_period_at as grace_period_at
+from kilnkeeper.membership_coverage import list_periods as list_periods
+from kilnkeeper.membership_coverage import membership_status as membership_status
+from kilnkeeper.membership_coverage import period_at as period_at
 from kilnkeeper.membership_model import PERIOD_STATUSES as PERIOD_STATUSES  # re-export
 from kilnkeeper.membership_model import MembershipFreeze as MembershipFreeze  # re-export
 from kilnkeeper.membership_model import MembershipPeriod as MembershipPeriod  # re-export
@@ -201,11 +207,3 @@ def renew_period(
         actor=actor,
         starts_at=starts_at if starts_at is not None else previous.window.end,
     )
-
-
-from kilnkeeper.membership_coverage import applicable_period as applicable_period  # noqa: E402
-from kilnkeeper.membership_coverage import coverage as coverage  # noqa: E402
-from kilnkeeper.membership_coverage import grace_period_at as grace_period_at  # noqa: E402
-from kilnkeeper.membership_coverage import list_periods as list_periods  # noqa: E402
-from kilnkeeper.membership_coverage import membership_status as membership_status  # noqa: E402
-from kilnkeeper.membership_coverage import period_at as period_at  # noqa: E402

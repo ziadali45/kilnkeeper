@@ -25,6 +25,10 @@ from kilnkeeper.errors import (
     require_actor,
 )
 from kilnkeeper.kiln_maintenance import check_kiln_usable
+from kilnkeeper.load_lifecycle import cancel_load as cancel_load
+from kilnkeeper.load_lifecycle import cool_load as cool_load
+from kilnkeeper.load_lifecycle import start_load as start_load
+from kilnkeeper.load_lifecycle import unload_load as unload_load
 from kilnkeeper.load_model import OUTCOMES as OUTCOMES  # re-export
 from kilnkeeper.load_model import STATES as STATES  # re-export
 from kilnkeeper.load_model import KilnLoad as KilnLoad  # re-export
@@ -165,9 +169,3 @@ def plan_load(
             detail={"kiln_resource_id": kiln_resource_id, "program_id": program_id},
         )
         return get_load(store, load_id)
-
-
-from kilnkeeper.load_lifecycle import cancel_load as cancel_load  # noqa: E402
-from kilnkeeper.load_lifecycle import cool_load as cool_load  # noqa: E402
-from kilnkeeper.load_lifecycle import start_load as start_load  # noqa: E402
-from kilnkeeper.load_lifecycle import unload_load as unload_load  # noqa: E402

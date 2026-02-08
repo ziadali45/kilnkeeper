@@ -52,7 +52,8 @@ schema. Safe to run again; reports the schema version.
 
 ## `doctor`
 
-`kilnkeeper doctor [--stale-days N]` — read-only health report:
+`kilnkeeper doctor [--stale-days N]` (alias `healthcheck`, used by
+the container HEALTHCHECK) — read-only health report:
 integrity and foreign-key checks, schema version (pending migrations
 are a warning, a newer-than-code schema a failure), journal mode, file
 permissions and size, table counts, stale loads/bookings, stranded
@@ -69,6 +70,13 @@ loads and outcomes, billing, and resources. Ratios are integer basis
 points, `null` when the denominator is zero. There is deliberately no
 utilisation percentage — opening hours are not modelled — and no
 per-member figures.
+
+## `metrics`
+
+`kilnkeeper metrics --prometheus` — the stats numbers as Prometheus
+text exposition (gauges, closed-vocabulary labels only, no member
+data) for a studio that already scrapes Prometheus. It renders text
+and exits; it opens no socket and runs no server.
 
 ## `member`
 

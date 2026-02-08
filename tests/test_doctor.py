@@ -179,3 +179,9 @@ def test_doctor_warns_stale_exhibition_and_kiln_duty(
     by_name = {c["name"]: c for c in report["checks"]}
     assert by_name["stale_exhibitions"]["status"] == "warn"
     assert by_name["kiln_duty_coverage"]["status"] == "warn"
+
+
+def test_healthcheck_alias(db: str, capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["--db", db, "--json", "healthcheck"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["status"] == "ok"

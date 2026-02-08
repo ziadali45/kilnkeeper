@@ -48,7 +48,9 @@ from kilnkeeper.cli import (
 from kilnkeeper.cli.common import HandlerMap
 from kilnkeeper.config import resolve_config
 from kilnkeeper.doctor import run_doctor
+from kilnkeeper.error_tracking import capture_unexpected, init_error_tracking
 from kilnkeeper.errors import EnvironmentError_, KilnkeeperError, ValidationError
+from kilnkeeper.metrics import prometheus_metrics
 from kilnkeeper.observability import configure_logging, log_event
 from kilnkeeper.render import emit, emit_error
 from kilnkeeper.stats import run_stats
@@ -136,17 +138,22 @@ def build_parser() -> tuple[argparse.ArgumentParser, HandlerMap]:
     parser.add_argument("--quiet", action="store_true", help="shorthand for --log-level ERROR")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("init", help="create the database if it does not exist")
-    doctor = sub.add_parser("doctor", help="report database health (read-only)")
+    doctor = sub.add_parser(
+        "doctor", aliases=["healthcheck"], help="report database health (read-only)"
+    )
     doctor.add_argument("--stale-days", type=int, default=30)
     stats = sub.add_parser("stats", help="studio metrics report (read-only)")
     stats.add_argument("--from", dest="from_date", help="window start date YYYY-MM-DD")
     stats.add_argument("--to", dest="to_date", help="window end date YYYY-MM-DD (exclusive)")
     stats.add_argument("--as-of", help="ISO-8601 instant the window ends at")
+    metrics = sub.add_parser("metrics", help="prometheus metrics exposition (read-only)")
+    metrics.add_argument("--prometheus", action="store_true", help="emit Prometheus text format")
 
     handlers: HandlerMap = {
         ("init", None): _cmd_init,
         ("doctor", None): _cmd_doctor,
         ("stats", None): _cmd_stats,
+        ("metrics", None): _cmd_metrics,
     }
     for module in _COMMAND_MODULES:
         handlers.update(module.register(sub))
@@ -222,6 +229,8 @@ def _log_level_flag(args: argparse.Namespace) -> str | None:
 def main(argv: Sequence[str] | None = None) -> int:
     parser, handlers = build_parser()
     args = parser.parse_args(argv)
+    if args.command == "healthcheck":
+        args.command = "doctor"
     handler = handlers.get((args.command, _subcommand(args)))
     if handler is None:  # pragma: no cover - argparse restricts choices
         parser.error(f"unknown command: {args.command}")
@@ -237,6 +246,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             environ=os.environ,
         )
         configure_logging(config)
+        init_error_tracking()
         log_event(logging.DEBUG, "command.started", command=command, subcommand=subcommand)
         existed = Path(config.db_path).exists()
         # Backup verify/restore must not hold the target database open:
@@ -251,7 +261,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             else Store.open(
                 config.db_path,
                 create=args.command == "init",
-                migrate=args.command not in ("doctor", "stats", "report"),
+                migrate=args.command not in ("doctor", "stats", "metrics", "report"),
             )
         )
         try:
@@ -284,20 +294,29 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         emit_error(error.to_dict(), as_json=args.json)
         return error.exit_status
-    except (sqlite3.Error, OverflowError) as error:
-        # A locked/corrupt database or an unbindable integer is an
-        # environment failure (exit 2), never a traceback.
-        wrapped = EnvironmentError_(f"database error: {error}")
+    except Exception as error:  # unexpected: report, then re-raise honestly
+        if isinstance(error, (sqlite3.Error, OverflowError)):
+            wrapped = EnvironmentError_(f"database error: {error}")
+            log_event(
+                logging.INFO,
+                "command.failed",
+                command=command,
+                subcommand=subcommand,
+                error_code=wrapped.code,
+                exit_status=wrapped.exit_status,
+            )
+            emit_error(wrapped.to_dict(), as_json=args.json)
+            return wrapped.exit_status
+        capture_unexpected(error, command=command, subcommand=subcommand)
         log_event(
-            logging.INFO,
-            "command.failed",
+            logging.ERROR,
+            "command.crashed",
             command=command,
             subcommand=subcommand,
-            error_code=wrapped.code,
-            exit_status=wrapped.exit_status,
+            error_code=type(error).__name__,
+            exit_status=2,
         )
-        emit_error(wrapped.to_dict(), as_json=args.json)
-        return wrapped.exit_status
+        raise
     exit_status = 0
     if isinstance(payload, dict) and "_exit_status" in payload:
         exit_status = int(payload.pop("_exit_status"))
@@ -319,3 +338,10 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 if __name__ == "__main__":  # pragma: no cover
     sys.exit(main())
+
+
+def _cmd_metrics(store: Store, args: argparse.Namespace) -> object:
+    if not args.prometheus:
+        raise ValidationError("metrics needs --prometheus (the only exposition format)")
+    log_event(logging.DEBUG, "metrics.reported", format="prometheus")
+    return {"_stdout": prometheus_metrics(store)}
