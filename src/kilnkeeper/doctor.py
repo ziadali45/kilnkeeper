@@ -15,7 +15,6 @@ from datetime import datetime, timedelta
 from kilnkeeper.doctor_domain import Check as Check  # re-export
 from kilnkeeper.doctor_domain import (
     _commissions,
-    _count,
     _example_ids,
     _exhibitions,
     _firing_queue,
@@ -26,6 +25,7 @@ from kilnkeeper.doctor_domain import (
     _purchase_orders,
 )
 from kilnkeeper.errors import ValidationError
+from kilnkeeper.query import count_rows as _count
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import format_instant, now_utc
 

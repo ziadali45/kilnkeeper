@@ -13,6 +13,7 @@ from datetime import date, datetime, time, timedelta, timezone
 
 from kilnkeeper.errors import ValidationError
 from kilnkeeper.pieces import STATES as PIECE_STATES
+from kilnkeeper.query import count_rows as _count
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import format_instant, now_utc
 
@@ -21,11 +22,6 @@ BOOKING_STATUSES = ("confirmed", "cancelled", "completed", "no_show")
 LOAD_STATES = ("planned", "firing", "cooling", "unloaded", "cancelled")
 OUTCOMES = ("ok", "cracked", "melted", "underfired")
 RESOURCE_KINDS = ("wheel", "kiln", "shelf", "table", "room")
-
-
-def _count(store: Store, sql: str, params: tuple[object, ...] = ()) -> int:
-    value = store.scalar(sql, params)
-    return value if isinstance(value, int) else 0
 
 
 def _grouped(

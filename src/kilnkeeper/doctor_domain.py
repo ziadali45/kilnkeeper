@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from kilnkeeper.kiln_maintenance import all_kiln_health
+from kilnkeeper.query import count_rows as _count
 from kilnkeeper.shift_coverage import uncovered_loads
 from kilnkeeper.store import Store
 
@@ -24,11 +25,6 @@ class Check:
 
     def to_dict(self) -> dict[str, object]:
         return {"name": self.name, "status": self.status, "detail": self.detail}
-
-
-def _count(store: Store, sql: str, params: tuple[object, ...] = ()) -> int:
-    value = store.scalar(sql, params)
-    return value if isinstance(value, int) else 0
 
 
 def _example_ids(store: Store, sql: str, params: tuple[object, ...] = ()) -> list[int]:
