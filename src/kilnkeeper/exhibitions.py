@@ -166,6 +166,12 @@ def room_conflicts(
     ):
         conflicts.append(f"class session {int(row['id'])}")
     for row in store.all(
+        "SELECT id FROM waitlist_entries WHERE resource_id = ? AND status = 'offered'"
+        " AND starts_at < ? AND ? < ends_at ORDER BY id",
+        (room_resource_id, end, start),
+    ):
+        conflicts.append(f"waitlist hold {int(row['id'])}")
+    for row in store.all(
         "SELECT id FROM exhibitions WHERE room_resource_id = ? AND status = 'open'"
         " AND starts_at < ? AND ? < ends_at AND id != ? ORDER BY id",
         (room_resource_id, end, start, exclude_exhibition_id or 0),
@@ -197,6 +203,12 @@ def _transition(
                 details={"exhibition_id": exhibition_id, "from": show.status},
             )
         if verb == "open":
+            room = get_resource(store, show.room_resource_id)
+            if room.status != "in_service":
+                raise ConflictError(
+                    f"room {room.id} is {room.status} and cannot host a show",
+                    details={"exhibition_id": exhibition_id, "room_status": room.status},
+                )
             conflicts = room_conflicts(
                 store,
                 room_resource_id=show.room_resource_id,

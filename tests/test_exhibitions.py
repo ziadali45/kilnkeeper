@@ -517,3 +517,15 @@ def test_close_expires_waitlist_and_withdraw_after_close_refunds(memory_store: S
     assert statuses == ["accepted", "withdrawn"]
     withdraw_entry(memory_store, ids[0], actor=ACTOR)
     assert member_balance_cents(memory_store, member.id) == 0
+
+
+def test_open_refuses_out_of_service_room(memory_store: Store) -> None:
+    from kilnkeeper.exhibitions import open_exhibition
+    from kilnkeeper.resources import set_resource_status
+
+    room_id = _room(memory_store)
+    show = _show(memory_store, room_id)
+    set_resource_status(memory_store, room_id, "out_of_service", actor=ACTOR)
+    with pytest.raises(ConflictError, match="cannot host"):
+        open_exhibition(memory_store, show.id, actor=ACTOR)
+    assert get_exhibition(memory_store, show.id).status == "draft"
