@@ -114,6 +114,8 @@ def pay_shift(
         shift = get_shift(store, shift_id)
         if shift.status != "completed":
             raise ConflictError(f"a {shift.status} shift cannot be paid")
+        if shift.pay_cents <= 0:
+            raise ConflictError(f"shift {shift_id} has no pay due")
         prior = store.one(
             "SELECT * FROM shift_payments WHERE shift_id = ? AND voided_at IS NULL",
             (shift_id,),

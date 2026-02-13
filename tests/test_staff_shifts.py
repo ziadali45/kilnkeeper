@@ -405,3 +405,23 @@ def test_rota_reactivation_rechecks_overlap(memory_store: Store) -> None:
     )
     with pytest.raises(ConflictError, match="already covers"):
         set_template_status(memory_store, first.id, "active", actor=ACTOR)
+
+
+def test_sub_minute_shift_refused(memory_store: Store) -> None:
+    from kilnkeeper.errors import ValidationError
+
+    staff_id = _tech(memory_store)
+    with pytest.raises(ValidationError, match="at least one minute"):
+        schedule_shift(
+            memory_store,
+            staff_id=staff_id,
+            window=Window(START, START + timedelta(seconds=59)),
+            actor=ACTOR,
+        )
+    shift = schedule_shift(
+        memory_store,
+        staff_id=staff_id,
+        window=Window(START, START + timedelta(seconds=60)),
+        actor=ACTOR,
+    )
+    assert shift.pay_cents == 33
