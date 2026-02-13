@@ -529,3 +529,23 @@ def test_open_refuses_out_of_service_room(memory_store: Store) -> None:
     with pytest.raises(ConflictError, match="cannot host"):
         open_exhibition(memory_store, show.id, actor=ACTOR)
     assert get_exhibition(memory_store, show.id).status == "draft"
+
+
+def test_report_entry_fees_net_of_refunds(memory_store: Store) -> None:
+    from kilnkeeper.exhibition_entries import accept_entry, add_entry, withdraw_entry
+    from kilnkeeper.members import create_member
+    from kilnkeeper.reports.exhibitions import exhibitions_report
+
+    member = create_member(memory_store, name="Ada", email="ada@example.org", actor=ACTOR)
+    show = _show(memory_store, _room(memory_store), entry_fee_cents=500)
+    entry = add_entry(
+        memory_store,
+        exhibition_id=show.id,
+        piece_id=_piece(memory_store, member.id),
+        asking_price_cents=1000,
+        actor=ACTOR,
+    )
+    accept_entry(memory_store, entry.id, actor=ACTOR)
+    assert exhibitions_report(memory_store)["entry_fees_cents"] == 500
+    withdraw_entry(memory_store, entry.id, actor=ACTOR)
+    assert exhibitions_report(memory_store)["entry_fees_cents"] == 0
