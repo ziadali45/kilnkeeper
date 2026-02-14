@@ -425,3 +425,17 @@ def test_sub_minute_shift_refused(memory_store: Store) -> None:
         actor=ACTOR,
     )
     assert shift.pay_cents == 33
+
+
+def test_complete_requires_shift_ended(memory_store: Store) -> None:
+    staff_id = _tech(memory_store)
+    shift = schedule_shift(
+        memory_store,
+        staff_id=staff_id,
+        window=Window(START, START + timedelta(hours=8)),
+        actor=ACTOR,
+    )
+    with pytest.raises(ConflictError, match="has not ended"):
+        complete_shift(memory_store, shift.id, actor=ACTOR, now=START + timedelta(minutes=1))
+    done = complete_shift(memory_store, shift.id, actor=ACTOR, now=START + timedelta(hours=8))
+    assert done.status == "completed"

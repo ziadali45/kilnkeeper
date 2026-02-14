@@ -171,10 +171,16 @@ def _set_shift_status(
         # Earned pay and no-shows are facts about the past: a shift
         # that has not started yet can only be cancelled, never
         # completed (and paid) or marked no-show in advance.
-        if status in ("completed", "no_show") and shift.window.start > (now or now_utc()):
+        moment = now or now_utc()
+        if status in ("completed", "no_show") and shift.window.start > moment:
             raise ConflictError(
                 f"shift {shift_id} has not started yet; it cannot become {status}",
                 details={"shift_id": shift_id, "starts_at": format_instant(shift.window.start)},
+            )
+        if status == "completed" and shift.window.end > moment:
+            raise ConflictError(
+                f"shift {shift_id} has not ended yet; it cannot become completed",
+                details={"shift_id": shift_id, "ends_at": format_instant(shift.window.end)},
             )
         store.execute(
             "UPDATE staff_shifts SET status = ?, updated_at = ? WHERE id = ?",
