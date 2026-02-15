@@ -106,6 +106,26 @@ def set_staff_status(store: Store, staff_id: int, status: str, *, actor: str) ->
         raise ValidationError(f"status must be one of {STATUSES}, got {status!r}")
     with store.transaction():
         get_staff(store, staff_id)
+        cancelled = 0
+        if status == "inactive":
+            rows = store.all(
+                "SELECT id FROM staff_shifts WHERE staff_id = ?"
+                " AND status = 'scheduled' AND ends_at > ? ORDER BY id",
+                (staff_id, format_instant(now_utc())),
+            )
+            for row in rows:
+                store.execute(
+                    "UPDATE staff_shifts SET status = 'cancelled', updated_at = ? WHERE id = ?",
+                    (format_instant(now_utc()), int(row["id"])),
+                )
+                store.audit(
+                    actor=actor,
+                    action="staff_shift.cancelled",
+                    entity="staff_shift",
+                    entity_id=int(row["id"]),
+                    detail={"staff_id": staff_id, "reason": "staff deactivated"},
+                )
+            cancelled = len(rows)
         store.execute(
             "UPDATE staff SET status = ?, updated_at = ? WHERE id = ?",
             (status, format_instant(now_utc()), staff_id),
@@ -115,7 +135,7 @@ def set_staff_status(store: Store, staff_id: int, status: str, *, actor: str) ->
             action=f"staff.{status}",
             entity="staff",
             entity_id=staff_id,
-            detail={},
+            detail={"cancelled_shifts": cancelled},
         )
         return get_staff(store, staff_id)
 

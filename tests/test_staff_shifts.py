@@ -439,3 +439,20 @@ def test_complete_requires_shift_ended(memory_store: Store) -> None:
         complete_shift(memory_store, shift.id, actor=ACTOR, now=START + timedelta(minutes=1))
     done = complete_shift(memory_store, shift.id, actor=ACTOR, now=START + timedelta(hours=8))
     assert done.status == "completed"
+
+
+def test_deactivation_cancels_future_shifts(memory_store: Store) -> None:
+    from datetime import UTC as _UTC
+
+    staff_id = _tech(memory_store)
+    future = datetime(2099, 5, 1, 9, tzinfo=_UTC)
+    shift = schedule_shift(
+        memory_store,
+        staff_id=staff_id,
+        window=Window(future, future + timedelta(hours=4)),
+        actor=ACTOR,
+    )
+    set_staff_status(memory_store, staff_id, "inactive", actor=ACTOR)
+    from kilnkeeper.shifts import get_shift
+
+    assert get_shift(memory_store, shift.id).status == "cancelled"
