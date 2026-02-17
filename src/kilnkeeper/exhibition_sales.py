@@ -172,6 +172,10 @@ def pay_maker(
             raise ConflictError(
                 f"exhibition sale {sale_id} was returned; the maker is owed nothing"
             )
+        if sale.charge_id is not None and get_charge(store, sale.charge_id).is_voided:
+            raise ConflictError(
+                f"exhibition sale {sale_id} buyer charge was voided; the maker is owed nothing"
+            )
         if sale.payout_status == "paid":
             raise ConflictError(f"exhibition sale {sale_id} maker already paid")
         store.execute(

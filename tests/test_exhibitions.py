@@ -549,3 +549,35 @@ def test_report_entry_fees_net_of_refunds(memory_store: Store) -> None:
     assert exhibitions_report(memory_store)["entry_fees_cents"] == 500
     withdraw_entry(memory_store, entry.id, actor=ACTOR)
     assert exhibitions_report(memory_store)["entry_fees_cents"] == 0
+
+
+def test_pay_maker_refused_when_buyer_charge_voided(memory_store: Store) -> None:
+    from kilnkeeper.billing import void_charge
+    from kilnkeeper.exhibition_entries import accept_entry, add_entry
+    from kilnkeeper.exhibition_sales import pay_maker, sell_entry
+    from kilnkeeper.exhibitions import open_exhibition
+    from kilnkeeper.members import create_member
+
+    maker = create_member(memory_store, name="Ada", email="ada@example.org", actor=ACTOR)
+    buyer = create_member(memory_store, name="Ben", email="ben@example.org", actor=ACTOR)
+    show = _show(memory_store, _room(memory_store), commission_percent=20)
+    entry = add_entry(
+        memory_store,
+        exhibition_id=show.id,
+        piece_id=_piece(memory_store, maker.id),
+        asking_price_cents=10000,
+        actor=ACTOR,
+    )
+    accept_entry(memory_store, entry.id, actor=ACTOR)
+    open_exhibition(memory_store, show.id, actor=ACTOR)
+    sale = sell_entry(
+        memory_store,
+        entry.id,
+        actor=ACTOR,
+        payment_method="on_account",
+        buyer_member_id=buyer.id,
+    )
+    assert sale.charge_id is not None
+    void_charge(memory_store, sale.charge_id, actor=ACTOR, reason="buyer dispute")
+    with pytest.raises(ConflictError, match="voided"):
+        pay_maker(memory_store, sale.id, actor=ACTOR)
