@@ -114,6 +114,10 @@ def schedule_shift(
         if member.status != "active":
             raise ConflictError(f"staff {staff_id} is {member.status} and cannot be scheduled")
         shift_role = role or member.role
+        if shift_role != member.role and member.role != "manager":
+            raise ConflictError(
+                f"staff {staff_id} is {member.role}; a {shift_role} shift needs that qualification"
+            )
         if shift_role not in ROLES:
             raise ValidationError(f"role must be one of {ROLES}, got {shift_role!r}")
 

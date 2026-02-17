@@ -102,7 +102,14 @@ def add_template(
         raise ValidationError("template window must be within one day, start before end")
     with store.transaction():
         member = get_staff(store, staff_id)
+        if member.status != "active":
+            raise ConflictError(f"staff {staff_id} is {member.status}")
         template_role = role or member.role
+        if template_role != member.role and member.role != "manager":
+            raise ConflictError(
+                f"staff {staff_id} is {member.role}; template role {template_role} "
+                "needs that qualification"
+            )
         if template_role not in ROLES:
             raise ValidationError(f"role must be one of {ROLES}, got {template_role!r}")
         _check_template_clash(
@@ -135,6 +142,10 @@ def set_template_status(store: Store, template_id: int, status: str, *, actor: s
         raise ValidationError(f"status must be one of {STATUSES}, got {status!r}")
     with store.transaction():
         template = get_template(store, template_id)
+        if status == "active":
+            owner = get_staff(store, template.staff_id)
+            if owner.status != "active":
+                raise ConflictError(f"staff {owner.id} is {owner.status}")
         if status == "active" and template.status != "active":
             # Reactivation re-enters the same overlap rule as adding:
             # another template may have taken the window meanwhile.

@@ -456,3 +456,39 @@ def test_deactivation_cancels_future_shifts(memory_store: Store) -> None:
     from kilnkeeper.shifts import get_shift
 
     assert get_shift(memory_store, shift.id).status == "cancelled"
+
+
+def test_role_qualification_at_schedule_and_template(memory_store: Store) -> None:
+    from kilnkeeper.rota import add_template
+
+    desk_id = add_staff(
+        memory_store, name="Dee", role="desk", hourly_rate_cents=1500, actor=ACTOR
+    ).id
+    with pytest.raises(ConflictError, match="qualification"):
+        schedule_shift(
+            memory_store,
+            staff_id=desk_id,
+            role="technician",
+            window=Window(START, START + timedelta(hours=4)),
+            actor=ACTOR,
+        )
+    with pytest.raises(ConflictError, match="qualification"):
+        add_template(
+            memory_store,
+            staff_id=desk_id,
+            weekday=0,
+            start_minute=540,
+            end_minute=780,
+            role="technician",
+            actor=ACTOR,
+        )
+    set_staff_status(memory_store, desk_id, "inactive", actor=ACTOR)
+    with pytest.raises(ConflictError, match="inactive"):
+        add_template(
+            memory_store,
+            staff_id=desk_id,
+            weekday=0,
+            start_minute=540,
+            end_minute=780,
+            actor=ACTOR,
+        )
