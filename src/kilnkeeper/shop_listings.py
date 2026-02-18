@@ -108,6 +108,16 @@ def list_piece(
                 "a member who has left cannot consign new pieces",
                 details={"member_id": member.id},
             )
+        live_entry = store.one(
+            "SELECT id FROM exhibition_entries WHERE piece_id = ?"
+            " AND status IN ('entered', 'accepted', 'waitlisted')",
+            (piece_id,),
+        )
+        if live_entry is not None:
+            raise ConflictError(
+                f"piece {piece_id} has live exhibition entry {int(live_entry['id'])}",
+                details={"piece_id": piece_id, "entry_id": int(live_entry["id"])},
+            )
         existing = active_listing_for_piece(store, piece_id)
         if existing is not None:
             raise ConflictError(

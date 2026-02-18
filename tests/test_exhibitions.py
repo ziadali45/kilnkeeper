@@ -581,3 +581,32 @@ def test_pay_maker_refused_when_buyer_charge_voided(memory_store: Store) -> None
     void_charge(memory_store, sale.charge_id, actor=ACTOR, reason="buyer dispute")
     with pytest.raises(ConflictError, match="voided"):
         pay_maker(memory_store, sale.id, actor=ACTOR)
+
+
+def test_piece_cannot_be_in_shop_and_show(memory_store: Store) -> None:
+    from kilnkeeper.exhibition_entries import add_entry
+    from kilnkeeper.members import create_member
+    from kilnkeeper.shop_listings import list_piece
+
+    maker = create_member(memory_store, name="Ada", email="ada@example.org", actor=ACTOR)
+    piece_id = _piece(memory_store, maker.id)
+    show = _show(memory_store, _room(memory_store))
+    add_entry(
+        memory_store,
+        exhibition_id=show.id,
+        piece_id=piece_id,
+        asking_price_cents=1000,
+        actor=ACTOR,
+    )
+    with pytest.raises(ConflictError, match="exhibition entry"):
+        list_piece(memory_store, piece_id, price_cents=1000, actor=ACTOR)
+    other = _piece(memory_store, maker.id)
+    list_piece(memory_store, other, price_cents=1000, actor=ACTOR)
+    with pytest.raises(ConflictError, match="shop listing"):
+        add_entry(
+            memory_store,
+            exhibition_id=show.id,
+            piece_id=other,
+            asking_price_cents=1000,
+            actor=ACTOR,
+        )

@@ -56,6 +56,15 @@ def add_entry(
                 f"piece {piece_id} already has live entry {int(live['id'])}",
                 details={"piece_id": piece_id, "entry_id": int(live["id"])},
             )
+        listed = store.one(
+            "SELECT id FROM shop_listings WHERE piece_id = ? AND status = 'listed'",
+            (piece_id,),
+        )
+        if listed is not None:
+            raise ConflictError(
+                f"piece {piece_id} has active shop listing {int(listed['id'])}",
+                details={"piece_id": piece_id, "listing_id": int(listed["id"])},
+            )
         stamp = format_instant(now_utc())
         cursor = store.execute(
             "INSERT INTO exhibition_entries (exhibition_id, piece_id, member_id,"
