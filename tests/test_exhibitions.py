@@ -610,3 +610,21 @@ def test_piece_cannot_be_in_shop_and_show(memory_store: Store) -> None:
             asking_price_cents=1000,
             actor=ACTOR,
         )
+
+
+def test_left_member_cannot_enter_or_buy_on_account(memory_store: Store) -> None:
+    from kilnkeeper.exhibition_entries import add_entry
+    from kilnkeeper.members import create_member, set_member_status
+
+    maker = create_member(memory_store, name="Ada", email="ada@example.org", actor=ACTOR)
+    piece_id = _piece(memory_store, maker.id)
+    set_member_status(memory_store, maker.id, "left", actor=ACTOR)
+    show = _show(memory_store, _room(memory_store))
+    with pytest.raises(ConflictError, match="has left"):
+        add_entry(
+            memory_store,
+            exhibition_id=show.id,
+            piece_id=piece_id,
+            asking_price_cents=1000,
+            actor=ACTOR,
+        )

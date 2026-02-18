@@ -20,6 +20,7 @@ from kilnkeeper.exhibition_entry_model import ExhibitionEntry as ExhibitionEntry
 from kilnkeeper.exhibition_entry_model import get_entry as get_entry  # re-export
 from kilnkeeper.exhibition_entry_model import list_entries as list_entries  # re-export
 from kilnkeeper.exhibitions import get_exhibition
+from kilnkeeper.members import get_member
 from kilnkeeper.pieces import get_piece
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import format_instant, now_utc
@@ -41,6 +42,12 @@ def add_entry(
         if show.status not in ("draft", "open"):
             raise ConflictError(f"a {show.status} exhibition takes no entries")
         piece = get_piece(store, piece_id)
+        maker = get_member(store, piece.member_id)
+        if maker.status == "left":
+            raise ConflictError(
+                "a member who has left cannot enter new pieces",
+                details={"member_id": maker.id},
+            )
         if piece.state not in SHOWABLE_STATES:
             raise ConflictError(
                 f"piece {piece_id} is {piece.state}; only finished pieces can be entered",

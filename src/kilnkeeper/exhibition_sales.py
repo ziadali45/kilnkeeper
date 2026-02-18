@@ -98,7 +98,14 @@ def sell_entry(
         if price <= 0:
             raise ValidationError("sale price must be positive")
         if buyer_member_id is not None:
-            get_member(store, buyer_member_id)
+            buyer = get_member(store, buyer_member_id)
+            if payment_method == "on_account" and buyer.status == "left":
+                raise ConflictError(
+                    "a member who has left cannot buy on account",
+                    details={"member_id": buyer.id},
+                )
+            if buyer_member_id == entry.member_id and payment_method == "on_account":
+                raise ConflictError("the maker cannot buy their own piece on account")
         commission = apply_percent(price, show.commission_percent)
         owed = price - commission
         stamp = format_instant(now_utc())
