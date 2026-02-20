@@ -653,3 +653,23 @@ def test_fee_refund_adjustment_cannot_be_voided(memory_store: Store) -> None:
     )
     with pytest.raises(ConflictError, match="cannot be voided"):
         void_charge(memory_store, refund.id, actor=ACTOR, reason="mistake")
+
+
+def test_return_from_draft_refunds_fee(memory_store: Store) -> None:
+    from kilnkeeper.billing import member_balance_cents
+    from kilnkeeper.exhibition_entries import accept_entry, add_entry, return_entry
+    from kilnkeeper.members import create_member
+
+    maker = create_member(memory_store, name="Ada", email="ada@example.org", actor=ACTOR)
+    show = _show(memory_store, _room(memory_store), entry_fee_cents=500)
+    entry = add_entry(
+        memory_store,
+        exhibition_id=show.id,
+        piece_id=_piece(memory_store, maker.id),
+        asking_price_cents=1000,
+        actor=ACTOR,
+    )
+    accept_entry(memory_store, entry.id, actor=ACTOR)
+    assert member_balance_cents(memory_store, maker.id) == 500
+    return_entry(memory_store, entry.id, actor=ACTOR)
+    assert member_balance_cents(memory_store, maker.id) == 0

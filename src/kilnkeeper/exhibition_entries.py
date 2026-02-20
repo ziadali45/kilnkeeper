@@ -142,6 +142,10 @@ def return_entry(store: Store, entry_id: int, *, actor: str) -> ExhibitionEntry:
         returned = _set_entry_status(
             store, entry_id, actor=actor, status="returned", allowed=("accepted",)
         )
+        show = get_exhibition(store, entry.exhibition_id)
+        if show.status == "draft":
+            # The piece never showed; the fee comes back.
+            refund_entry_fee(store, entry, actor=actor, reason="returned before opening")
         # The freed place goes to the waitlist head, fee charged then.
         promote_waitlisted(store, entry.exhibition_id, actor=actor)
         return returned
