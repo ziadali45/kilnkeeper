@@ -119,7 +119,9 @@ def _set_entry_status(
 
 
 def reject_entry(store: Store, entry_id: int, *, actor: str) -> ExhibitionEntry:
-    return _set_entry_status(store, entry_id, actor=actor, status="rejected", allowed=("entered",))
+    return _set_entry_status(
+        store, entry_id, actor=actor, status="rejected", allowed=("entered", "waitlisted")
+    )
 
 
 def withdraw_entry(store: Store, entry_id: int, *, actor: str) -> ExhibitionEntry:

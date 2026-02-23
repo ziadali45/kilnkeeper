@@ -673,3 +673,36 @@ def test_return_from_draft_refunds_fee(memory_store: Store) -> None:
     assert member_balance_cents(memory_store, maker.id) == 500
     return_entry(memory_store, entry.id, actor=ACTOR)
     assert member_balance_cents(memory_store, maker.id) == 0
+
+
+def test_waitlisted_entry_reprice_and_reject(memory_store: Store) -> None:
+    from kilnkeeper.exhibition_entries import (
+        accept_entry,
+        add_entry,
+        reject_entry,
+        update_asking_price,
+    )
+    from kilnkeeper.members import create_member
+
+    maker = create_member(memory_store, name="Ada", email="ada@example.org", actor=ACTOR)
+    show = _show(memory_store, _room(memory_store), max_entries=1)
+    first = add_entry(
+        memory_store,
+        exhibition_id=show.id,
+        piece_id=_piece(memory_store, maker.id),
+        asking_price_cents=1000,
+        actor=ACTOR,
+    )
+    accept_entry(memory_store, first.id, actor=ACTOR)
+    second = add_entry(
+        memory_store,
+        exhibition_id=show.id,
+        piece_id=_piece(memory_store, maker.id),
+        asking_price_cents=1000,
+        actor=ACTOR,
+    )
+    waitlisted = accept_entry(memory_store, second.id, actor=ACTOR)
+    assert waitlisted.status == "waitlisted"
+    repriced = update_asking_price(memory_store, second.id, asking_price_cents=1500, actor=ACTOR)
+    assert repriced.asking_price_cents == 1500
+    assert reject_entry(memory_store, second.id, actor=ACTOR).status == "rejected"

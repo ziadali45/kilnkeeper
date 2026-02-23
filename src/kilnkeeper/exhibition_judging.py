@@ -88,7 +88,7 @@ def update_asking_price(
         raise ValidationError("asking price must be positive")
     with store.transaction():
         entry = get_entry(store, entry_id)
-        if entry.status not in ("entered", "accepted"):
+        if entry.status not in ("entered", "accepted", "waitlisted"):
             raise ConflictError(f"a {entry.status} entry cannot change price")
         store.execute(
             "UPDATE exhibition_entries SET asking_price_cents = ?, updated_at = ? WHERE id = ?",
