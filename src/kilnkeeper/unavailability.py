@@ -6,7 +6,7 @@ import sqlite3
 from dataclasses import dataclass
 
 from kilnkeeper.errors import ConflictError, require_actor
-from kilnkeeper.query import ClauseBuilder, get_or_404
+from kilnkeeper.query import ClauseBuilder, get_or_404, page_clause
 from kilnkeeper.staff import get_staff
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import Window, format_instant, now_utc, parse_instant
@@ -48,12 +48,18 @@ def get_unavailability(store: Store, unavailability_id: int) -> Unavailability:
 
 
 def list_unavailability(
-    store: Store, *, staff_id: int | None = None, status: str | None = None
+    store: Store,
+    *,
+    staff_id: int | None = None,
+    status: str | None = None,
+    limit: int | None = None,
+    offset: int = 0,
 ) -> list[Unavailability]:
     builder = ClauseBuilder().choice("status", status, STATUSES).eq("staff_id", staff_id)
+    page, page_params = page_clause(limit, offset)
     rows = store.all(
-        f"SELECT * FROM staff_unavailability{builder.where()} ORDER BY starts_at, id",
-        builder.params,
+        f"SELECT * FROM staff_unavailability{builder.where()} ORDER BY starts_at, id{page}",
+        [*builder.params, *page_params],
     )
     return [_from_row(row) for row in rows]
 

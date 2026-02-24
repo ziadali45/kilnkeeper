@@ -13,7 +13,7 @@ from dataclasses import asdict, dataclass
 from datetime import date, datetime, time, timedelta, timezone
 
 from kilnkeeper.errors import ConflictError, ValidationError, require_actor
-from kilnkeeper.query import ClauseBuilder, get_or_404
+from kilnkeeper.query import ClauseBuilder, get_or_404, page_clause
 from kilnkeeper.shifts import Shift, schedule_shift
 from kilnkeeper.staff import ROLES, get_staff
 from kilnkeeper.store import Store
@@ -53,13 +53,19 @@ def get_template(store: Store, template_id: int) -> RotaTemplate:
 
 
 def list_templates(
-    store: Store, *, staff_id: int | None = None, status: str | None = None
+    store: Store,
+    *,
+    staff_id: int | None = None,
+    status: str | None = None,
+    limit: int | None = None,
+    offset: int = 0,
 ) -> list[RotaTemplate]:
-
     builder = ClauseBuilder().choice("status", status, STATUSES).eq("staff_id", staff_id)
+    page, page_params = page_clause(limit, offset)
     rows = store.all(
-        f"SELECT * FROM rota_templates{builder.where()} ORDER BY staff_id, weekday, start_minute",
-        builder.params,
+        f"SELECT * FROM rota_templates{builder.where()}"
+        f" ORDER BY staff_id, weekday, start_minute{page}",
+        [*builder.params, *page_params],
     )
     return [_from_row(row) for row in rows]
 

@@ -110,6 +110,7 @@ def _register_staff(sub: SubParsers) -> HandlerMap:
     rota_list = commands.add_parser("rota-list", help="list rota templates")
     rota_list.add_argument("--staff", type=int)
     rota_list.add_argument("--status")
+    add_page_args(rota_list)
 
     rota_run = commands.add_parser("rota-run", help="materialise one rota week")
     rota_run.add_argument("--week-start", required=True, help="Monday YYYY-MM-DD")
@@ -132,6 +133,7 @@ def _register_staff(sub: SubParsers) -> HandlerMap:
     leave_list = commands.add_parser("leave-list", help="list unavailability")
     leave_list.add_argument("--staff", type=int)
     leave_list.add_argument("--status")
+    add_page_args(leave_list)
 
     leave_cancel = commands.add_parser("leave-cancel", help="cancel unavailability")
     leave_cancel.add_argument("unavailability_id", type=int)
@@ -284,7 +286,9 @@ def _rota_list(store: Store, args: argparse.Namespace) -> object:
 
     return [
         template.to_dict()
-        for template in list_templates(store, staff_id=args.staff, status=args.status)
+        for template in list_templates(
+            store, staff_id=args.staff, status=args.status, limit=args.limit, offset=args.offset
+        )
     ]
 
 
@@ -322,7 +326,9 @@ def _leave_list(store: Store, args: argparse.Namespace) -> object:
 
     return [
         record.to_dict()
-        for record in list_unavailability(store, staff_id=args.staff, status=args.status)
+        for record in list_unavailability(
+            store, staff_id=args.staff, status=args.status, limit=args.limit, offset=args.offset
+        )
     ]
 
 
