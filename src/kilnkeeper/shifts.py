@@ -109,6 +109,8 @@ def schedule_shift(
     actor = require_actor(actor)
     if (window.end - window.start).total_seconds() < 60:
         raise ValidationError("a shift must be at least one minute long")
+    if (window.end - window.start).total_seconds() > 48 * 3600:
+        raise ValidationError("a shift must be at most 48 hours long")
     with store.transaction():
         member = get_staff(store, staff_id)
         if member.status != "active":

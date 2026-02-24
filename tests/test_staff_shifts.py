@@ -304,7 +304,7 @@ def test_staff_and_rota_validation(memory_store: Store) -> None:
         add_staff(memory_store, name=" ", role="desk", hourly_rate_cents=100, actor=ACTOR)
     with pytest.raises(ValidationError, match="role must be"):
         add_staff(memory_store, name="X", role="boss", hourly_rate_cents=100, actor=ACTOR)
-    with pytest.raises(ValidationError, match="must not be negative"):
+    with pytest.raises(ValidationError, match="hourly rate"):
         add_staff(memory_store, name="X", role="desk", hourly_rate_cents=-1, actor=ACTOR)
     staff_id = _tech(memory_store)
     with pytest.raises(ValidationError, match="status must be"):
@@ -490,5 +490,26 @@ def test_role_qualification_at_schedule_and_template(memory_store: Store) -> Non
             weekday=0,
             start_minute=540,
             end_minute=780,
+            actor=ACTOR,
+        )
+
+
+def test_staff_rate_and_shift_duration_caps(memory_store: Store) -> None:
+    from kilnkeeper.errors import ValidationError
+
+    with pytest.raises(ValidationError, match="hourly rate"):
+        add_staff(
+            memory_store,
+            name="Rich",
+            role="desk",
+            hourly_rate_cents=10**18,
+            actor=ACTOR,
+        )
+    staff_id = _tech(memory_store)
+    with pytest.raises(ValidationError, match="48 hours"):
+        schedule_shift(
+            memory_store,
+            staff_id=staff_id,
+            window=Window(START, START + timedelta(days=10)),
             actor=ACTOR,
         )

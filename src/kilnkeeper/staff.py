@@ -77,8 +77,8 @@ def add_staff(
         raise ValidationError("staff need a name")
     if role not in ROLES:
         raise ValidationError(f"role must be one of {ROLES}, got {role!r}")
-    if hourly_rate_cents < 0:
-        raise ValidationError("hourly rate must not be negative")
+    if not 0 <= hourly_rate_cents <= 100_000_000:
+        raise ValidationError("hourly rate must be between 0 and 100000000 cents")
     with store.transaction():
         if member_id is not None:
             get_member(store, member_id)
@@ -146,8 +146,8 @@ def update_staff_rate(
     """Change the going rate; existing shifts keep their snapshot."""
 
     actor = require_actor(actor)
-    if hourly_rate_cents < 0:
-        raise ValidationError("hourly rate must not be negative")
+    if not 0 <= hourly_rate_cents <= 100_000_000:
+        raise ValidationError("hourly rate must be between 0 and 100000000 cents")
     with store.transaction():
         before = get_staff(store, staff_id)
         store.execute(
