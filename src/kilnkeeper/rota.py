@@ -188,6 +188,8 @@ def materialise_week(
     actor = require_actor(actor)
     if week_start.weekday() != 0:
         raise ValidationError("week_start must be a Monday")
+    if staff_id is not None:
+        get_staff(store, staff_id)
     created: list[Shift] = []
     skipped: list[dict[str, object]] = []
     with store.transaction():
@@ -245,6 +247,14 @@ def materialise_weeks(
     actor = require_actor(actor)
     if not 1 <= weeks <= 52:
         raise ValidationError("weeks must be between 1 and 52")
+    if week_start.weekday() != 0:
+        raise ValidationError("week_start must be a Monday")
+    try:
+        week_start + timedelta(weeks=weeks)
+    except OverflowError as exc:
+        raise ValidationError("rota weeks run past the calendar") from exc
+    if staff_id is not None:
+        get_staff(store, staff_id)
     runs = [
         materialise_week(
             store,

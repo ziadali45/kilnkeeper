@@ -513,3 +513,15 @@ def test_staff_rate_and_shift_duration_caps(memory_store: Store) -> None:
             window=Window(START, START + timedelta(days=10)),
             actor=ACTOR,
         )
+
+
+def test_materialise_unknown_staff_refused(memory_store: Store) -> None:
+    from datetime import date
+
+    from kilnkeeper.errors import NotFoundError, ValidationError
+    from kilnkeeper.rota import materialise_week, materialise_weeks
+
+    with pytest.raises(NotFoundError):
+        materialise_week(memory_store, week_start=date(2027, 5, 3), actor=ACTOR, staff_id=999)
+    with pytest.raises(ValidationError, match="calendar"):
+        materialise_weeks(memory_store, week_start=date(9999, 12, 20), weeks=3, actor=ACTOR)
