@@ -525,3 +525,21 @@ def test_materialise_unknown_staff_refused(memory_store: Store) -> None:
         materialise_week(memory_store, week_start=date(2027, 5, 3), actor=ACTOR, staff_id=999)
     with pytest.raises(ValidationError, match="calendar"):
         materialise_weeks(memory_store, week_start=date(9999, 12, 20), weeks=3, actor=ACTOR)
+
+
+def test_unavailability_duplicate_and_inactive_refused(memory_store: Store) -> None:
+    from kilnkeeper.unavailability import add_unavailability
+
+    staff_id = _tech(memory_store)
+    window = Window(START + timedelta(days=7), START + timedelta(days=9))
+    add_unavailability(memory_store, staff_id=staff_id, window=window, actor=ACTOR)
+    with pytest.raises(ConflictError, match="already unavailable"):
+        add_unavailability(memory_store, staff_id=staff_id, window=window, actor=ACTOR)
+    set_staff_status(memory_store, staff_id, "inactive", actor=ACTOR)
+    with pytest.raises(ConflictError, match="inactive"):
+        add_unavailability(
+            memory_store,
+            staff_id=staff_id,
+            window=Window(START + timedelta(days=14), START + timedelta(days=15)),
+            actor=ACTOR,
+        )
