@@ -6,6 +6,21 @@ source of truth and packaging reads it from there.
 
 ## Unreleased
 
+## 0.30.0 — 2026-12-27
+
+- Final-stretch audit fixes: exhibition open refuses out-of-service
+  rooms and offered waitlist holds; report fees net of refunds;
+  maker not paid on voided buyer charge; a piece cannot be shop-
+  listed and exhibition-entered at once; left members cannot enter
+  or buy on account; sourced refund adjustments cannot be voided;
+  draft return refunds the fee; waitlisted entries can reprice and
+  be rejected. Shifts: sub-minute and >48h refused, completion
+  requires the shift ended, zero-pay refused, role qualification at
+  schedule/template time, deactivation cancels future shifts, staff
+  rate capped, rota/leave lists paginated, materialise validates
+  staff and calendar up front, duplicate/inactive unavailability
+  refused.
+
 ## 0.29.0 — 2026-12-27
 
 - Observability surfaces: `healthcheck` alias for `doctor` (container
