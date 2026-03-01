@@ -77,8 +77,8 @@ def add_staff(
         raise ValidationError("staff need a name")
     if role not in ROLES:
         raise ValidationError(f"role must be one of {ROLES}, got {role!r}")
-    if hourly_rate_cents < 0:
-        raise ValidationError("hourly rate must not be negative")
+    if not 0 <= hourly_rate_cents <= 100_000_000:
+        raise ValidationError("hourly rate must be between 0 and 100000000 cents")
     with store.transaction():
         if member_id is not None:
             get_member(store, member_id)
@@ -106,6 +106,26 @@ def set_staff_status(store: Store, staff_id: int, status: str, *, actor: str) ->
         raise ValidationError(f"status must be one of {STATUSES}, got {status!r}")
     with store.transaction():
         get_staff(store, staff_id)
+        cancelled = 0
+        if status == "inactive":
+            rows = store.all(
+                "SELECT id FROM staff_shifts WHERE staff_id = ?"
+                " AND status = 'scheduled' AND ends_at > ? ORDER BY id",
+                (staff_id, format_instant(now_utc())),
+            )
+            for row in rows:
+                store.execute(
+                    "UPDATE staff_shifts SET status = 'cancelled', updated_at = ? WHERE id = ?",
+                    (format_instant(now_utc()), int(row["id"])),
+                )
+                store.audit(
+                    actor=actor,
+                    action="staff_shift.cancelled",
+                    entity="staff_shift",
+                    entity_id=int(row["id"]),
+                    detail={"staff_id": staff_id, "reason": "staff deactivated"},
+                )
+            cancelled = len(rows)
         store.execute(
             "UPDATE staff SET status = ?, updated_at = ? WHERE id = ?",
             (status, format_instant(now_utc()), staff_id),
@@ -115,7 +135,7 @@ def set_staff_status(store: Store, staff_id: int, status: str, *, actor: str) ->
             action=f"staff.{status}",
             entity="staff",
             entity_id=staff_id,
-            detail={},
+            detail={"cancelled_shifts": cancelled},
         )
         return get_staff(store, staff_id)
 
@@ -126,8 +146,8 @@ def update_staff_rate(
     """Change the going rate; existing shifts keep their snapshot."""
 
     actor = require_actor(actor)
-    if hourly_rate_cents < 0:
-        raise ValidationError("hourly rate must not be negative")
+    if not 0 <= hourly_rate_cents <= 100_000_000:
+        raise ValidationError("hourly rate must be between 0 and 100000000 cents")
     with store.transaction():
         before = get_staff(store, staff_id)
         store.execute(

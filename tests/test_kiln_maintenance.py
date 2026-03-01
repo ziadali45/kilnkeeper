@@ -159,3 +159,20 @@ def test_profile_and_service_validation(memory_store: Store) -> None:
     assert profile.to_dict()["baseline_firings"] == 3
     updated = set_profile(memory_store, kiln_id, element_interval_firings=12, actor=ACTOR)
     assert updated.baseline_firings == 3
+
+
+def test_service_records_listed_newest_first(memory_store: Store) -> None:
+    kiln_id, _program = seed_kiln(memory_store)
+    set_profile(
+        memory_store,
+        kiln_id,
+        element_interval_firings=50,
+        actor=ACTOR,
+        baseline_firings=0,
+    )
+    record_service(memory_store, kiln_id, kind="inspection", actor=ACTOR, notes="elements ok")
+    record_service(memory_store, kiln_id, kind="element_change", actor=ACTOR, notes="new elements")
+    records = list_service_records(memory_store, kiln_id)
+    assert [record.kind for record in records] == ["element_change", "inspection"]
+    assert records[0].notes == "new elements"
+    assert kiln_health(memory_store, kiln_id).firings_since_service == 0

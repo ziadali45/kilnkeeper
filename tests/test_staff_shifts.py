@@ -304,7 +304,7 @@ def test_staff_and_rota_validation(memory_store: Store) -> None:
         add_staff(memory_store, name=" ", role="desk", hourly_rate_cents=100, actor=ACTOR)
     with pytest.raises(ValidationError, match="role must be"):
         add_staff(memory_store, name="X", role="boss", hourly_rate_cents=100, actor=ACTOR)
-    with pytest.raises(ValidationError, match="must not be negative"):
+    with pytest.raises(ValidationError, match="hourly rate"):
         add_staff(memory_store, name="X", role="desk", hourly_rate_cents=-1, actor=ACTOR)
     staff_id = _tech(memory_store)
     with pytest.raises(ValidationError, match="status must be"):
@@ -405,3 +405,141 @@ def test_rota_reactivation_rechecks_overlap(memory_store: Store) -> None:
     )
     with pytest.raises(ConflictError, match="already covers"):
         set_template_status(memory_store, first.id, "active", actor=ACTOR)
+
+
+def test_sub_minute_shift_refused(memory_store: Store) -> None:
+    from kilnkeeper.errors import ValidationError
+
+    staff_id = _tech(memory_store)
+    with pytest.raises(ValidationError, match="at least one minute"):
+        schedule_shift(
+            memory_store,
+            staff_id=staff_id,
+            window=Window(START, START + timedelta(seconds=59)),
+            actor=ACTOR,
+        )
+    shift = schedule_shift(
+        memory_store,
+        staff_id=staff_id,
+        window=Window(START, START + timedelta(seconds=60)),
+        actor=ACTOR,
+    )
+    assert shift.pay_cents == 33
+
+
+def test_complete_requires_shift_ended(memory_store: Store) -> None:
+    staff_id = _tech(memory_store)
+    shift = schedule_shift(
+        memory_store,
+        staff_id=staff_id,
+        window=Window(START, START + timedelta(hours=8)),
+        actor=ACTOR,
+    )
+    with pytest.raises(ConflictError, match="has not ended"):
+        complete_shift(memory_store, shift.id, actor=ACTOR, now=START + timedelta(minutes=1))
+    done = complete_shift(memory_store, shift.id, actor=ACTOR, now=START + timedelta(hours=8))
+    assert done.status == "completed"
+
+
+def test_deactivation_cancels_future_shifts(memory_store: Store) -> None:
+    from datetime import UTC as _UTC
+
+    staff_id = _tech(memory_store)
+    future = datetime(2099, 5, 1, 9, tzinfo=_UTC)
+    shift = schedule_shift(
+        memory_store,
+        staff_id=staff_id,
+        window=Window(future, future + timedelta(hours=4)),
+        actor=ACTOR,
+    )
+    set_staff_status(memory_store, staff_id, "inactive", actor=ACTOR)
+    from kilnkeeper.shifts import get_shift
+
+    assert get_shift(memory_store, shift.id).status == "cancelled"
+
+
+def test_role_qualification_at_schedule_and_template(memory_store: Store) -> None:
+    from kilnkeeper.rota import add_template
+
+    desk_id = add_staff(
+        memory_store, name="Dee", role="desk", hourly_rate_cents=1500, actor=ACTOR
+    ).id
+    with pytest.raises(ConflictError, match="qualification"):
+        schedule_shift(
+            memory_store,
+            staff_id=desk_id,
+            role="technician",
+            window=Window(START, START + timedelta(hours=4)),
+            actor=ACTOR,
+        )
+    with pytest.raises(ConflictError, match="qualification"):
+        add_template(
+            memory_store,
+            staff_id=desk_id,
+            weekday=0,
+            start_minute=540,
+            end_minute=780,
+            role="technician",
+            actor=ACTOR,
+        )
+    set_staff_status(memory_store, desk_id, "inactive", actor=ACTOR)
+    with pytest.raises(ConflictError, match="inactive"):
+        add_template(
+            memory_store,
+            staff_id=desk_id,
+            weekday=0,
+            start_minute=540,
+            end_minute=780,
+            actor=ACTOR,
+        )
+
+
+def test_staff_rate_and_shift_duration_caps(memory_store: Store) -> None:
+    from kilnkeeper.errors import ValidationError
+
+    with pytest.raises(ValidationError, match="hourly rate"):
+        add_staff(
+            memory_store,
+            name="Rich",
+            role="desk",
+            hourly_rate_cents=10**18,
+            actor=ACTOR,
+        )
+    staff_id = _tech(memory_store)
+    with pytest.raises(ValidationError, match="48 hours"):
+        schedule_shift(
+            memory_store,
+            staff_id=staff_id,
+            window=Window(START, START + timedelta(days=10)),
+            actor=ACTOR,
+        )
+
+
+def test_materialise_unknown_staff_refused(memory_store: Store) -> None:
+    from datetime import date
+
+    from kilnkeeper.errors import NotFoundError, ValidationError
+    from kilnkeeper.rota import materialise_week, materialise_weeks
+
+    with pytest.raises(NotFoundError):
+        materialise_week(memory_store, week_start=date(2027, 5, 3), actor=ACTOR, staff_id=999)
+    with pytest.raises(ValidationError, match="calendar"):
+        materialise_weeks(memory_store, week_start=date(9999, 12, 20), weeks=3, actor=ACTOR)
+
+
+def test_unavailability_duplicate_and_inactive_refused(memory_store: Store) -> None:
+    from kilnkeeper.unavailability import add_unavailability
+
+    staff_id = _tech(memory_store)
+    window = Window(START + timedelta(days=7), START + timedelta(days=9))
+    add_unavailability(memory_store, staff_id=staff_id, window=window, actor=ACTOR)
+    with pytest.raises(ConflictError, match="already unavailable"):
+        add_unavailability(memory_store, staff_id=staff_id, window=window, actor=ACTOR)
+    set_staff_status(memory_store, staff_id, "inactive", actor=ACTOR)
+    with pytest.raises(ConflictError, match="inactive"):
+        add_unavailability(
+            memory_store,
+            staff_id=staff_id,
+            window=Window(START + timedelta(days=14), START + timedelta(days=15)),
+            actor=ACTOR,
+        )

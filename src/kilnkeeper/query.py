@@ -155,3 +155,9 @@ class ClauseBuilder:
     def _check(column: str) -> None:
         if column not in _COLUMNS:
             raise ValidationError(f"filter column is not allowlisted: {column!r}")
+
+
+def count_rows(store: Store, sql: str, params: tuple[object, ...] = ()) -> int:
+    """Scalar count query; non-integer results read as zero."""
+    value = store.scalar(sql, params)
+    return value if isinstance(value, int) else 0

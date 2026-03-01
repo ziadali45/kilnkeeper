@@ -166,6 +166,11 @@ def void_charge(store: Store, charge_id: int, *, actor: str, reason: str) -> Cha
         charge = get_charge(store, charge_id)
         if charge.is_voided:
             raise ConflictError(f"charge {charge_id} is already voided")
+        if charge.source_type in ("exhibition_entry_refund", "exhibition_sale_return"):
+            raise ConflictError(
+                "a sourced refund adjustment cannot be voided; it would strand the refunded amount",
+                details={"charge_id": charge_id, "source_type": charge.source_type},
+            )
         if charge.kind == "gift_card":
             raise ConflictError(
                 "void the gift card itself; its issuance charge follows the card",

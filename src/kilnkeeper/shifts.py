@@ -107,11 +107,19 @@ def schedule_shift(
 ) -> Shift:
 
     actor = require_actor(actor)
+    if (window.end - window.start).total_seconds() < 60:
+        raise ValidationError("a shift must be at least one minute long")
+    if (window.end - window.start).total_seconds() > 48 * 3600:
+        raise ValidationError("a shift must be at most 48 hours long")
     with store.transaction():
         member = get_staff(store, staff_id)
         if member.status != "active":
             raise ConflictError(f"staff {staff_id} is {member.status} and cannot be scheduled")
         shift_role = role or member.role
+        if shift_role != member.role and member.role != "manager":
+            raise ConflictError(
+                f"staff {staff_id} is {member.role}; a {shift_role} shift needs that qualification"
+            )
         if shift_role not in ROLES:
             raise ValidationError(f"role must be one of {ROLES}, got {shift_role!r}")
 
@@ -169,10 +177,16 @@ def _set_shift_status(
         # Earned pay and no-shows are facts about the past: a shift
         # that has not started yet can only be cancelled, never
         # completed (and paid) or marked no-show in advance.
-        if status in ("completed", "no_show") and shift.window.start > (now or now_utc()):
+        moment = now or now_utc()
+        if status in ("completed", "no_show") and shift.window.start > moment:
             raise ConflictError(
                 f"shift {shift_id} has not started yet; it cannot become {status}",
                 details={"shift_id": shift_id, "starts_at": format_instant(shift.window.start)},
+            )
+        if status == "completed" and shift.window.end > moment:
+            raise ConflictError(
+                f"shift {shift_id} has not ended yet; it cannot become completed",
+                details={"shift_id": shift_id, "ends_at": format_instant(shift.window.end)},
             )
         store.execute(
             "UPDATE staff_shifts SET status = ?, updated_at = ? WHERE id = ?",

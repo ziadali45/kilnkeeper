@@ -6,7 +6,7 @@ import sqlite3
 from dataclasses import dataclass
 
 from kilnkeeper.errors import ConflictError, require_actor
-from kilnkeeper.query import ClauseBuilder, get_or_404
+from kilnkeeper.query import ClauseBuilder, get_or_404, page_clause
 from kilnkeeper.staff import get_staff
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import Window, format_instant, now_utc, parse_instant
@@ -48,12 +48,18 @@ def get_unavailability(store: Store, unavailability_id: int) -> Unavailability:
 
 
 def list_unavailability(
-    store: Store, *, staff_id: int | None = None, status: str | None = None
+    store: Store,
+    *,
+    staff_id: int | None = None,
+    status: str | None = None,
+    limit: int | None = None,
+    offset: int = 0,
 ) -> list[Unavailability]:
     builder = ClauseBuilder().choice("status", status, STATUSES).eq("staff_id", staff_id)
+    page, page_params = page_clause(limit, offset)
     rows = store.all(
-        f"SELECT * FROM staff_unavailability{builder.where()} ORDER BY starts_at, id",
-        builder.params,
+        f"SELECT * FROM staff_unavailability{builder.where()} ORDER BY starts_at, id{page}",
+        [*builder.params, *page_params],
     )
     return [_from_row(row) for row in rows]
 
@@ -63,7 +69,20 @@ def add_unavailability(
 ) -> Unavailability:
     actor = require_actor(actor)
     with store.transaction():
-        get_staff(store, staff_id)
+        person = get_staff(store, staff_id)
+        if person.status != "active":
+            raise ConflictError(f"staff {staff_id} is {person.status}")
+        duplicate = store.one(
+            "SELECT id FROM staff_unavailability WHERE staff_id = ?"
+            " AND status = 'active' AND starts_at <= ? AND ? <= ends_at"
+            " ORDER BY id LIMIT 1",
+            (staff_id, format_instant(window.start), format_instant(window.end)),
+        )
+        if duplicate is not None:
+            raise ConflictError(
+                f"staff {staff_id} already unavailable then (record {int(duplicate['id'])})",
+                details={"staff_id": staff_id, "unavailability_id": int(duplicate["id"])},
+            )
         clash = store.one(
             "SELECT id FROM staff_shifts WHERE staff_id = ?"
             " AND status IN ('scheduled', 'completed')"

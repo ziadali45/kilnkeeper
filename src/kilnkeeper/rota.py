@@ -13,7 +13,7 @@ from dataclasses import asdict, dataclass
 from datetime import date, datetime, time, timedelta, timezone
 
 from kilnkeeper.errors import ConflictError, ValidationError, require_actor
-from kilnkeeper.query import ClauseBuilder, get_or_404
+from kilnkeeper.query import ClauseBuilder, get_or_404, page_clause
 from kilnkeeper.shifts import Shift, schedule_shift
 from kilnkeeper.staff import ROLES, get_staff
 from kilnkeeper.store import Store
@@ -53,13 +53,19 @@ def get_template(store: Store, template_id: int) -> RotaTemplate:
 
 
 def list_templates(
-    store: Store, *, staff_id: int | None = None, status: str | None = None
+    store: Store,
+    *,
+    staff_id: int | None = None,
+    status: str | None = None,
+    limit: int | None = None,
+    offset: int = 0,
 ) -> list[RotaTemplate]:
-
     builder = ClauseBuilder().choice("status", status, STATUSES).eq("staff_id", staff_id)
+    page, page_params = page_clause(limit, offset)
     rows = store.all(
-        f"SELECT * FROM rota_templates{builder.where()} ORDER BY staff_id, weekday, start_minute",
-        builder.params,
+        f"SELECT * FROM rota_templates{builder.where()}"
+        f" ORDER BY staff_id, weekday, start_minute{page}",
+        [*builder.params, *page_params],
     )
     return [_from_row(row) for row in rows]
 
@@ -102,7 +108,14 @@ def add_template(
         raise ValidationError("template window must be within one day, start before end")
     with store.transaction():
         member = get_staff(store, staff_id)
+        if member.status != "active":
+            raise ConflictError(f"staff {staff_id} is {member.status}")
         template_role = role or member.role
+        if template_role != member.role and member.role != "manager":
+            raise ConflictError(
+                f"staff {staff_id} is {member.role}; template role {template_role} "
+                "needs that qualification"
+            )
         if template_role not in ROLES:
             raise ValidationError(f"role must be one of {ROLES}, got {template_role!r}")
         _check_template_clash(
@@ -135,6 +148,10 @@ def set_template_status(store: Store, template_id: int, status: str, *, actor: s
         raise ValidationError(f"status must be one of {STATUSES}, got {status!r}")
     with store.transaction():
         template = get_template(store, template_id)
+        if status == "active":
+            owner = get_staff(store, template.staff_id)
+            if owner.status != "active":
+                raise ConflictError(f"staff {owner.id} is {owner.status}")
         if status == "active" and template.status != "active":
             # Reactivation re-enters the same overlap rule as adding:
             # another template may have taken the window meanwhile.
@@ -171,6 +188,8 @@ def materialise_week(
     actor = require_actor(actor)
     if week_start.weekday() != 0:
         raise ValidationError("week_start must be a Monday")
+    if staff_id is not None:
+        get_staff(store, staff_id)
     created: list[Shift] = []
     skipped: list[dict[str, object]] = []
     with store.transaction():
@@ -228,6 +247,14 @@ def materialise_weeks(
     actor = require_actor(actor)
     if not 1 <= weeks <= 52:
         raise ValidationError("weeks must be between 1 and 52")
+    if week_start.weekday() != 0:
+        raise ValidationError("week_start must be a Monday")
+    try:
+        week_start + timedelta(weeks=weeks)
+    except OverflowError as exc:
+        raise ValidationError("rota weeks run past the calendar") from exc
+    if staff_id is not None:
+        get_staff(store, staff_id)
     runs = [
         materialise_week(
             store,

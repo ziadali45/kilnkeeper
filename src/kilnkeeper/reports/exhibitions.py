@@ -31,7 +31,7 @@ def exhibitions_report(store: Store, *, now: datetime | None = None) -> dict[str
               AND s.returned_at IS NULL) AS owed_cents,
           (SELECT COALESCE(SUM(c.amount_cents), 0) FROM charges c
             JOIN exhibition_entries en ON en.id = c.source_id
-            WHERE c.source_type = 'exhibition_entry' AND c.kind = 'exhibition'
+            WHERE c.source_type IN ('exhibition_entry', 'exhibition_entry_refund')
               AND c.voided_at IS NULL AND en.exhibition_id = e.id) AS fees_cents
         FROM exhibitions e ORDER BY e.starts_at, e.id
         """
