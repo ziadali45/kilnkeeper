@@ -460,3 +460,22 @@ def test_withdraw_waitlisted_keeps_queue(memory_store: Store) -> None:
     entries = {e.member_id: e.status for e in list_enrolments(memory_store, offering_id=oid)}
     assert entries == {ada: "enrolled", bob: "withdrawn", cid: "waitlisted"}
     assert member_balance_cents(memory_store, bob) == 0
+
+
+def test_promotion_skips_left_member(memory_store: Store) -> None:
+    from kilnkeeper.enrolments import get_enrolment, withdraw
+
+    oid = offering_id(memory_store, capacity=1)
+    ada, bob, cid = (member(memory_store, name) for name in ("Ada", "Bob", "Cid"))
+    first = enrol(memory_store, offering_id=oid, member_id=ada, actor=ACTOR, now=NOW)
+    waiting_bob = enrol(
+        memory_store, offering_id=oid, member_id=bob, actor=ACTOR, waitlist=True, now=NOW
+    )
+    waiting_cid = enrol(
+        memory_store, offering_id=oid, member_id=cid, actor=ACTOR, waitlist=True, now=NOW
+    )
+    set_member_status(memory_store, bob, "left", actor=ACTOR)
+    withdraw(memory_store, first.id, actor=ACTOR, now=NOW)
+    assert get_enrolment(memory_store, waiting_bob.id).status == "waitlisted"
+    assert member_balance_cents(memory_store, bob) == 0
+    assert get_enrolment(memory_store, waiting_cid.id).status == "enrolled"
