@@ -96,3 +96,11 @@ def test_extend_expiry_rules(memory_store: Store, batch_id: int) -> None:
         extend_batch_expiry(
             memory_store, batch_id, expires_on=date(2027, 3, 31), note="same", actor=ACTOR
         )
+
+
+def test_discarded_batch_is_terminal(memory_store: Store, batch_id: int) -> None:
+    discard_batch(memory_store, batch_id, reason="contaminated", actor=ACTOR)
+    with pytest.raises(ConflictError, match="discarded"):
+        add_water(memory_store, batch_id, volume_ml=100, actor=ACTOR)
+    with pytest.raises(ConflictError, match="discarded"):
+        adjust_batch_volume(memory_store, batch_id, measured_ml=100, actor=ACTOR, note="found")
