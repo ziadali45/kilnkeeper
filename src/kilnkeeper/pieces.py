@@ -44,6 +44,7 @@ def create_piece(
     initial_state: str = "thrown",
     event_note: str = "",
     audit_detail: dict[str, object] | None = None,
+    allow_left_member: bool = False,
 ) -> Piece:
     actor = require_actor(actor)
     cleaned_title = " ".join(title.split())
@@ -52,17 +53,21 @@ def create_piece(
         raise ValidationError("piece title must not be blank")
     if not cleaned_clay:
         raise ValidationError("clay body must not be blank")
-    if weight_grams <= 0:
-        raise ValidationError("weight_grams must be greater than zero")
-    if shelf_units < 1:
-        raise ValidationError("shelf_units must be at least 1")
+    if not 0 < weight_grams <= 100_000:
+        raise ValidationError("weight_grams must be between 1 and 100000")
+    if not 1 <= shelf_units <= 100:
+        raise ValidationError("shelf_units must be between 1 and 100")
+    if len(cleaned_title) > 200:
+        raise ValidationError("piece title must be at most 200 characters")
     if initial_state not in STATES:
         raise ValidationError(f"state must be one of {STATES}, got {initial_state!r}")
     if initial_state == "sold":
         raise ValidationError("a piece becomes sold only through a shop sale")
     stamp = format_instant(now_utc())
     with store.transaction():
-        get_member(store, member_id)
+        maker = get_member(store, member_id)
+        if maker.status == "left" and not allow_left_member:
+            raise ConflictError(f"member {member_id} has left the studio")
         if shelf_resource_id is not None:
             shelf = get_resource(store, shelf_resource_id)
             if shelf.kind != "shelf":

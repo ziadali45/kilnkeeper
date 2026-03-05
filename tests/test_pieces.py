@@ -109,3 +109,31 @@ def test_list_and_counts(memory_store: Store, member_id: int) -> None:
     assert len(list_pieces(memory_store, state="thrown")) == 1
     counts = state_counts(memory_store)
     assert counts["thrown"] == 1 and counts["drying"] == 1 and counts["ready"] == 0
+
+
+def test_create_piece_left_member_and_caps(memory_store: Store, member_id: int) -> None:
+    from kilnkeeper.errors import ConflictError
+    from kilnkeeper.members import set_member_status
+
+    with pytest.raises(ValidationError, match="weight_grams"):
+        create_piece(
+            memory_store,
+            member_id=member_id,
+            title="Big",
+            clay_body="stoneware",
+            weight_grams=10**9,
+            actor=ACTOR,
+        )
+    with pytest.raises(ValidationError, match="shelf_units"):
+        create_piece(
+            memory_store,
+            member_id=member_id,
+            title="Big",
+            clay_body="stoneware",
+            weight_grams=100,
+            shelf_units=10**6,
+            actor=ACTOR,
+        )
+    set_member_status(memory_store, member_id, "left", actor=ACTOR)
+    with pytest.raises(ConflictError, match="has left"):
+        make_piece(memory_store, member_id)
