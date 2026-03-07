@@ -206,7 +206,7 @@ def adjust_gift_card(
     with store.transaction():
         card = get_card(store, card_id)
         status = effective_status(card, card_balance(store, card_id), now=now or now_utc())
-        if status not in ("active", "frozen", "depleted"):
+        if status not in ("active", "depleted"):
             raise ConflictError(
                 f"a {status} gift card cannot be adjusted",
                 details={"gift_card_id": card_id, "status": status},
