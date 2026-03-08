@@ -65,6 +65,8 @@ def create_purchase_order(
 ) -> PurchaseOrder:
     actor = require_actor(actor)
     expected = parse_date(expected_on, field="expected_on") if expected_on else None
+    if expected is not None and expected < now_utc().date().isoformat():
+        raise ValidationError("expected_on must not be in the past")
     stamp = format_instant(now_utc())
     with store.transaction():
         supplier = get_supplier(store, supplier_id)

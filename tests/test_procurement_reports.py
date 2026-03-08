@@ -30,7 +30,9 @@ def _setup(store: Store) -> tuple[int, int, int]:
         store, name="Stoneware clay", actor=ACTOR, reorder_threshold_mg=20 * KG
     )
     record_quote(store, supplier.id, material.id, unit_cost_cents_per_kg=120, actor=ACTOR)
-    order = create_purchase_order(store, supplier.id, actor=ACTOR, expected_on="2020-01-01")
+    order = create_purchase_order(store, supplier.id, actor=ACTOR)
+    # Legacy overdue row: expected date long past (now refused at create).
+    store.execute("UPDATE purchase_orders SET expected_on = '2020-01-01' WHERE id = ?", (order.id,))
     line = add_line(store, order.id, material.id, ordered_mg=25 * KG, actor=ACTOR)
     place_order(store, order.id, actor=ACTOR)
     return order.id, line.id, material.id
