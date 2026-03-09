@@ -51,6 +51,8 @@ def create_commission(
     _check_percent("nonrefundable_deposit_percent", nonrefundable_deposit_percent)
     _check_percent("cancellation_fee_percent", cancellation_fee_percent)
     due = parse_date(due_on, field="due_on") if due_on is not None else None
+    if due is not None and due < now_utc().date().isoformat():
+        raise ValidationError("due_on must not be in the past")
     stamp = format_instant(now_utc())
     with store.transaction():
         client = get_member(store, client_member_id)
@@ -60,7 +62,11 @@ def create_commission(
                 details={"member_id": client_member_id, "status": client.status},
             )
         if maker_member_id is not None:
-            get_member(store, maker_member_id)
+            maker = get_member(store, maker_member_id)
+            if maker.status == "left":
+                raise ConflictError(f"maker {maker_member_id} has left the studio")
+            if maker_member_id == client_member_id:
+                raise ConflictError("the maker cannot commission themselves")
         cursor = store.execute(
             "INSERT INTO commissions (client_member_id, maker_member_id, title,"
             " description, quantity, status, total_price_cents, deposit_percent,"
@@ -163,7 +169,11 @@ def update_commission(
             raise ValidationError("commission title must not be blank")
         due = parse_date(due_on, field="due_on") if due_on is not None else None
         if maker_member_id is not None:
-            get_member(store, maker_member_id)
+            maker = get_member(store, maker_member_id)
+            if maker.status == "left":
+                raise ConflictError(f"maker {maker_member_id} has left the studio")
+            if maker_member_id == current.client_member_id:
+                raise ConflictError("the maker cannot commission themselves")
         store.execute(
             "UPDATE commissions SET title = ?, total_price_cents = ?,"
             " deposit_percent = ?, deposit_due_cents = ?, due_on = ?,"

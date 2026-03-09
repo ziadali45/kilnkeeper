@@ -673,3 +673,25 @@ def test_cancelled_commission_is_terminal(memory_store: Store) -> None:
     with pytest.raises(ConflictError, match="cannot be edited"):
         update_commission(memory_store, commission.id, actor=ACTOR, notes="late")
     assert get_commission(memory_store, commission.id).status == "cancelled"
+
+
+def test_commission_due_and_maker_guards(memory_store: Store) -> None:
+    client = _client(memory_store)
+    with pytest.raises(ValidationError, match="in the past"):
+        create_commission(
+            memory_store,
+            client,
+            title="Vase",
+            total_price_cents=10000,
+            actor=ACTOR,
+            due_on="2020-01-01",
+        )
+    with pytest.raises(ConflictError, match="themselves"):
+        create_commission(
+            memory_store,
+            client,
+            title="Vase",
+            total_price_cents=10000,
+            actor=ACTOR,
+            maker_member_id=client,
+        )
