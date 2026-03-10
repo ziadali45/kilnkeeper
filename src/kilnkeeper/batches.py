@@ -235,6 +235,8 @@ def record_batch_event(
     if (source_type is None) != (source_id is None):
         raise ValidationError("source_type and source_id must be given together")
     batch = get_batch(store, batch_id)
+    if batch.status == "discarded":
+        raise ConflictError(f"glaze batch {batch_id} is discarded and terminal")
     if batch.remaining_volume_ml + volume_ml < 0:
         raise ValidationError(
             f"batch {batch_id} has {batch.remaining_volume_ml} ml left;"

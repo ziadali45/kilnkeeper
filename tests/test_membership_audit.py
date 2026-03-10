@@ -191,7 +191,7 @@ def test_freeze_over_completed_covered_booking_refused(
     memory_store: Store, studio: dict[str, int]
 ) -> None:
     booking_id = covered_booking(memory_store, studio)
-    complete_booking(memory_store, booking_id, actor=ACTOR)
+    complete_booking(memory_store, booking_id, actor=ACTOR, now=at(10, 12))
     with pytest.raises(ConflictError) as caught:
         freeze_period(
             memory_store,

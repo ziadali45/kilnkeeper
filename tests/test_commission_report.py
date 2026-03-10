@@ -19,7 +19,9 @@ def test_commissions_report_pipeline_and_overdue(memory_store: Store) -> None:
         title="Dinner set",
         total_price_cents=10_000,
         actor=ACTOR,
-        due_on="2026-01-01",
+    )
+    memory_store.execute(
+        "UPDATE commissions SET due_on = '2026-01-01' WHERE id = ?", (commission.id,)
     )
     accept_commission(memory_store, commission.id, actor=ACTOR)
     pay_commission(memory_store, commission.id, amount_cents=2_000, actor=ACTOR)

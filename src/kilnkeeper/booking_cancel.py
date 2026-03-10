@@ -39,6 +39,8 @@ def cancel_booking(
         booking = get_booking(store, booking_id)
         if booking.status != "confirmed":
             raise ConflictError(f"booking {booking_id} is {booking.status}, cannot cancel")
+        if moment >= booking.window.end:
+            raise ConflictError(f"booking {booking_id} has ended; complete it or mark no-show")
         late = booking.window.start - moment < LATE_CANCEL_WINDOW
         # The fee is 50% of the net price; a fully covered late cancel
         # costs the allowance but no money. An early cancel hands the
@@ -146,6 +148,11 @@ def complete_booking(
         booking = get_booking(store, booking_id)
         if booking.status != "confirmed":
             raise ConflictError(f"booking {booking_id} is {booking.status}")
+        if moment < booking.window.start:
+            raise ConflictError(
+                f"booking {booking_id} has not started yet; it cannot be "
+                + ("no-show" if no_show else "completed")
+            )
         status = "no_show" if no_show else "completed"
         store.execute(
             "UPDATE bookings SET status = ?, updated_at = ? WHERE id = ?",

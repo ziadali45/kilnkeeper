@@ -183,3 +183,11 @@ def test_garbage_dates_refused(memory_store: Store) -> None:
         )
     with pytest.raises(ValidationError):
         create_purchase_order(memory_store, supplier_id, actor=ACTOR, expected_on="soon")
+
+
+def test_expected_on_in_past_refused(memory_store: Store) -> None:
+    from kilnkeeper.errors import ValidationError
+
+    supplier_id, _material_id = _supplier_and_material(memory_store)
+    with pytest.raises(ValidationError, match="in the past"):
+        create_purchase_order(memory_store, supplier_id, actor=ACTOR, expected_on="2020-01-01")

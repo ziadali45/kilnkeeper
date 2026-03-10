@@ -273,6 +273,16 @@ def _promote_next(
     candidate = None
     for row in rows:
         candidate = get_enrolment(store, int(row["id"]))
+        if get_member(store, candidate.member_id).status == "left":
+            store.audit(
+                actor=actor,
+                action="class.promotion_skipped",
+                entity="enrolment",
+                entity_id=candidate.id,
+                detail={"offering_id": offering_id, "reason": "member left"},
+            )
+            candidate = None
+            continue
         try:
             _check_member_free(store, candidate.member_id, offering_id)
         except ConflictError:

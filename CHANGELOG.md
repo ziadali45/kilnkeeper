@@ -6,6 +6,16 @@ source of truth and packaging reads it from there.
 
 ## Unreleased
 
+## 0.31.0 — 2026-12-27
+
+- Audit fixes: membership charge cannot be voided (coverage would
+  stay live); class promotion skips members who left; discarded
+  glaze batch is terminal; booking complete/cancel time guards;
+  piece creation refuses left members (import exempt) and caps
+  weight/shelf units/title; frozen gift card cannot be adjusted;
+  purchase-order expected_on and commission due_on not in the past;
+  commission maker must be active and not the client.
+
 ## 0.30.0 — 2026-12-27
 
 - Final-stretch audit fixes: exhibition open refuses out-of-service

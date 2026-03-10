@@ -243,3 +243,15 @@ def test_booking_replay_rejects_different_promo_terms(
     assert replay.id == booking.id  # type: ignore[attr-defined]
     with pytest.raises(ConflictError, match="different booking"):
         book(memory_store, studio, request_id="book-9")
+
+
+def test_booking_time_guards(memory_store: Store, studio: dict[str, int]) -> None:
+    from kilnkeeper.bookings import complete_booking
+
+    booking = book(memory_store, studio)
+    with pytest.raises(ConflictError, match="has not started"):
+        complete_booking(memory_store, booking.id, actor=ACTOR, now=NOW)  # type: ignore[attr-defined]
+    with pytest.raises(ConflictError, match="has ended"):
+        cancel_booking(memory_store, booking.id, actor=ACTOR, now=at(2, 12))  # type: ignore[attr-defined]
+    done = complete_booking(memory_store, booking.id, actor=ACTOR, now=at(2, 10))  # type: ignore[attr-defined]
+    assert done.status == "completed"

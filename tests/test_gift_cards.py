@@ -308,3 +308,17 @@ def test_adjust_gift_card_signed_with_note(memory_store: Store) -> None:
     void_card(memory_store, card_id, actor="desk", reason="fraud")
     with pytest.raises(ConflictError, match="cannot be adjusted"):
         adjust_gift_card(memory_store, card_id, amount_cents=100, actor="desk", note="revive")
+
+
+def test_adjust_frozen_card_refused(memory_store: Store) -> None:
+    from kilnkeeper.errors import ConflictError
+    from kilnkeeper.gift_cards import adjust_gift_card
+    from kilnkeeper.gift_issue import issue_gift_card
+    from kilnkeeper.gift_lifecycle import freeze_card
+
+    issued = issue_gift_card(memory_store, amount_cents=5000, actor="desk")
+    freeze_card(memory_store, issued.card.id, actor="desk", reason="reported lost")
+    with pytest.raises(ConflictError, match="cannot be adjusted"):
+        adjust_gift_card(
+            memory_store, issued.card.id, amount_cents=500, actor="desk", note="top up"
+        )

@@ -192,5 +192,5 @@ def test_fully_covered_late_cancel_costs_no_money(
 
 def test_no_show_forfeits_minutes(memory_store: Store, studio: dict[str, int]) -> None:
     booking = book(memory_store, studio, Window(at(10, 10), at(10, 11, 30)))
-    complete_booking(memory_store, booking.id, actor=ACTOR, no_show=True)  # type: ignore[attr-defined]
+    complete_booking(memory_store, booking.id, actor=ACTOR, no_show=True, now=at(10, 10))  # type: ignore[attr-defined]
     assert allowance_balance(memory_store, studio["period"], "wheel_minutes") == 0

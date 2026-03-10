@@ -93,8 +93,9 @@ def test_booking_create_list_show_complete(db: str, capsys: pytest.CaptureFixtur
     assert main(["--db", db, "--json", "booking", "show", "1"]) == 0
     assert json.loads(capsys.readouterr().out)["id"] == 1
 
-    assert main(["--db", db, "booking", "complete", "1", "--actor", "desk"]) == 0
-    assert "status=completed" in capsys.readouterr().out
+    # A future booking cannot be completed before it starts.
+    assert main(["--db", db, "booking", "complete", "1", "--actor", "desk"]) == 1
+    assert "has not started" in capsys.readouterr().err
 
 
 def test_booking_conflict_exit_1_and_bad_time_exit_2(

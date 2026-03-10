@@ -201,6 +201,7 @@ def _apply_piece_row(
         initial_state=state,
         event_note="imported" if state != "thrown" else "",
         audit_detail={"via": "import", "row": row.number},
+        allow_left_member=True,
     )
     return RowResult(
         row=row.number,

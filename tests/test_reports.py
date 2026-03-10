@@ -58,7 +58,13 @@ def test_utilisation_clipping_no_show_buffer_maintenance(memory_store: Store) ->
         actor=ACTOR,
         now=now,
     )
-    complete_booking(memory_store, no_show.id, actor=ACTOR, no_show=True, now=now)
+    complete_booking(
+        memory_store,
+        no_show.id,
+        actor=ACTOR,
+        no_show=True,
+        now=datetime(2027, 3, 1, 2, tzinfo=UTC),
+    )
     cancelled = create_booking(
         memory_store,
         member_id=member.id,

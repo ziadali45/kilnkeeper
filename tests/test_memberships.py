@@ -443,3 +443,19 @@ def test_membership_promo_and_gift_tender(memory_store: Store, studio: dict[str,
     assert period.promo_discount_cents == 900
     assert period.price_cents == 8100
     assert member_balance_cents(memory_store, studio["member"]) == 0
+
+
+def test_void_membership_charge_refused(memory_store: Store, studio: dict[str, int]) -> None:
+    from kilnkeeper.billing import void_charge
+
+    sell_period(
+        memory_store,
+        member_id=studio["member"],
+        plan_id=studio["plan"],
+        actor=ACTOR,
+        starts_at=START,
+    )
+    charge = list_charges(memory_store, member_id=studio["member"])[0]
+    with pytest.raises(ConflictError, match="cancel the membership"):
+        void_charge(memory_store, charge.id, actor=ACTOR, reason="free month")
+    assert member_balance_cents(memory_store, studio["member"]) == 9000
