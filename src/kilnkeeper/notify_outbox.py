@@ -94,6 +94,10 @@ def enqueue_message(
             body = rendered_body if body is None else body
         else:
             subject, body = render_template(kind, subject, body, values)
+        if len(subject) > 300:
+            raise ValidationError("message subject must be at most 300 characters")
+        if len(body) > 20000:
+            raise ValidationError("message body must be at most 20000 characters")
         stamp = format_instant(now or now_utc())
         cursor = store.execute(
             "INSERT INTO notification_outbox (member_id, kind, channel,"
