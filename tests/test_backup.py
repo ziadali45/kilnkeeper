@@ -204,3 +204,10 @@ def test_verify_rejects_non_database_and_empty_schema(tmp_path: Path) -> None:
     with pytest.raises(EnvironmentError_) as caught:
         verify_backup(empty, no_manifest=True)
     assert caught.value.details["check"] == "schema"
+
+
+def test_restore_onto_itself_refused(store: Store, tmp_path: Path) -> None:
+    destination = tmp_path / "backup.db"
+    create_backup(store, destination, actor=ACTOR)
+    with pytest.raises(EnvironmentError_, match="same file"):
+        restore_backup(destination, destination, actor=ACTOR, force=True)
