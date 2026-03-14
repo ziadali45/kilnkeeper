@@ -73,3 +73,24 @@ def test_update_contact_and_list_filters(memory_store: Store) -> None:
 def test_missing_member(memory_store: Store) -> None:
     with pytest.raises(NotFoundError):
         get_member(memory_store, 999)
+
+
+def test_joined_on_sanity(memory_store: Store) -> None:
+    from datetime import date
+
+    with pytest.raises(ValidationError, match="future"):
+        create_member(
+            memory_store,
+            name="Ada",
+            email="ada@example.org",
+            actor=ACTOR,
+            joined_on=date(2999, 1, 1),
+        )
+    with pytest.raises(ValidationError, match="early"):
+        create_member(
+            memory_store,
+            name="Ada",
+            email="ada@example.org",
+            actor=ACTOR,
+            joined_on=date(1800, 1, 1),
+        )
