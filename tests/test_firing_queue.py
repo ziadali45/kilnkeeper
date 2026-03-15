@@ -275,3 +275,13 @@ def test_firing_queue_report(memory_store: Store) -> None:
         firing_queue_report(memory_store, stale_days=-1)
     with pytest.raises(ValidationError):
         firing_queue_report(memory_store, limit=0)
+
+
+def test_cracking_queued_piece_cancels_entry(memory_store: Store) -> None:
+    member_id = _member(memory_store)
+    piece_id = _piece(memory_store, member_id)
+    entry = enqueue_piece(memory_store, piece_id, kind="bisque", actor=ACTOR, now=NOW)
+    transition_piece(memory_store, piece_id, "cracked", actor=ACTOR)
+    assert list_entries(memory_store, status="waiting") == []
+    cancelled = list_entries(memory_store, status="cancelled")
+    assert [item.id for item in cancelled] == [entry.id]
