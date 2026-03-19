@@ -275,3 +275,48 @@ def test_firing_queue_report(memory_store: Store) -> None:
         firing_queue_report(memory_store, stale_days=-1)
     with pytest.raises(ValidationError):
         firing_queue_report(memory_store, limit=0)
+
+
+def test_cracking_queued_piece_cancels_entry(memory_store: Store) -> None:
+    member_id = _member(memory_store)
+    piece_id = _piece(memory_store, member_id)
+    entry = enqueue_piece(memory_store, piece_id, kind="bisque", actor=ACTOR, now=NOW)
+    transition_piece(memory_store, piece_id, "cracked", actor=ACTOR)
+    assert list_entries(memory_store, status="waiting") == []
+    cancelled = list_entries(memory_store, status="cancelled")
+    assert [item.id for item in cancelled] == [entry.id]
+
+
+def test_assign_entry_kind_mismatch_refused(memory_store: Store) -> None:
+    from kilnkeeper.firing_queue import assign_entry
+    from kilnkeeper.loads import plan_load
+    from kilnkeeper.timewin import Window
+
+    member_id = _member(memory_store)
+    kiln = create_resource(
+        memory_store,
+        kind="kiln",
+        name="Kiln 1",
+        actor=ACTOR,
+        capacity=10,
+        max_temp_c=1300,
+    )
+    glaze = create_program(
+        memory_store,
+        name="Glaze",
+        kind="glaze",
+        target_temp_c=1200,
+        ramp_c_per_hour=200,
+        actor=ACTOR,
+    )
+    piece_id = _piece(memory_store, member_id)
+    entry = enqueue_piece(memory_store, piece_id, kind="bisque", actor=ACTOR, now=NOW)
+    load = plan_load(
+        memory_store,
+        kiln_resource_id=kiln.id,
+        program_id=glaze.id,
+        window=Window(NOW + timedelta(days=1), NOW + timedelta(days=1, hours=12)),
+        actor=ACTOR,
+    )
+    with pytest.raises(ConflictError, match="cannot join"):
+        assign_entry(memory_store, entry.id, load_id=load.id, actor=ACTOR)

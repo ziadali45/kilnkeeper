@@ -258,6 +258,15 @@ def assign_entry(store: Store, entry_id: int, *, load_id: int, actor: str) -> Qu
                 f"a {entry.status} queue entry cannot be assigned",
                 details={"entry_id": entry_id, "from": entry.status},
             )
+        load_row = store.one("SELECT program_id FROM kiln_loads WHERE id = ?", (load_id,))
+        if load_row is None:
+            raise ConflictError(f"kiln load {load_id} does not exist")
+        program = get_program(store, int(load_row["program_id"]))
+        if program.kind != entry.kind:
+            raise ConflictError(
+                f"a {entry.kind} queue entry cannot join a {program.kind} load",
+                details={"entry_id": entry_id, "load_id": load_id},
+            )
         stamp = format_instant(now_utc())
         store.execute(
             "UPDATE firing_queue_entries SET status = 'assigned',"

@@ -292,6 +292,8 @@ def restore_backup(
     backup; if that fails, restore aborts with the target untouched.
     """
     actor = require_actor(actor)
+    if backup_path.resolve() == target_path.resolve():
+        raise EnvironmentError_("backup and target are the same file")
     verified = verify_backup(backup_path)
     schema_version = verified["schema_version"]
     assert isinstance(schema_version, int)

@@ -170,6 +170,14 @@ def transition_piece(
             "UPDATE pieces SET state = ?, updated_at = ? WHERE id = ?",
             (to_state, stamp, piece_id),
         )
+        if to_state in ("cracked", "discarded"):
+            store.execute(
+                "UPDATE firing_queue_entries SET status = 'cancelled',"
+                " cancelled_at = ?, cancelled_by = ?,"
+                " cancel_reason = ?, updated_at = ?"
+                " WHERE piece_id = ? AND status = 'waiting'",
+                (stamp, actor, f"piece {to_state}", stamp, piece_id),
+            )
         store.execute(
             "INSERT INTO piece_events (piece_id, from_state, to_state, actor, note, created_at)"
             " VALUES (?, ?, ?, ?, ?, ?)",

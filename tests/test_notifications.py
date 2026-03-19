@@ -318,3 +318,27 @@ def test_enqueue_unknown_kind_and_channel_refused(memory_store: Store) -> None:
             actor=ACTOR,
             dedupe_key="bogus:2",
         )
+
+
+def test_enqueue_subject_body_caps(memory_store: Store) -> None:
+    member_id = _member(memory_store)
+    with pytest.raises(ValidationError, match="subject"):
+        enqueue_message(
+            memory_store,
+            member_id=member_id,
+            kind="manual",
+            dedupe_key="cap-1",
+            actor=ACTOR,
+            subject="x" * 301,
+            body="hi",
+        )
+    with pytest.raises(ValidationError, match="body"):
+        enqueue_message(
+            memory_store,
+            member_id=member_id,
+            kind="manual",
+            dedupe_key="cap-2",
+            actor=ACTOR,
+            subject="hi",
+            body="x" * 20001,
+        )

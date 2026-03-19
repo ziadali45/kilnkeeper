@@ -91,7 +91,12 @@ def create_member(
     actor = require_actor(actor)
     cleaned_name = clean_name(name)
     cleaned_email = clean_email(email)
-    joined = (joined_on or now_utc().date()).isoformat()
+    joined_date = joined_on or now_utc().date()
+    if joined_date > now_utc().date():
+        raise ValidationError("joined_on must not be in the future")
+    if joined_date.year < 1900:
+        raise ValidationError("joined_on is implausibly early")
+    joined = joined_date.isoformat()
     stamp = format_instant(now_utc())
     with store.transaction():
         existing = find_member_by_email(store, cleaned_email)

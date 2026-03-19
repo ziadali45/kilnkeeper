@@ -6,6 +6,13 @@ source of truth and packaging reads it from there.
 
 ## Unreleased
 
+## 0.32.0 — 2026-12-27
+
+- Notification subject/body caps; member joined_on sanity; restore
+  onto itself refused clearly; cracking/discarding a queued piece
+  cancels its firing-queue entry; queue assign validates the load
+  program kind against the entry kind.
+
 ## 0.31.0 — 2026-12-27
 
 - Audit fixes: membership charge cannot be voided (coverage would
