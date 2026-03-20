@@ -29,6 +29,42 @@ from kilnkeeper.members import get_member
 from kilnkeeper.query import ClauseBuilder, page_clause
 from kilnkeeper.store import Store
 
+SOURCE_TYPES = (
+    "booking",
+    "class_clay_issue",
+    "commission",
+    "commission_cancellation",
+    "commission_final",
+    "commission_milestone",
+    "commission_refund_payout",
+    "enrolment",
+    "enrolment_refund",
+    "exhibition_entry",
+    "exhibition_entry_refund",
+    "exhibition_sale",
+    "exhibition_sale_return",
+    "gift_card",
+    "gift_card_event",
+    "gift_card_issue",
+    "gift_card_replaced",
+    "gift_card_replacement",
+    "gift_card_void",
+    "gift_expiry",
+    "gift_redemption_reversal",
+    "glaze_application",
+    "glaze_batch",
+    "goods_receipt_line",
+    "kiln_load_item",
+    "member",
+    "membership_period",
+    "piece",
+    "shop_return",
+    "shop_sale",
+    "shop_sale_item",
+    "shop_void",
+    "waitlist_entry",
+)
+
 
 def create_charge(
     store: Store,
@@ -54,6 +90,12 @@ def create_charge(
         raise ValidationError("a charge needs a description")
     if (source_type is None) != (source_id is None):
         raise ValidationError("source_type and source_id must be given together")
+    if source_type is not None and source_type not in SOURCE_TYPES:
+        raise ValidationError(f"unknown source_type {source_type!r}")
+    if isinstance(amount_cents, bool) or not isinstance(amount_cents, int):
+        raise ValidationError("amount_cents must be an integer number of cents")
+    if abs(amount_cents) > 100_000_000:
+        raise ValidationError("amount_cents is implausibly large")
     with store.transaction():
         get_member(store, member_id)
         if source_type is not None and source_id is not None:
@@ -118,6 +160,12 @@ def record_payment(
         raise ValidationError("a payment must be greater than zero")
     if (source_type is None) != (source_id is None):
         raise ValidationError("source_type and source_id must be given together")
+    if source_type is not None and source_type not in SOURCE_TYPES:
+        raise ValidationError(f"unknown source_type {source_type!r}")
+    if isinstance(amount_cents, bool) or not isinstance(amount_cents, int):
+        raise ValidationError("amount_cents must be an integer number of cents")
+    if abs(amount_cents) > 100_000_000:
+        raise ValidationError("amount_cents is implausibly large")
     with store.transaction():
         get_member(store, member_id)
         if source_type is not None and source_id is not None:

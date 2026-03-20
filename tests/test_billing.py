@@ -163,3 +163,14 @@ def test_sourced_payment_replays_and_conflicts(memory_store: Store, member_id: i
         record_payment(
             memory_store, member_id=member_id, amount_cents=100, actor=ACTOR, method="gift_card"
         )
+
+
+def test_charge_source_and_amount_validation(memory_store: Store, member_id: int) -> None:
+    with pytest.raises(ValidationError, match="source_type"):
+        charge(memory_store, member_id, source_type="bogus", source_id=99999)
+    with pytest.raises(ValidationError, match="integer"):
+        charge(memory_store, member_id, 10.5)  # type: ignore[arg-type]
+    with pytest.raises(ValidationError, match="integer"):
+        charge(memory_store, member_id, True)  # type: ignore[arg-type]
+    with pytest.raises(ValidationError, match="large"):
+        charge(memory_store, member_id, 10**18)
