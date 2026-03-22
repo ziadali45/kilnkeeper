@@ -60,6 +60,8 @@ def sell_period(
     """
     actor = require_actor(actor)
     start = second_precision(starts_at or now_utc())
+    if start < now_utc() - timedelta(days=90):
+        raise ValidationError("a membership period cannot start over 90 days ago")
     with store.transaction():
         member = get_member(store, member_id)
         if member.status == "left":
