@@ -6,6 +6,12 @@ source of truth and packaging reads it from there.
 
 ## Unreleased
 
+## 0.33.0 — 2026-12-27
+
+- Billing validates charge/payment source types against the known
+  set and rejects non-integer or implausibly large amounts.
+  Membership periods cannot start over 90 days in the past.
+
 ## 0.32.0 — 2026-12-27
 
 - Notification subject/body caps; member joined_on sanity; restore
