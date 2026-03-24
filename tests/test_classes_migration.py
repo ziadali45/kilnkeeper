@@ -52,7 +52,7 @@ def test_migration_18_preserves_charges_and_indexes(tmp_path: Path) -> None:
             )
         }
         assert {"charges_source_idx", "charges_member_idx", "charges_created_kind_idx"} <= indexes
-        for kind in ("class", "shop"):
+        for kind, source in (("class", "enrolment"), ("shop", "shop_sale")):
             charge = create_charge(
                 store,
                 member_id=1,
@@ -60,7 +60,7 @@ def test_migration_18_preserves_charges_and_indexes(tmp_path: Path) -> None:
                 amount_cents=1000,
                 description=f"{kind} charge",
                 actor="desk",
-                source_type=f"{kind}_source",
+                source_type=source,
                 source_id=1,
             )
             again = create_charge(
@@ -70,7 +70,7 @@ def test_migration_18_preserves_charges_and_indexes(tmp_path: Path) -> None:
                 amount_cents=1000,
                 description=f"{kind} charge",
                 actor="desk",
-                source_type=f"{kind}_source",
+                source_type=source,
                 source_id=1,
             )
             assert again.id == charge.id

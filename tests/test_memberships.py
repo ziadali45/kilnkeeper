@@ -459,3 +459,16 @@ def test_void_membership_charge_refused(memory_store: Store, studio: dict[str, i
     with pytest.raises(ConflictError, match="cancel the membership"):
         void_charge(memory_store, charge.id, actor=ACTOR, reason="free month")
     assert member_balance_cents(memory_store, studio["member"]) == 9000
+
+
+def test_sell_period_backdate_cap(memory_store: Store, studio: dict[str, int]) -> None:
+    from datetime import UTC, datetime
+
+    with pytest.raises(ValidationError, match="90 days"):
+        sell_period(
+            memory_store,
+            member_id=studio["member"],
+            plan_id=studio["plan"],
+            actor=ACTOR,
+            starts_at=datetime(2020, 1, 1, tzinfo=UTC),
+        )
