@@ -147,7 +147,7 @@ def test_class_cli_end_to_end(cli_db: str, capsys: pytest.CaptureFixture[str]) -
             "--actor",
             "desk",
         )
-        == 0
+        == 1
     )
     capsys.readouterr()
     # A future session cannot be completed (or paid) early.

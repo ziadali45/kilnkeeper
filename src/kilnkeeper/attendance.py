@@ -8,6 +8,8 @@ material stock ledger; overage is refused and sold through the shop.
 
 from __future__ import annotations
 
+from datetime import datetime
+
 from kilnkeeper.enrolments import get_enrolment, list_enrolments
 from kilnkeeper.errors import ConflictError, ValidationError, require_actor
 from kilnkeeper.materials import consume_material
@@ -19,7 +21,13 @@ MARKS = ("present", "late", "absent", "excused")
 
 
 def record_attendance(
-    store: Store, *, session_id: int, enrolment_id: int, mark: str, actor: str
+    store: Store,
+    *,
+    session_id: int,
+    enrolment_id: int,
+    mark: str,
+    actor: str,
+    now: datetime | None = None,
 ) -> dict[str, object]:
     actor = require_actor(actor)
     if mark not in MARKS:
@@ -33,6 +41,8 @@ def record_attendance(
             raise ConflictError(f"enrolment {enrolment_id} is {enrolment.status}")
         if session.status == "cancelled":
             raise ConflictError("cannot record attendance for a cancelled session")
+        if (now or now_utc()) < session.window.start:
+            raise ConflictError("attendance cannot be recorded before the session starts")
         existing = store.one(
             "SELECT id, mark FROM attendance WHERE session_id = ? AND enrolment_id = ?",
             (session_id, enrolment_id),
