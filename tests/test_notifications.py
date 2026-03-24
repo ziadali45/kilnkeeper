@@ -342,3 +342,29 @@ def test_enqueue_subject_body_caps(memory_store: Store) -> None:
             subject="hi",
             body="x" * 20001,
         )
+
+
+def test_mark_delivery_before_schedule_refused(memory_store: Store) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    member_id = _member(memory_store)
+    message = enqueue_message(
+        memory_store,
+        member_id=member_id,
+        kind="manual",
+        dedupe_key="sched-1",
+        actor=ACTOR,
+        subject="hi",
+        body="hi",
+        scheduled_for=datetime(2099, 1, 1, tzinfo=UTC),
+    )
+    with pytest.raises(ConflictError, match="scheduled"):
+        mark_delivery(memory_store, message.id, outcome="sent", actor=ACTOR)
+    sent = mark_delivery(
+        memory_store,
+        message.id,
+        outcome="sent",
+        actor=ACTOR,
+        now=datetime(2099, 1, 1, tzinfo=UTC) + timedelta(hours=1),
+    )
+    assert sent.status == "sent"
