@@ -6,6 +6,12 @@ source of truth and packaging reads it from there.
 
 ## Unreleased
 
+## 0.34.0 — 2026-12-27
+
+- Notification delivery cannot predate its schedule; class
+  attendance cannot be recorded before the session starts; gift
+  redemption request ids refuse reuse for a different member.
+
 ## 0.33.0 — 2026-12-27
 
 - Billing validates charge/payment source types against the known
