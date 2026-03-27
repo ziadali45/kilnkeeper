@@ -322,3 +322,32 @@ def test_adjust_frozen_card_refused(memory_store: Store) -> None:
         adjust_gift_card(
             memory_store, issued.card.id, amount_cents=500, actor="desk", note="top up"
         )
+
+
+def test_redeem_request_id_member_mismatch(memory_store: Store) -> None:
+    from kilnkeeper.errors import ConflictError
+    from kilnkeeper.gift_issue import issue_gift_card
+    from kilnkeeper.gift_redemption import redeem_to_member
+    from kilnkeeper.members import create_member
+
+    ada = create_member(memory_store, name="Ada", email="ada@example.org", actor="desk")
+    bo = create_member(memory_store, name="Bo", email="bo@example.org", actor="desk")
+    issued = issue_gift_card(memory_store, amount_cents=5000, actor="desk")
+    assert issued.code is not None
+    redeem_to_member(
+        memory_store,
+        code=issued.code,
+        member_id=ada.id,
+        amount_cents=1000,
+        actor="desk",
+        request_id="r1",
+    )
+    with pytest.raises(ConflictError, match="different member"):
+        redeem_to_member(
+            memory_store,
+            code=issued.code,
+            member_id=bo.id,
+            amount_cents=1000,
+            actor="desk",
+            request_id="r1",
+        )

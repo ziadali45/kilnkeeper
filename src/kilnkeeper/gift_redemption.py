@@ -84,6 +84,11 @@ def redeem_to_member(
                         details={"request_id": request_id},
                     )
                 payment = get_payment(store, int(prior["payment_id"]))
+                if payment.member_id != member_id:
+                    raise ConflictError(
+                        "request_id was already used for a different member",
+                        details={"request_id": request_id},
+                    )
                 return Redemption(
                     get_card(store, card.id), payment, amount_cents, card_balance(store, card.id)
                 )
