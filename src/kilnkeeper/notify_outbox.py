@@ -247,6 +247,11 @@ def mark_delivery(
                 details={"message_id": message_id, "from": message.status},
             )
         stamp = format_instant(now or now_utc())
+        if message.scheduled_for is not None and stamp < message.scheduled_for:
+            raise ConflictError(
+                f"message {message_id} is scheduled for {message.scheduled_for}; "
+                "it cannot be marked delivered before then"
+            )
         store.execute(
             "INSERT INTO notification_deliveries (outbox_id, outcome, provider,"
             " provider_ref, error, actor, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",

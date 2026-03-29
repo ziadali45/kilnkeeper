@@ -25,7 +25,7 @@ from kilnkeeper.resources import create_resource
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import Window
 from test_enrolments import member, offering_id
-from test_offerings import NOW, windows
+from test_offerings import FIRST, NOW, windows
 
 ACTOR = "desk"
 
@@ -130,10 +130,20 @@ def test_attendance_roster_and_clay(memory_store: Store) -> None:
     enrolled = enrol(memory_store, offering_id=offering.id, member_id=bob, actor=ACTOR, now=NOW)
     session = list_sessions(memory_store, offering.id)[0]
     record_attendance(
-        memory_store, session_id=session.id, enrolment_id=enrolled.id, mark="late", actor=ACTOR
+        memory_store,
+        session_id=session.id,
+        enrolment_id=enrolled.id,
+        mark="late",
+        actor=ACTOR,
+        now=FIRST,
     )
     again = record_attendance(
-        memory_store, session_id=session.id, enrolment_id=enrolled.id, mark="late", actor=ACTOR
+        memory_store,
+        session_id=session.id,
+        enrolment_id=enrolled.id,
+        mark="late",
+        actor=ACTOR,
+        now=FIRST,
     )
     assert again["mark"] == "late"
     with pytest.raises(ConflictError):
@@ -295,3 +305,19 @@ def test_enrol_after_cancelled_session_charges_remaining_share(
     enrolled = enrol(memory_store, offering_id=oid, member_id=ada, actor=ACTOR, now=NOW)
     assert enrolled.fee_charged_cents == 6000
     assert member_balance_cents(memory_store, ada) == 6000
+
+
+def test_attendance_before_session_refused(memory_store: Store) -> None:
+    oid = offering_id(memory_store)
+    ada = member(memory_store, "Ada")
+    enrolled = enrol(memory_store, offering_id=oid, member_id=ada, actor=ACTOR, now=NOW)
+    session = list_sessions(memory_store, oid)[0]
+    with pytest.raises(ConflictError, match="before the session"):
+        record_attendance(
+            memory_store,
+            session_id=session.id,
+            enrolment_id=enrolled.id,
+            mark="present",
+            actor=ACTOR,
+            now=NOW,
+        )
