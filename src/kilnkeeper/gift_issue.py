@@ -96,9 +96,13 @@ def issue_gift_card(
                     )
                 return IssuedCard(card, None, card_balance(store, card.id))
         if purchaser_member_id is not None:
-            get_member(store, purchaser_member_id)
+            purchaser = get_member(store, purchaser_member_id)
+            if purchaser.status == "left" and method != "comp":
+                raise ConflictError("a member who has left cannot buy gift cards")
         if recipient_member_id is not None:
-            get_member(store, recipient_member_id)
+            recipient = get_member(store, recipient_member_id)
+            if recipient.status == "left":
+                raise ConflictError("a member who has left cannot receive gift cards")
         code = generate_code()
         cursor = store.execute(
             "INSERT INTO gift_cards (code_hash, code_last4, face_cents,"
