@@ -6,6 +6,11 @@ source of truth and packaging reads it from there.
 
 ## Unreleased
 
+## 0.35.0 — 2026-12-27
+
+- Gift cards cannot be issued to or bought by members who left
+  (comp exempt for the purchaser).
+
 ## 0.34.0 — 2026-12-27
 
 - Notification delivery cannot predate its schedule; class
