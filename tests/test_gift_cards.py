@@ -351,3 +351,14 @@ def test_redeem_request_id_member_mismatch(memory_store: Store) -> None:
             actor="desk",
             request_id="r1",
         )
+
+
+def test_issue_left_purchaser_refused(memory_store: Store) -> None:
+    from kilnkeeper.errors import ConflictError
+    from kilnkeeper.gift_issue import issue_gift_card
+    from kilnkeeper.members import create_member, set_member_status
+
+    ada = create_member(memory_store, name="Ada", email="ada@example.org", actor="desk")
+    set_member_status(memory_store, ada.id, "left", actor="desk")
+    with pytest.raises(ConflictError, match="has left"):
+        issue_gift_card(memory_store, amount_cents=1000, actor="desk", purchaser_member_id=ada.id)
