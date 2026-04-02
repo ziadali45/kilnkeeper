@@ -6,6 +6,10 @@ source of truth and packaging reads it from there.
 
 ## Unreleased
 
+## 0.36.0 — 2026-12-27
+
+- Glaze coats capped at 10 (record-only field, sanity bound).
+
 ## 0.35.0 — 2026-12-27
 
 - Gift cards cannot be issued to or bought by members who left
