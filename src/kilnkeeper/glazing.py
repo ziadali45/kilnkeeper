@@ -170,8 +170,8 @@ def apply_glaze(
         raise ValidationError("request_id must not be blank")
     if volume_ml <= 0:
         raise ValidationError("glaze volume must be greater than zero")
-    if coats < 1:
-        raise ValidationError("coats must be at least 1")
+    if not 1 <= coats <= 10:
+        raise ValidationError("coats must be between 1 and 10")
     if method not in METHODS:
         raise ValidationError(f"method must be one of {METHODS}, got {method!r}")
     today = on or now_utc().date()
