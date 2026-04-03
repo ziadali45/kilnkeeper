@@ -288,3 +288,17 @@ def test_toxic_material_blocks_food_safe_recipe(memory_store: Store) -> None:
             actor=ACTOR,
             food_safe=True,
         )
+
+
+def test_coats_cap(memory_store: Store, studio: dict[str, int]) -> None:
+    from kilnkeeper.errors import ValidationError
+
+    with pytest.raises(ValidationError, match="coats"):
+        apply_glaze(
+            memory_store,
+            piece_id=studio["piece"],
+            batch_id=studio["batch"],
+            volume_ml=100,
+            coats=100,
+            actor=ACTOR,
+        )
