@@ -177,6 +177,8 @@ and load windows are ISO-8601 datetimes with a timezone, for example
   commit/release conventions.
 - [Security](SECURITY.md) — the local threat model.
 - [FAQ](docs/faq.md) — sending, queue order, balances and retries.
+- [Troubleshooting](docs/troubleshooting.md) — doctor first, then
+  the common stuck states and what unwinds them.
 
 ## Development
 
