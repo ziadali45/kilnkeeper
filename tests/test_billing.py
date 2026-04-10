@@ -174,3 +174,22 @@ def test_charge_source_and_amount_validation(memory_store: Store, member_id: int
         charge(memory_store, member_id, True)  # type: ignore[arg-type]
     with pytest.raises(ValidationError, match="large"):
         charge(memory_store, member_id, 10**18)
+
+
+def test_payment_amount_validation(memory_store: Store, member_id: int) -> None:
+    with pytest.raises(ValidationError, match="integer"):
+        record_payment(
+            memory_store,
+            member_id=member_id,
+            amount_cents=10.5,
+            actor=ACTOR,  # type: ignore[arg-type]
+        )
+    with pytest.raises(ValidationError, match="source_type"):
+        record_payment(
+            memory_store,
+            member_id=member_id,
+            amount_cents=100,
+            actor=ACTOR,
+            source_type="bogus",
+            source_id=1,
+        )
