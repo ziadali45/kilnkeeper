@@ -6,6 +6,10 @@ source of truth and packaging reads it from there.
 
 ## Unreleased
 
+## 0.38.0 — 2026-12-27
+
+- Payment amount/source validation tests.
+
 ## 0.37.0 — 2026-12-27
 
 - Troubleshooting guide linked from the README.
