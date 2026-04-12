@@ -45,3 +45,8 @@ def test_require_actor_trims_and_rejects_blank() -> None:
         require_actor("   ")
     with pytest.raises(ValidationError):
         require_actor("x" * 81)
+
+
+def test_require_actor_rejects_non_string() -> None:
+    with pytest.raises(ValidationError):
+        require_actor(None)  # type: ignore[arg-type]

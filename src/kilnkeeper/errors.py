@@ -89,6 +89,8 @@ class EnvironmentError_(KilnkeeperError):
 
 def require_actor(actor: str) -> str:
     """Every mutation is audited, so an actor name is mandatory and non-blank."""
+    if not isinstance(actor, str):
+        raise ValidationError("an actor name is required for every mutation")
     cleaned = actor.strip()
     if not cleaned:
         raise ValidationError("an actor name is required for every mutation")
