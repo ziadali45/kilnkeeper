@@ -6,6 +6,10 @@ source of truth and packaging reads it from there.
 
 ## Unreleased
 
+## 0.39.0 — 2026-12-27
+
+- Actor validation rejects non-string values with a typed error.
+
 ## 0.38.0 — 2026-12-27
 
 - Payment amount/source validation tests.
