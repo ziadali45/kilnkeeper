@@ -6,6 +6,11 @@ source of truth and packaging reads it from there.
 
 ## Unreleased
 
+## 0.40.0 — 2026-12-27
+
+- Duplicate promo codes in one request are refused with a
+  duplicate-specific message on booking, membership and shop paths.
+
 ## 0.39.0 — 2026-12-27
 
 - Actor validation rejects non-string values with a typed error.
