@@ -52,7 +52,7 @@ from kilnkeeper.gift_redemption import redeem_to_member
 from kilnkeeper.memberships import coverage
 from kilnkeeper.pricing import BasketLine, evaluate_promos, require_coded_applied
 from kilnkeeper.promo_applications import record_applications
-from kilnkeeper.promos import automatic_rules, find_rule_by_code
+from kilnkeeper.promos import automatic_rules, dedupe_promo_codes, find_rule_by_code
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import Window, format_instant, now_utc
 from kilnkeeper.waitlist import expire_waitlist
@@ -162,7 +162,7 @@ def create_booking(
         )
         coded = []
         rules = []
-        for code in promo_codes or []:
+        for code in dedupe_promo_codes(promo_codes):
             rule = find_rule_by_code(store, code)
             if rule is None:
                 raise ValidationError(f"no promo rule with code {code!r}")
