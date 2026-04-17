@@ -36,7 +36,7 @@ from kilnkeeper.membership_model import period_from_row
 from kilnkeeper.membership_model import second_precision as second_precision
 from kilnkeeper.membership_plans import get_plan
 from kilnkeeper.pricing import BasketLine, evaluate_promos, require_coded_applied
-from kilnkeeper.promos import automatic_rules, find_rule_by_code
+from kilnkeeper.promos import automatic_rules, dedupe_promo_codes, find_rule_by_code
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import format_instant, now_utc
 
@@ -82,7 +82,7 @@ def sell_period(
             )
         coded = []
         rules = []
-        for code in promo_codes or []:
+        for code in dedupe_promo_codes(promo_codes):
             rule = find_rule_by_code(store, code)
             if rule is None:
                 raise ValidationError(f"no promo rule with code {code!r}")

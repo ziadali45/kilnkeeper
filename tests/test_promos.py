@@ -397,3 +397,11 @@ def test_promo_targets_must_exist(memory_store: Store) -> None:
                 PromoTarget("resource_kind", None, "wheel"),
             ],
         )
+
+
+def test_duplicate_promo_codes_refused() -> None:
+    from kilnkeeper.promos import dedupe_promo_codes
+
+    assert dedupe_promo_codes([" a10 ", "B10"]) == ["A10", "B10"]
+    with pytest.raises(ValidationError, match="given twice"):
+        dedupe_promo_codes(["A10", "B10", "a10"])

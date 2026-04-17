@@ -101,6 +101,20 @@ def normalise_promo_code(code: str | None) -> str | None:
     return cleaned
 
 
+def dedupe_promo_codes(codes: list[str] | None) -> list[str]:
+    """Normalised codes, duplicates refused with a clear message."""
+    seen: set[str] = set()
+    result: list[str] = []
+    for code in codes or []:
+        cleaned = normalise_promo_code(code)
+        assert cleaned is not None
+        if cleaned in seen:
+            raise ValidationError(f"promo code {cleaned} was given twice")
+        seen.add(cleaned)
+        result.append(cleaned)
+    return result
+
+
 def _from_row(
     store: Store, row: sqlite3.Row, targets: tuple[PromoTarget, ...] | None = None
 ) -> PromoRule:

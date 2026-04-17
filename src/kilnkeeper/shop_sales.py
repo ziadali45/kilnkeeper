@@ -26,7 +26,7 @@ from kilnkeeper.members import get_member
 from kilnkeeper.money import apply_percent, split_cents
 from kilnkeeper.pricing import BasketLine, evaluate_promos, require_coded_applied
 from kilnkeeper.promo_applications import record_applications
-from kilnkeeper.promos import automatic_rules, find_rule_by_code
+from kilnkeeper.promos import automatic_rules, dedupe_promo_codes, find_rule_by_code
 from kilnkeeper.shop_sale_lines import _merge_product_items, _resolve_lines, _write_line
 from kilnkeeper.shop_sale_model import (
     STATUSES,
@@ -167,7 +167,7 @@ def create_sale(
         ]
         coded = []
         rules = []
-        for code in promo_codes or []:
+        for code in dedupe_promo_codes(promo_codes):
             rule = find_rule_by_code(store, code)
             if rule is None:
                 raise ValidationError(f"no promo rule with code {code!r}")
