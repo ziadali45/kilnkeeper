@@ -88,3 +88,19 @@ def test_maintenance_windows_overlap_query(memory_store: Store) -> None:
     assert maintenance_overlapping(memory_store, kiln.id, Window(at(17), at(18))) == []
     with pytest.raises(ValidationError):
         add_maintenance(memory_store, kiln.id, Window(at(9), at(10)), reason=" ", actor=ACTOR)
+
+
+def test_maintenance_and_open_show_refuse_each_other(memory_store: Store) -> None:
+    from kilnkeeper.exhibitions import create_exhibition, open_exhibition
+
+    room = create_resource(memory_store, kind="room", name="Gallery", actor=ACTOR)
+    show = create_exhibition(
+        memory_store,
+        name="Spring",
+        room_resource_id=room.id,
+        window=Window(at(10), at(18)),
+        actor=ACTOR,
+    )
+    open_exhibition(memory_store, show.id, actor=ACTOR)
+    with pytest.raises(ConflictError, match="open exhibition"):
+        add_maintenance(memory_store, room.id, Window(at(12), at(13)), reason="repair", actor=ACTOR)

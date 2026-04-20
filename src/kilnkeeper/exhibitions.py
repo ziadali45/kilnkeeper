@@ -166,6 +166,12 @@ def room_conflicts(
     ):
         conflicts.append(f"class session {int(row['id'])}")
     for row in store.all(
+        "SELECT id FROM maintenance_windows WHERE resource_id = ?"
+        " AND starts_at < ? AND ? < ends_at ORDER BY id",
+        (room_resource_id, end, start),
+    ):
+        conflicts.append(f"maintenance {int(row['id'])}")
+    for row in store.all(
         "SELECT id FROM waitlist_entries WHERE resource_id = ? AND status = 'offered'"
         " AND starts_at < ? AND ? < ends_at ORDER BY id",
         (room_resource_id, end, start),
