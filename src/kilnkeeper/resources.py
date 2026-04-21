@@ -211,6 +211,13 @@ def add_maintenance(
         raise ValidationError("a maintenance window needs a reason")
     with store.transaction():
         get_resource(store, resource_id)
+        show = store.one(
+            "SELECT id FROM exhibitions WHERE room_resource_id = ? AND status = 'open'"
+            " AND starts_at < ? AND ? < ends_at ORDER BY id LIMIT 1",
+            (resource_id, format_instant(window.end), format_instant(window.start)),
+        )
+        if show is not None:
+            raise ConflictError(f"room has open exhibition {int(show['id'])} in that window")
         cursor = store.execute(
             "INSERT INTO maintenance_windows"
             " (resource_id, starts_at, ends_at, reason, created_by, created_at)"
