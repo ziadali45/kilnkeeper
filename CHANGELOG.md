@@ -6,6 +6,11 @@ source of truth and packaging reads it from there.
 
 ## Unreleased
 
+## 0.41.0 — 2026-12-27
+
+- Maintenance windows and open exhibitions refuse each other in
+  both directions.
+
 ## 0.40.0 — 2026-12-27
 
 - Duplicate promo codes in one request are refused with a
