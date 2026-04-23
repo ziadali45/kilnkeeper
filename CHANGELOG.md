@@ -6,6 +6,11 @@ source of truth and packaging reads it from there.
 
 ## Unreleased
 
+## 0.42.0 — 2026-12-27
+
+- Kiln coverage counts only active technicians; horizon days
+  validated 1..366.
+
 ## 0.41.0 — 2026-12-27
 
 - Maintenance windows and open exhibitions refuse each other in
