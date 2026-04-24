@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
+from kilnkeeper.errors import ValidationError
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import format_instant, now_utc, parse_instant
 
@@ -51,6 +52,8 @@ def uncovered_loads(
     Each row carries load_minutes, covered_minutes and
     uncovered_minutes so a partial rota reads as partial.
     """
+    if not 1 <= days <= 366:
+        raise ValidationError("days must be between 1 and 366")
     moment = now or now_utc()
     horizon = moment + timedelta(days=days)
     loads = store.all(
@@ -64,9 +67,11 @@ def uncovered_loads(
     shifts = [
         (parse_instant(str(row["starts_at"])), parse_instant(str(row["ends_at"])))
         for row in store.all(
-            "SELECT starts_at, ends_at FROM staff_shifts"
-            " WHERE role = 'technician' AND status IN ('scheduled', 'completed')"
-            " AND ends_at > ? AND starts_at < ?",
+            "SELECT staff_shifts.starts_at, staff_shifts.ends_at FROM staff_shifts"
+            " JOIN staff ON staff.id = staff_shifts.staff_id AND staff.status = 'active'"
+            " WHERE staff_shifts.role = 'technician'"
+            " AND staff_shifts.status IN ('scheduled', 'completed')"
+            " AND staff_shifts.ends_at > ? AND staff_shifts.starts_at < ?",
             (
                 min(str(row["starts_at"]) for row in loads),
                 max(str(row["ends_at"]) for row in loads),

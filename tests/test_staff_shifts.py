@@ -543,3 +543,12 @@ def test_unavailability_duplicate_and_inactive_refused(memory_store: Store) -> N
             window=Window(START + timedelta(days=14), START + timedelta(days=15)),
             actor=ACTOR,
         )
+
+
+def test_uncovered_loads_days_validation(memory_store: Store) -> None:
+    from kilnkeeper.errors import ValidationError
+
+    with pytest.raises(ValidationError, match="days"):
+        uncovered_loads(memory_store, days=0)
+    with pytest.raises(ValidationError, match="days"):
+        uncovered_loads(memory_store, days=10**9)
