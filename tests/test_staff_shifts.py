@@ -552,3 +552,26 @@ def test_uncovered_loads_days_validation(memory_store: Store) -> None:
         uncovered_loads(memory_store, days=0)
     with pytest.raises(ValidationError, match="days"):
         uncovered_loads(memory_store, days=10**9)
+
+
+def test_swap_ended_shift_refused(memory_store: Store) -> None:
+    from kilnkeeper.shifts import swap_shift
+
+    tess = _tech(memory_store)
+    sam = add_staff(
+        memory_store, name="Sam", role="technician", hourly_rate_cents=1500, actor=ACTOR
+    ).id
+    shift = schedule_shift(
+        memory_store,
+        staff_id=tess,
+        window=Window(START, START + timedelta(hours=4)),
+        actor=ACTOR,
+    )
+    with pytest.raises(ConflictError, match="has ended"):
+        swap_shift(
+            memory_store,
+            shift.id,
+            to_staff_id=sam,
+            actor=ACTOR,
+            now=START + timedelta(hours=4),
+        )

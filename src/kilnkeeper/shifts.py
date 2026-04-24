@@ -216,7 +216,14 @@ def no_show_shift(store: Store, shift_id: int, *, actor: str, now: datetime | No
     return _set_shift_status(store, shift_id, actor=actor, status="no_show", now=now)
 
 
-def swap_shift(store: Store, shift_id: int, *, to_staff_id: int, actor: str) -> Shift:
+def swap_shift(
+    store: Store,
+    shift_id: int,
+    *,
+    to_staff_id: int,
+    actor: str,
+    now: datetime | None = None,
+) -> Shift:
     """Hand a scheduled shift to another active staff member.
 
     The rate re-snapshots to the new person's rate; overlap rules
@@ -231,6 +238,8 @@ def swap_shift(store: Store, shift_id: int, *, to_staff_id: int, actor: str) -> 
         shift = get_shift(store, shift_id)
         if shift.status != "scheduled":
             raise ConflictError(f"a {shift.status} shift cannot be swapped")
+        if shift.window.end <= (now or now_utc()):
+            raise ConflictError(f"shift {shift_id} has ended and cannot be swapped")
         receiver = get_staff(store, to_staff_id)
         if receiver.status != "active":
             raise ConflictError(f"staff {to_staff_id} is {receiver.status}")
