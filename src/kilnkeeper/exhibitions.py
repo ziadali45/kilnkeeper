@@ -108,6 +108,8 @@ def create_exhibition(
         raise ValidationError("commission percent must be between 0 and 100")
     if max_entries is not None and max_entries < 1:
         raise ValidationError("max_entries must be at least 1")
+    if (window.end - window.start).days > 90:
+        raise ValidationError("an exhibition cannot run over 90 days")
     with store.transaction():
         room = get_resource(store, room_resource_id)
         if room.kind != "room":
