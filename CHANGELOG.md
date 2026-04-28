@@ -6,6 +6,10 @@ source of truth and packaging reads it from there.
 
 ## Unreleased
 
+## 0.44.0 — 2026-12-27
+
+- Exhibition duration capped at 90 days.
+
 ## 0.43.0 — 2026-12-27
 
 - Ended shifts cannot be swapped.
