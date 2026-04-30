@@ -706,3 +706,14 @@ def test_waitlisted_entry_reprice_and_reject(memory_store: Store) -> None:
     repriced = update_asking_price(memory_store, second.id, asking_price_cents=1500, actor=ACTOR)
     assert repriced.asking_price_cents == 1500
     assert reject_entry(memory_store, second.id, actor=ACTOR).status == "rejected"
+
+
+def test_exhibition_duration_cap(memory_store: Store) -> None:
+    from kilnkeeper.errors import ValidationError
+
+    with pytest.raises(ValidationError, match="90 days"):
+        _show(
+            memory_store,
+            _room(memory_store),
+            window=Window(START, START + timedelta(days=365)),
+        )
