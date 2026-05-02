@@ -575,3 +575,31 @@ def test_swap_ended_shift_refused(memory_store: Store) -> None:
             actor=ACTOR,
             now=START + timedelta(hours=4),
         )
+
+
+def test_staff_member_link_unique(memory_store: Store) -> None:
+    from kilnkeeper.members import create_member
+    from kilnkeeper.staff import link_staff_member
+
+    member_id = create_member(memory_store, name="Ada", email="ada@example.org", actor=ACTOR).id
+    first = add_staff(
+        memory_store,
+        name="Ada",
+        role="desk",
+        hourly_rate_cents=1500,
+        actor=ACTOR,
+        member_id=member_id,
+    )
+    with pytest.raises(ConflictError, match="already linked"):
+        add_staff(
+            memory_store,
+            name="Ada2",
+            role="desk",
+            hourly_rate_cents=1500,
+            actor=ACTOR,
+            member_id=member_id,
+        )
+    second = add_staff(memory_store, name="Bo", role="desk", hourly_rate_cents=1500, actor=ACTOR)
+    with pytest.raises(ConflictError, match="already linked"):
+        link_staff_member(memory_store, second.id, member_id=member_id, actor=ACTOR)
+    assert first.member_id == member_id

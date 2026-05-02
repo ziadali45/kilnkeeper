@@ -5,7 +5,7 @@ from __future__ import annotations
 import sqlite3
 from dataclasses import asdict, dataclass
 
-from kilnkeeper.errors import ValidationError, require_actor
+from kilnkeeper.errors import ConflictError, ValidationError, require_actor
 from kilnkeeper.members import get_member
 from kilnkeeper.query import ClauseBuilder, get_or_404, page_clause
 from kilnkeeper.store import Store
@@ -82,6 +82,11 @@ def add_staff(
     with store.transaction():
         if member_id is not None:
             get_member(store, member_id)
+            clash = store.one("SELECT id FROM staff WHERE member_id = ?", (member_id,))
+            if clash is not None:
+                raise ConflictError(
+                    f"member {member_id} is already linked to staff {int(clash['id'])}"
+                )
         stamp = format_instant(now_utc())
         cursor = store.execute(
             "INSERT INTO staff (name, member_id, role, hourly_rate_cents,"
@@ -187,6 +192,14 @@ def link_staff_member(
         before = get_staff(store, staff_id)
         if member_id is not None:
             get_member(store, member_id)
+            clash = store.one(
+                "SELECT id FROM staff WHERE member_id = ? AND id != ?",
+                (member_id, staff_id),
+            )
+            if clash is not None:
+                raise ConflictError(
+                    f"member {member_id} is already linked to staff {int(clash['id'])}"
+                )
         store.execute(
             "UPDATE staff SET member_id = ?, updated_at = ? WHERE id = ?",
             (member_id, format_instant(now_utc()), staff_id),
