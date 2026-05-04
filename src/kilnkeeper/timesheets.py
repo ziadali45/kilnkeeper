@@ -66,6 +66,8 @@ def timesheet(
     end: datetime | None = None,
 ) -> dict[str, object]:
     """Completed shifts for one person, paid and unpaid split out."""
+    if start is not None and end is not None and start >= end:
+        raise ValidationError("timesheet start must be before its end")
     member = get_staff(store, staff_id)
     paid_ids = _paid_shift_ids(store, staff_id)
     rows: list[dict[str, object]] = []
@@ -158,11 +160,13 @@ def pay_timesheet(
     actor: str,
     method: str = "transfer",
     reference: str = "",
+    start: datetime | None = None,
+    end: datetime | None = None,
 ) -> list[ShiftPayment]:
     """Pay every unpaid completed shift for one person atomically."""
     actor = require_actor(actor)
     with store.transaction():
-        sheet = timesheet(store, staff_id)
+        sheet = timesheet(store, staff_id, start=start, end=end)
         unpaid = sheet["unpaid_shift_ids"]
         assert isinstance(unpaid, list)
         return [

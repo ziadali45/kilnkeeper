@@ -603,3 +603,11 @@ def test_staff_member_link_unique(memory_store: Store) -> None:
     with pytest.raises(ConflictError, match="already linked"):
         link_staff_member(memory_store, second.id, member_id=member_id, actor=ACTOR)
     assert first.member_id == member_id
+
+
+def test_timesheet_window_validation(memory_store: Store) -> None:
+    from kilnkeeper.errors import ValidationError
+
+    staff_id = _tech(memory_store)
+    with pytest.raises(ValidationError, match="before its end"):
+        timesheet(memory_store, staff_id, start=START, end=START)
