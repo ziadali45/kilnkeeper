@@ -27,6 +27,8 @@ def parse_instant(raw: str, *, field: str = "time") -> datetime:
         raise ValidationError(f"{field} must be an ISO-8601 datetime, got {raw!r}") from exc
     if parsed.tzinfo is None:
         raise ValidationError(f"{field} must include a timezone offset, got {raw!r}")
+    if parsed.microsecond:
+        raise ValidationError(f"{field} must be whole seconds, got {raw!r}")
     return parsed.astimezone(UTC)
 
 
