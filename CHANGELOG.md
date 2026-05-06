@@ -6,6 +6,10 @@ source of truth and packaging reads it from there.
 
 ## Unreleased
 
+## 0.47.0 — 2026-12-27
+
+- Fractional-second instants are refused instead of truncating.
+
 ## 0.46.0 — 2026-12-27
 
 - Pay-timesheet accepts a window; timesheet validates start < end.
