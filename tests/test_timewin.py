@@ -84,3 +84,8 @@ def test_parse_date_validates_iso_dates() -> None:
         parse_date("banana", field="due_on")
     with pytest.raises(ValidationError):
         parse_date("2026-02-30")
+
+
+def test_parse_instant_rejects_fractional_seconds() -> None:
+    with pytest.raises(ValidationError, match="whole seconds"):
+        parse_instant("2026-03-02T10:00:00.900Z")
