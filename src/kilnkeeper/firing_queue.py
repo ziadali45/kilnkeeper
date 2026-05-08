@@ -53,6 +53,8 @@ def enqueue_piece(
         raise ValidationError("rush fee must not be negative")
     if rush_fee_cents and priority != "rush":
         raise ValidationError("a rush fee needs rush priority")
+    if priority == "rush" and rush_fee_cents == 0:
+        raise ValidationError("rush priority needs a rush fee")
     moment = now or now_utc()
     if expires_at is not None and expires_at <= moment:
         raise ValidationError("queue expiry must be in the future")
