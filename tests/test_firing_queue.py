@@ -320,3 +320,17 @@ def test_assign_entry_kind_mismatch_refused(memory_store: Store) -> None:
     )
     with pytest.raises(ConflictError, match="cannot join"):
         assign_entry(memory_store, entry.id, load_id=load.id, actor=ACTOR)
+
+
+def test_rush_priority_needs_fee(memory_store: Store) -> None:
+    member_id = _member(memory_store)
+    piece_id = _piece(memory_store, member_id)
+    with pytest.raises(ValidationError, match="rush fee"):
+        enqueue_piece(
+            memory_store,
+            piece_id,
+            kind="bisque",
+            actor=ACTOR,
+            priority="rush",
+            now=NOW,
+        )
