@@ -115,3 +115,12 @@ def test_quotes_latest_and_expiry(memory_store: Store) -> None:
             quoted_on="2026-02-01",
             expires_on="2026-01-01",
         )
+
+
+def test_list_suppliers_pagination(memory_store: Store) -> None:
+    for name in ("Alpha", "Beta", "Gamma"):
+        create_supplier(memory_store, name=name, actor=ACTOR)
+    page = list_suppliers(memory_store, limit=2, offset=0)
+    assert [supplier.name for supplier in page] == ["Alpha", "Beta"]
+    rest = list_suppliers(memory_store, limit=2, offset=2)
+    assert [supplier.name for supplier in rest] == ["Gamma"]
