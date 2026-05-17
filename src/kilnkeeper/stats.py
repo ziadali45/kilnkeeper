@@ -232,6 +232,11 @@ def run_stats(
     }
     return {
         "window": {"from": lo, "to": hi},
+        "current_state_note": (
+            "members.by_status, pieces.by_state, resources.by_kind_status and "
+            "billing outstanding/members_owing/members_in_credit are current "
+            "state, not as of the window end"
+        ),
         "as_of": format_instant(as_of or end),
         "members": members,
         "pieces": pieces,
