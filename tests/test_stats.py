@@ -51,3 +51,10 @@ def test_stats_counts_member(db: str, capsys: pytest.CaptureFixture[str]) -> Non
 
 def test_stats_reversed_window_exit_2(db: str) -> None:
     assert main(["--db", db, "stats", "--from", "2027-02-01", "--to", "2027-01-01"]) == 2
+
+
+def test_stats_labels_current_state(db: str, capsys: pytest.CaptureFixture[str]) -> None:
+    capsys.readouterr()
+    assert main(["--db", db, "--json", "stats", "--as-of", "2020-01-01T00:00:00Z"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert "current state" in report["current_state_note"]

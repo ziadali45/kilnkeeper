@@ -6,6 +6,10 @@ source of truth and packaging reads it from there.
 
 ## Unreleased
 
+## 0.50.0 — 2026-12-27
+
+- Stats payload labels its current-state sections.
+
 ## 0.49.0 — 2026-12-27
 
 - Supplier list pagination tests.
