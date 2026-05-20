@@ -154,4 +154,29 @@ DEPTH_MIGRATIONS: tuple[tuple[str, ...], ...] = (
         "CREATE INDEX notification_deliveries_outbox_idx"
         " ON notification_deliveries (outbox_id, id)",
     ),
+    # 63: storage units — lockers, shelves and cubbies rented to members.
+    # The unit is the physical thing; who holds it, and on what terms,
+    # lives on the assignment so fee changes never rewrite history.
+    (
+        """
+        CREATE TABLE storage_units (
+            id INTEGER PRIMARY KEY,
+            code TEXT NOT NULL UNIQUE CHECK (length(trim(code)) > 0),
+            kind TEXT NOT NULL CHECK (kind IN ('locker', 'shelf', 'cubby')),
+            location TEXT NOT NULL DEFAULT '',
+            size_label TEXT NOT NULL DEFAULT '',
+            monthly_fee_cents INTEGER NOT NULL DEFAULT 0
+                CHECK (monthly_fee_cents >= 0),
+            deposit_cents INTEGER NOT NULL DEFAULT 0
+                CHECK (deposit_cents >= 0),
+            status TEXT NOT NULL DEFAULT 'active'
+                CHECK (status IN ('active', 'damaged', 'retired')),
+            notes TEXT NOT NULL DEFAULT '',
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """,
+        "CREATE INDEX storage_units_status_idx ON storage_units (status, kind, code)",
+    ),
 )
