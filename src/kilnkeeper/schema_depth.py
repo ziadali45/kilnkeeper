@@ -179,4 +179,35 @@ DEPTH_MIGRATIONS: tuple[tuple[str, ...], ...] = (
         """,
         "CREATE INDEX storage_units_status_idx ON storage_units (status, kind, code)",
     ),
+    # 64: storage assignments. Fee and deposit snapshot at assignment;
+    # one live assignment per unit, enforced by the partial index.
+    (
+        """
+        CREATE TABLE storage_assignments (
+            id INTEGER PRIMARY KEY,
+            unit_id INTEGER NOT NULL REFERENCES storage_units(id),
+            member_id INTEGER NOT NULL REFERENCES members(id),
+            starts_on TEXT NOT NULL,
+            ends_on TEXT NOT NULL CHECK (ends_on > starts_on),
+            monthly_fee_cents INTEGER NOT NULL CHECK (monthly_fee_cents >= 0),
+            deposit_cents INTEGER NOT NULL CHECK (deposit_cents >= 0),
+            status TEXT NOT NULL DEFAULT 'active'
+                CHECK (status IN ('active', 'released', 'cancelled')),
+            contents_note TEXT NOT NULL DEFAULT '',
+            released_on TEXT,
+            release_note TEXT NOT NULL DEFAULT '',
+            damage_fee_cents INTEGER NOT NULL DEFAULT 0
+                CHECK (damage_fee_cents >= 0),
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            CHECK ((status = 'active') = (released_on IS NULL))
+        )
+        """,
+        "CREATE UNIQUE INDEX storage_assignments_live_unit_idx"
+        " ON storage_assignments (unit_id) WHERE status = 'active'",
+        "CREATE INDEX storage_assignments_member_idx"
+        " ON storage_assignments (member_id, status, ends_on)",
+        "CREATE INDEX storage_assignments_ends_idx ON storage_assignments (status, ends_on)",
+    ),
 )
