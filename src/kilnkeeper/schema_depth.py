@@ -210,4 +210,34 @@ DEPTH_MIGRATIONS: tuple[tuple[str, ...], ...] = (
         " ON storage_assignments (member_id, status, ends_on)",
         "CREATE INDEX storage_assignments_ends_idx ON storage_assignments (status, ends_on)",
     ),
+    # 65: storage renewals and overdue assessments. Each is its own row
+    # so its billing charge has a stable source identity and a retried
+    # command cannot charge the same extension or overdue span twice.
+    (
+        """
+        CREATE TABLE storage_renewals (
+            id INTEGER PRIMARY KEY,
+            assignment_id INTEGER NOT NULL REFERENCES storage_assignments(id),
+            months INTEGER NOT NULL CHECK (months BETWEEN 1 AND 24),
+            previous_ends_on TEXT NOT NULL,
+            new_ends_on TEXT NOT NULL CHECK (new_ends_on > previous_ends_on),
+            fee_cents INTEGER NOT NULL CHECK (fee_cents >= 0),
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        )
+        """,
+        "CREATE INDEX storage_renewals_assignment_idx ON storage_renewals (assignment_id, id)",
+        """
+        CREATE TABLE storage_overdue_assessments (
+            id INTEGER PRIMARY KEY,
+            assignment_id INTEGER NOT NULL REFERENCES storage_assignments(id),
+            through_on TEXT NOT NULL,
+            days INTEGER NOT NULL CHECK (days > 0),
+            fee_cents INTEGER NOT NULL CHECK (fee_cents > 0),
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            UNIQUE (assignment_id, through_on)
+        )
+        """,
+    ),
 )
