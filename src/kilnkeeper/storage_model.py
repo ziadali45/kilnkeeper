@@ -73,3 +73,48 @@ def list_units(
         [*builder.params, *page_params],
     )
     return [_unit_from_row(row) for row in rows]
+
+
+@dataclass(frozen=True)
+class StorageAssignment:
+    id: int
+    unit_id: int
+    member_id: int
+    starts_on: str
+    ends_on: str
+    monthly_fee_cents: int
+    deposit_cents: int
+    status: str
+    contents_note: str
+    released_on: str | None
+    release_note: str
+    damage_fee_cents: int
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            **asdict(self),
+            "monthly_fee": format_cents(self.monthly_fee_cents),
+            "deposit": format_cents(self.deposit_cents),
+            "damage_fee": format_cents(self.damage_fee_cents),
+        }
+
+
+def _assignment_from_row(row: sqlite3.Row) -> StorageAssignment:
+    return StorageAssignment(
+        id=int(row["id"]),
+        unit_id=int(row["unit_id"]),
+        member_id=int(row["member_id"]),
+        starts_on=str(row["starts_on"]),
+        ends_on=str(row["ends_on"]),
+        monthly_fee_cents=int(row["monthly_fee_cents"]),
+        deposit_cents=int(row["deposit_cents"]),
+        status=str(row["status"]),
+        contents_note=str(row["contents_note"]),
+        released_on=row["released_on"],
+        release_note=str(row["release_note"]),
+        damage_fee_cents=int(row["damage_fee_cents"]),
+    )
+
+
+def get_assignment(store: Store, assignment_id: int) -> StorageAssignment:
+    return _assignment_from_row(get_or_404(store, "storage assignment", assignment_id))
