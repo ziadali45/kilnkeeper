@@ -118,3 +118,30 @@ def _assignment_from_row(row: sqlite3.Row) -> StorageAssignment:
 
 def get_assignment(store: Store, assignment_id: int) -> StorageAssignment:
     return _assignment_from_row(get_or_404(store, "storage assignment", assignment_id))
+
+
+def list_assignments(
+    store: Store,
+    *,
+    member_id: int | None = None,
+    unit_id: int | None = None,
+    status: str | None = None,
+    limit: int | None = None,
+    offset: int = 0,
+) -> list[StorageAssignment]:
+    builder = ClauseBuilder().eq("member_id", member_id).eq("unit_id", unit_id)
+    builder.choice("status", status, ASSIGNMENT_STATUSES)
+    page, page_params = page_clause(limit, offset)
+    rows = store.all(
+        f"SELECT * FROM storage_assignments{builder.where()} ORDER BY ends_on, id{page}",
+        [*builder.params, *page_params],
+    )
+    return [_assignment_from_row(row) for row in rows]
+
+
+def live_assignment_for_unit(store: Store, unit_id: int) -> StorageAssignment | None:
+    row = store.one(
+        "SELECT * FROM storage_assignments WHERE unit_id = ? AND status = 'active'",
+        (unit_id,),
+    )
+    return None if row is None else _assignment_from_row(row)
