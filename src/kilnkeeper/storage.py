@@ -9,7 +9,14 @@ which makes every retried command idempotent.
 from __future__ import annotations
 
 from kilnkeeper.errors import ConflictError, ValidationError, require_actor
-from kilnkeeper.storage_model import UNIT_KINDS, StorageUnit, find_unit_by_code, get_unit
+from kilnkeeper.storage_model import (
+    UNIT_KINDS,
+    UNIT_STATUSES,
+    StorageUnit,
+    find_unit_by_code,
+    get_unit,
+    live_assignment_for_unit,
+)
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import format_instant, now_utc
 
@@ -85,5 +92,29 @@ def create_unit(
             entity="storage_unit",
             entity_id=unit_id,
             detail={"code": cleaned, "kind": kind},
+        )
+        return get_unit(store, unit_id)
+
+
+def set_unit_status(store: Store, unit_id: int, status: str, *, actor: str) -> StorageUnit:
+    actor = require_actor(actor)
+    if status not in UNIT_STATUSES:
+        raise ValidationError(f"status must be one of {UNIT_STATUSES}, got {status!r}")
+    with store.transaction():
+        unit = get_unit(store, unit_id)
+        if status != "active" and live_assignment_for_unit(store, unit_id) is not None:
+            raise ConflictError(
+                f"storage unit {unit.code} is assigned; release it before marking {status}"
+            )
+        store.execute(
+            "UPDATE storage_units SET status = ?, updated_at = ? WHERE id = ?",
+            (status, format_instant(now_utc()), unit_id),
+        )
+        store.audit(
+            actor=actor,
+            action="storage_unit.status_changed",
+            entity="storage_unit",
+            entity_id=unit_id,
+            detail={"from": unit.status, "to": status},
         )
         return get_unit(store, unit_id)
