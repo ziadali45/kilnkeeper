@@ -118,3 +118,37 @@ def set_unit_status(store: Store, unit_id: int, status: str, *, actor: str) -> S
             detail={"from": unit.status, "to": status},
         )
         return get_unit(store, unit_id)
+
+
+def reprice_unit(
+    store: Store,
+    unit_id: int,
+    *,
+    monthly_fee_cents: int,
+    deposit_cents: int,
+    actor: str,
+) -> StorageUnit:
+    """Change terms for future assignments; live ones keep their snapshot."""
+    actor = require_actor(actor)
+    fee = _check_cents(monthly_fee_cents, "monthly_fee_cents")
+    deposit = _check_cents(deposit_cents, "deposit_cents")
+    with store.transaction():
+        unit = get_unit(store, unit_id)
+        store.execute(
+            "UPDATE storage_units SET monthly_fee_cents = ?, deposit_cents = ?,"
+            " updated_at = ? WHERE id = ?",
+            (fee, deposit, format_instant(now_utc()), unit_id),
+        )
+        store.audit(
+            actor=actor,
+            action="storage_unit.repriced",
+            entity="storage_unit",
+            entity_id=unit_id,
+            detail={
+                "old_fee_cents": unit.monthly_fee_cents,
+                "new_fee_cents": fee,
+                "old_deposit_cents": unit.deposit_cents,
+                "new_deposit_cents": deposit,
+            },
+        )
+        return get_unit(store, unit_id)
