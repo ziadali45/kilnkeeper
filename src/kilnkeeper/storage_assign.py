@@ -5,7 +5,17 @@ from __future__ import annotations
 import calendar
 from datetime import date
 
-from kilnkeeper.errors import ValidationError
+from kilnkeeper.billing import create_charge
+from kilnkeeper.errors import ConflictError, ValidationError, require_actor
+from kilnkeeper.members import get_member
+from kilnkeeper.storage_model import (
+    StorageAssignment,
+    get_assignment,
+    get_unit,
+    live_assignment_for_unit,
+)
+from kilnkeeper.store import Store
+from kilnkeeper.timewin import format_instant, now_utc
 
 
 def add_months(start: date, months: int) -> date:
@@ -25,3 +35,82 @@ def check_months(months: int) -> int:
     if not 1 <= months <= 24:
         raise ValidationError("months must be between 1 and 24")
     return months
+
+
+def assign_unit(
+    store: Store,
+    unit_id: int,
+    member_id: int,
+    *,
+    starts_on: date,
+    months: int,
+    actor: str,
+    contents_note: str = "",
+) -> StorageAssignment:
+    actor = require_actor(actor)
+    term = check_months(months)
+    ends_on = add_months(starts_on, term)
+    with store.transaction():
+        unit = get_unit(store, unit_id)
+        member = get_member(store, member_id)
+        if member.status == "left":
+            raise ConflictError(f"member {member_id} has left the studio")
+        if unit.status != "active":
+            raise ConflictError(f"storage unit {unit.code} is {unit.status}")
+        live = live_assignment_for_unit(store, unit_id)
+        if live is not None:
+            raise ConflictError(
+                f"storage unit {unit.code} is already assigned",
+                details={"assignment_id": live.id, "member_id": live.member_id},
+            )
+        stamp = format_instant(now_utc())
+        cursor = store.execute(
+            "INSERT INTO storage_assignments (unit_id, member_id, starts_on,"
+            " ends_on, monthly_fee_cents, deposit_cents, contents_note,"
+            " created_by, created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                unit_id,
+                member_id,
+                starts_on.isoformat(),
+                ends_on.isoformat(),
+                unit.monthly_fee_cents,
+                unit.deposit_cents,
+                contents_note.strip(),
+                actor,
+                stamp,
+                stamp,
+            ),
+        )
+        assignment_id = int(cursor.lastrowid or 0)
+        fee = unit.monthly_fee_cents * term
+        if fee > 0:
+            create_charge(
+                store,
+                member_id=member_id,
+                kind="storage",
+                amount_cents=fee,
+                actor=actor,
+                description=f"Storage {unit.code} for {term} month(s)",
+                source_type="storage_assignment",
+                source_id=assignment_id,
+            )
+        if unit.deposit_cents > 0:
+            create_charge(
+                store,
+                member_id=member_id,
+                kind="storage",
+                amount_cents=unit.deposit_cents,
+                actor=actor,
+                description=f"Storage deposit {unit.code}",
+                source_type="storage_deposit",
+                source_id=assignment_id,
+            )
+        store.audit(
+            actor=actor,
+            action="storage.assigned",
+            entity="storage_assignment",
+            entity_id=assignment_id,
+            detail={"unit_id": unit_id, "member_id": member_id, "months": term},
+        )
+        return get_assignment(store, assignment_id)
