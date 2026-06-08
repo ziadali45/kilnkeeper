@@ -114,3 +114,57 @@ def assign_unit(
             detail={"unit_id": unit_id, "member_id": member_id, "months": term},
         )
         return get_assignment(store, assignment_id)
+
+
+def renew_assignment(
+    store: Store, assignment_id: int, *, months: int, actor: str
+) -> StorageAssignment:
+    """Extend an active assignment at its snapshotted monthly fee."""
+    actor = require_actor(actor)
+    term = check_months(months)
+    with store.transaction():
+        assignment = get_assignment(store, assignment_id)
+        if assignment.status != "active":
+            raise ConflictError(f"assignment {assignment_id} is {assignment.status}")
+        previous = date.fromisoformat(assignment.ends_on)
+        new_end = add_months(previous, term)
+        fee = assignment.monthly_fee_cents * term
+        cursor = store.execute(
+            "INSERT INTO storage_renewals (assignment_id, months,"
+            " previous_ends_on, new_ends_on, fee_cents, created_by, created_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (
+                assignment_id,
+                term,
+                assignment.ends_on,
+                new_end.isoformat(),
+                fee,
+                actor,
+                format_instant(now_utc()),
+            ),
+        )
+        renewal_id = int(cursor.lastrowid or 0)
+        store.execute(
+            "UPDATE storage_assignments SET ends_on = ?, updated_at = ? WHERE id = ?",
+            (new_end.isoformat(), format_instant(now_utc()), assignment_id),
+        )
+        if fee > 0:
+            unit = get_unit(store, assignment.unit_id)
+            create_charge(
+                store,
+                member_id=assignment.member_id,
+                kind="storage",
+                amount_cents=fee,
+                actor=actor,
+                description=f"Storage {unit.code} renewal {term} month(s)",
+                source_type="storage_renewal",
+                source_id=renewal_id,
+            )
+        store.audit(
+            actor=actor,
+            action="storage.renewed",
+            entity="storage_assignment",
+            entity_id=assignment_id,
+            detail={"months": term, "new_ends_on": new_end.isoformat()},
+        )
+        return get_assignment(store, assignment_id)
