@@ -5,7 +5,7 @@ from __future__ import annotations
 import calendar
 from datetime import date
 
-from kilnkeeper.billing import create_charge
+from kilnkeeper.billing import create_charge, find_source_charge, void_charge
 from kilnkeeper.errors import ConflictError, ValidationError, require_actor
 from kilnkeeper.members import get_member
 from kilnkeeper.storage_model import (
@@ -168,3 +168,30 @@ def renew_assignment(
             detail={"months": term, "new_ends_on": new_end.isoformat()},
         )
         return get_assignment(store, assignment_id)
+
+
+def unused_whole_months(released_on: date, ends_on: date) -> int:
+    """Whole calendar months still unused at release; part months are kept."""
+    months = 0
+    while add_months(released_on, months + 1) <= ends_on:
+        months += 1
+    return months
+
+
+def _void_assignment_charges(store: Store, assignment_id: int, *, actor: str) -> None:
+    for source_type in ("storage_assignment", "storage_deposit"):
+        charge = find_source_charge(
+            store, source_type=source_type, source_id=assignment_id, kind="storage"
+        )
+        if charge is not None and not charge.is_voided:
+            void_charge(store, charge.id, actor=actor, reason="storage assignment cancelled")
+    rows = store.all(
+        "SELECT id FROM storage_renewals WHERE assignment_id = ? ORDER BY id",
+        (assignment_id,),
+    )
+    for row in rows:
+        charge = find_source_charge(
+            store, source_type="storage_renewal", source_id=int(row["id"]), kind="storage"
+        )
+        if charge is not None and not charge.is_voided:
+            void_charge(store, charge.id, actor=actor, reason="storage assignment cancelled")
