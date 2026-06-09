@@ -282,3 +282,40 @@ def _settle_release(
             source_type="storage_release",
             source_id=assignment.id,
         )
+
+
+def daily_overdue_cents(monthly_fee_cents: int) -> int:
+    """Overdue day rate: a thirtieth of the month, rounded up to a cent."""
+    return -(-monthly_fee_cents // 30)
+
+
+def list_overdue(store: Store, *, as_of: date) -> list[dict[str, object]]:
+    rows = store.all(
+        "SELECT a.*, u.code AS unit_code,"
+        " COALESCE(MAX(o.through_on), a.ends_on) AS assessed_through"
+        " FROM storage_assignments a"
+        " JOIN storage_units u ON u.id = a.unit_id"
+        " LEFT JOIN storage_overdue_assessments o ON o.assignment_id = a.id"
+        " WHERE a.status = 'active' AND a.ends_on < ?"
+        " GROUP BY a.id ORDER BY a.ends_on, a.id",
+        (as_of.isoformat(),),
+    )
+    overdue: list[dict[str, object]] = []
+    for row in rows:
+        ends = date.fromisoformat(str(row["ends_on"]))
+        days = (as_of - ends).days
+        assessed = date.fromisoformat(str(row["assessed_through"]))
+        unassessed = max(0, (as_of - assessed).days)
+        overdue.append(
+            {
+                "assignment_id": int(row["id"]),
+                "unit_id": int(row["unit_id"]),
+                "unit_code": str(row["unit_code"]),
+                "member_id": int(row["member_id"]),
+                "ends_on": str(row["ends_on"]),
+                "days_overdue": days,
+                "unassessed_days": unassessed,
+                "daily_fee_cents": daily_overdue_cents(int(row["monthly_fee_cents"])),
+            }
+        )
+    return overdue
