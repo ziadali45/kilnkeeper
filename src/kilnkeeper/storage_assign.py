@@ -195,3 +195,90 @@ def _void_assignment_charges(store: Store, assignment_id: int, *, actor: str) ->
         )
         if charge is not None and not charge.is_voided:
             void_charge(store, charge.id, actor=actor, reason="storage assignment cancelled")
+
+
+def release_assignment(
+    store: Store,
+    assignment_id: int,
+    *,
+    released_on: date,
+    actor: str,
+    damage_fee_cents: int = 0,
+    note: str = "",
+) -> StorageAssignment:
+    actor = require_actor(actor)
+    if isinstance(damage_fee_cents, bool) or not isinstance(damage_fee_cents, int):
+        raise ValidationError("damage_fee_cents must be an integer number of cents")
+    if damage_fee_cents < 0:
+        raise ValidationError("damage_fee_cents must not be negative")
+    with store.transaction():
+        assignment = get_assignment(store, assignment_id)
+        if assignment.status != "active":
+            raise ConflictError(f"assignment {assignment_id} is {assignment.status}")
+        starts = date.fromisoformat(assignment.starts_on)
+        ends = date.fromisoformat(assignment.ends_on)
+        if released_on < starts and damage_fee_cents:
+            raise ValidationError("a cancelled assignment cannot carry a damage fee")
+        status = "cancelled" if released_on < starts else "released"
+        store.execute(
+            "UPDATE storage_assignments SET status = ?, released_on = ?,"
+            " release_note = ?, damage_fee_cents = ?, updated_at = ? WHERE id = ?",
+            (
+                status,
+                released_on.isoformat(),
+                note.strip(),
+                damage_fee_cents,
+                format_instant(now_utc()),
+                assignment_id,
+            ),
+        )
+        if status == "cancelled":
+            _void_assignment_charges(store, assignment_id, actor=actor)
+        else:
+            _settle_release(store, assignment, released_on, ends, damage_fee_cents, actor=actor)
+        store.audit(
+            actor=actor,
+            action=f"storage.{status}",
+            entity="storage_assignment",
+            entity_id=assignment_id,
+            detail={"released_on": released_on.isoformat(), "damage_fee_cents": damage_fee_cents},
+        )
+        return get_assignment(store, assignment_id)
+
+
+def _settle_release(
+    store: Store,
+    assignment: StorageAssignment,
+    released_on: date,
+    ends_on: date,
+    damage_fee_cents: int,
+    *,
+    actor: str,
+) -> None:
+    unit = get_unit(store, assignment.unit_id)
+    unused_credit = unused_whole_months(released_on, ends_on) * assignment.monthly_fee_cents
+    deposit_return = max(assignment.deposit_cents - damage_fee_cents, 0)
+    credit = unused_credit + deposit_return
+    if credit > 0:
+        create_charge(
+            store,
+            member_id=assignment.member_id,
+            kind="adjustment",
+            amount_cents=-credit,
+            actor=actor,
+            description=f"Storage {unit.code} release credit",
+            source_type="storage_release",
+            source_id=assignment.id,
+        )
+    excess_damage = damage_fee_cents - assignment.deposit_cents
+    if excess_damage > 0:
+        create_charge(
+            store,
+            member_id=assignment.member_id,
+            kind="storage",
+            amount_cents=excess_damage,
+            actor=actor,
+            description=f"Storage {unit.code} damage beyond deposit",
+            source_type="storage_release",
+            source_id=assignment.id,
+        )
