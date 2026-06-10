@@ -10,8 +10,15 @@ from kilnkeeper.billing import member_balance_cents
 from kilnkeeper.errors import ConflictError, NotFoundError, ValidationError
 from kilnkeeper.members import create_member
 from kilnkeeper.storage import create_unit, reprice_unit, set_unit_status
-from kilnkeeper.storage_assign import add_months, assign_unit
+from kilnkeeper.storage_assign import (
+    add_months,
+    assign_unit,
+    list_overdue,
+    release_assignment,
+    renew_assignment,
+)
 from kilnkeeper.storage_model import find_unit_by_code, get_unit, list_units
+from kilnkeeper.storage_overdue import assess_overdue
 from kilnkeeper.store import Store
 
 
@@ -104,3 +111,68 @@ def test_assign_charges_fee_and_deposit_and_snapshots(store: Store) -> None:
         assign_unit(store, unit_id, member_id, starts_on=date(2027, 2, 1), months=1, actor="desk")
     with pytest.raises(ConflictError):
         set_unit_status(store, unit_id, "retired", actor="desk")
+
+
+def test_renew_extends_at_snapshot_fee(store: Store) -> None:
+    member_id = _member(store)
+    unit_id = _unit(store)
+    assignment = assign_unit(
+        store, unit_id, member_id, starts_on=date(2027, 1, 15), months=2, actor="desk"
+    )
+    renewed = renew_assignment(store, assignment.id, months=1, actor="desk")
+    assert renewed.ends_on == "2027-04-15"
+    assert member_balance_cents(store, member_id) == 3 * 1500 + 5000
+    with pytest.raises(ValidationError):
+        renew_assignment(store, assignment.id, months=25, actor="desk")
+
+
+def test_release_credits_unused_months_and_deposit(store: Store) -> None:
+    member_id = _member(store)
+    unit_id = _unit(store)
+    assignment = assign_unit(
+        store, unit_id, member_id, starts_on=date(2027, 1, 15), months=6, actor="desk"
+    )
+    released = release_assignment(
+        store,
+        assignment.id,
+        released_on=date(2027, 3, 20),
+        actor="desk",
+        damage_fee_cents=1200,
+    )
+    assert released.status == "released"
+    # 3 whole unused months (Mar20->Jun20 <= Jul15; Jul20 > Jul15)
+    # credit 3*1500 + (5000-1200); balance = 6*1500+5000-8300.
+    assert member_balance_cents(store, member_id) == 5700
+    with pytest.raises(ConflictError):
+        release_assignment(store, assignment.id, released_on=date(2027, 3, 21), actor="desk")
+
+
+def test_cancel_before_start_voids_charges(store: Store) -> None:
+    member_id = _member(store)
+    unit_id = _unit(store)
+    assignment = assign_unit(
+        store, unit_id, member_id, starts_on=date(2027, 6, 1), months=2, actor="desk"
+    )
+    cancelled = release_assignment(
+        store, assignment.id, released_on=date(2027, 5, 20), actor="desk"
+    )
+    assert cancelled.status == "cancelled"
+    assert member_balance_cents(store, member_id) == 0
+
+
+def test_overdue_assessment_charges_unassessed_span_once(store: Store) -> None:
+    member_id = _member(store)
+    unit_id = _unit(store)
+    assignment = assign_unit(
+        store, unit_id, member_id, starts_on=date(2027, 1, 1), months=1, actor="desk"
+    )
+    overdue = list_overdue(store, as_of=date(2027, 2, 11))
+    assert overdue[0]["days_overdue"] == 10
+    assert overdue[0]["daily_fee_cents"] == 50
+    first = assess_overdue(store, assignment.id, through_on=date(2027, 2, 11), actor="desk")
+    assert first["fee_cents"] == 500
+    again = assess_overdue(store, assignment.id, through_on=date(2027, 2, 11), actor="desk")
+    assert again["assessed"] is False
+    later = assess_overdue(store, assignment.id, through_on=date(2027, 2, 16), actor="desk")
+    assert later["fee_cents"] == 250
+    assert member_balance_cents(store, member_id) == 1500 + 5000 + 750
