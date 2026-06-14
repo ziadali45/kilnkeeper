@@ -516,6 +516,9 @@ Percentages are one-decimal; a zero denominator renders `null`
 - `report notifications` — outbox counts by kind/status/channel,
   queued/exported age, repeated failures, delivery outcomes and
   opt-outs; no recipients or bodies.
+- `report storage` — unit counts by kind/status, active assignments,
+  monthly fees and deposits held, assignments expiring within 30
+  days, and overdue assignments with unassessed days.
 - `report firing-queue [--stale-days N] [--limit N]` — waiting
   entries/units by kind and status, oldest waiting with wait days,
   rush count and pending rush fees, oversize entries no in-service
