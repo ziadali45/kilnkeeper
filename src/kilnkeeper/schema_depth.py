@@ -275,4 +275,35 @@ DEPTH_MIGRATIONS: tuple[tuple[str, ...], ...] = (
         "CREATE INDEX charges_member_idx ON charges (member_id, created_at, id)",
         "CREATE INDEX charges_created_kind_idx ON charges (created_at, kind)",
     ),
+    # 67: tools — the lendable catalogue. Status is stored and kept in
+    # sync transactionally with loans; doctor verifies the pairing.
+    (
+        """
+        CREATE TABLE tools (
+            id INTEGER PRIMARY KEY,
+            code TEXT NOT NULL UNIQUE CHECK (length(trim(code)) > 0),
+            name TEXT NOT NULL CHECK (length(trim(name)) > 0),
+            category TEXT NOT NULL CHECK (category IN (
+                'hand_tool', 'wheel_accessory', 'kiln_accessory',
+                'safety', 'measuring', 'glazing', 'other')),
+            replacement_value_cents INTEGER NOT NULL
+                CHECK (replacement_value_cents > 0),
+            deposit_cents INTEGER NOT NULL DEFAULT 0 CHECK (deposit_cents >= 0),
+            daily_overdue_fee_cents INTEGER NOT NULL DEFAULT 0
+                CHECK (daily_overdue_fee_cents >= 0),
+            condition TEXT NOT NULL DEFAULT 'good'
+                CHECK (condition IN ('good', 'fair', 'damaged', 'broken')),
+            status TEXT NOT NULL DEFAULT 'available'
+                CHECK (status IN ('available', 'on_loan', 'out_of_service',
+                    'lost', 'retired')),
+            status_note TEXT NOT NULL DEFAULT '',
+            notes TEXT NOT NULL DEFAULT '',
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            CHECK (deposit_cents <= replacement_value_cents)
+        )
+        """,
+        "CREATE INDEX tools_category_idx ON tools (category, status, code)",
+    ),
 )
