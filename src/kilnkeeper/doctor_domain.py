@@ -318,3 +318,34 @@ def _notifications(store: Store, moment: str, stale_before: str) -> list[Check]:
             else "no stale notifications",
         ),
     ]
+
+
+def _storage(store: Store, today: str) -> list[Check]:
+    overdue = _example_ids(
+        store,
+        "SELECT id FROM storage_assignments WHERE status = 'active'"
+        " AND ends_on < ? ORDER BY ends_on, id LIMIT 10",
+        (today,),
+    )
+    stranded = _count(
+        store,
+        "SELECT COUNT(*) FROM storage_assignments a"
+        " JOIN storage_units u ON u.id = a.unit_id"
+        " WHERE a.status = 'active' AND u.status != 'active'",
+    )
+    return [
+        Check(
+            "storage_overdue",
+            "warn" if overdue else "ok",
+            f"overdue storage assignments: {overdue}"
+            if overdue
+            else "no overdue storage assignments",
+        ),
+        Check(
+            "storage_integrity",
+            "fail" if stranded else "ok",
+            f"active assignments on non-active units: {stranded}"
+            if stranded
+            else "storage assignments sit on active units",
+        ),
+    ]
