@@ -306,4 +306,49 @@ DEPTH_MIGRATIONS: tuple[tuple[str, ...], ...] = (
         """,
         "CREATE INDEX tools_category_idx ON tools (category, status, code)",
     ),
+    # 68: tool loans. Deposit, daily fee and replacement value snapshot
+    # at checkout; each fee kind occurs at most once per loan, so the
+    # sourced-charge identity makes retries idempotent.
+    (
+        """
+        CREATE TABLE tool_loans (
+            id INTEGER PRIMARY KEY,
+            tool_id INTEGER NOT NULL REFERENCES tools(id),
+            member_id INTEGER NOT NULL REFERENCES members(id),
+            status TEXT NOT NULL DEFAULT 'open'
+                CHECK (status IN ('open', 'returned', 'lost')),
+            checked_out_at TEXT NOT NULL,
+            due_at TEXT NOT NULL CHECK (due_at > checked_out_at),
+            returned_at TEXT,
+            condition_out TEXT NOT NULL CHECK (condition_out IN
+                ('good', 'fair', 'damaged', 'broken')),
+            condition_in TEXT CHECK (condition_in IN
+                ('good', 'fair', 'damaged', 'broken')),
+            deposit_cents INTEGER NOT NULL CHECK (deposit_cents >= 0),
+            daily_overdue_fee_cents INTEGER NOT NULL
+                CHECK (daily_overdue_fee_cents >= 0),
+            replacement_value_cents INTEGER NOT NULL
+                CHECK (replacement_value_cents > 0),
+            overdue_days INTEGER NOT NULL DEFAULT 0 CHECK (overdue_days >= 0),
+            overdue_fee_cents INTEGER NOT NULL DEFAULT 0
+                CHECK (overdue_fee_cents >= 0),
+            damage_fee_cents INTEGER NOT NULL DEFAULT 0
+                CHECK (damage_fee_cents >= 0),
+            notes TEXT NOT NULL DEFAULT '',
+            checked_out_by TEXT NOT NULL,
+            returned_by TEXT,
+            lost_at TEXT,
+            lost_by TEXT,
+            write_off_reason TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            CHECK ((status = 'returned') = (returned_at IS NOT NULL)),
+            CHECK ((status = 'lost') = (lost_at IS NOT NULL))
+        )
+        """,
+        "CREATE UNIQUE INDEX tool_loans_open_tool_idx"
+        " ON tool_loans (tool_id) WHERE status = 'open'",
+        "CREATE INDEX tool_loans_member_idx ON tool_loans (member_id, status, due_at)",
+        "CREATE INDEX tool_loans_due_idx ON tool_loans (status, due_at)",
+    ),
 )
