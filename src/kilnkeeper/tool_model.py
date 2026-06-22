@@ -140,3 +140,27 @@ def _loan_from_row(row: sqlite3.Row) -> ToolLoan:
 
 def get_loan(store: Store, loan_id: int) -> ToolLoan:
     return _loan_from_row(get_or_404(store, "tool loan", loan_id))
+
+
+def list_loans(
+    store: Store,
+    *,
+    tool_id: int | None = None,
+    member_id: int | None = None,
+    status: str | None = None,
+    limit: int | None = None,
+    offset: int = 0,
+) -> list[ToolLoan]:
+    builder = ClauseBuilder().eq("tool_id", tool_id).eq("member_id", member_id)
+    builder.choice("status", status, LOAN_STATUSES)
+    page, page_params = page_clause(limit, offset)
+    rows = store.all(
+        f"SELECT * FROM tool_loans{builder.where()} ORDER BY checked_out_at, id{page}",
+        [*builder.params, *page_params],
+    )
+    return [_loan_from_row(row) for row in rows]
+
+
+def open_loan_for_tool(store: Store, tool_id: int) -> ToolLoan | None:
+    row = store.one("SELECT * FROM tool_loans WHERE tool_id = ? AND status = 'open'", (tool_id,))
+    return None if row is None else _loan_from_row(row)
