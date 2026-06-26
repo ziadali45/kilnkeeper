@@ -8,7 +8,12 @@ leg and the balance nets correctly with no netting arithmetic.
 
 from __future__ import annotations
 
-from kilnkeeper.errors import ConflictError, ValidationError, require_actor
+from kilnkeeper.errors import (
+    ConflictError,
+    StateTransitionError,
+    ValidationError,
+    require_actor,
+)
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import format_instant, now_utc
 from kilnkeeper.tool_model import CATEGORIES, CONDITIONS, Tool, find_tool_by_code, get_tool
@@ -92,5 +97,47 @@ def add_tool(
             entity="tool",
             entity_id=tool_id,
             detail={"code": cleaned, "category": category},
+        )
+        return get_tool(store, tool_id)
+
+
+def set_tool_status(
+    store: Store,
+    tool_id: int,
+    status: str,
+    *,
+    actor: str,
+    condition: str | None = None,
+    note: str = "",
+) -> Tool:
+    actor = require_actor(actor)
+    if status in ("on_loan", "lost"):
+        raise ValidationError(f"a tool becomes {status} through checkout/lost, not directly")
+    if status not in ("available", "out_of_service", "retired"):
+        raise ValidationError(f"unknown tool status {status!r}")
+    if condition is not None and condition not in CONDITIONS:
+        raise ValidationError(f"condition must be one of {CONDITIONS}, got {condition!r}")
+    with store.transaction():
+        tool = get_tool(store, tool_id)
+        if tool.status in ("on_loan", "lost"):
+            raise StateTransitionError(
+                f"tool {tool.code} is {tool.status}; return or find it first"
+            )
+        new_condition = condition or tool.condition
+        if status == "available" and new_condition in ("damaged", "broken"):
+            raise ConflictError(
+                f"tool {tool.code} is still {new_condition}; record the repair first"
+            )
+        store.execute(
+            "UPDATE tools SET status = ?, condition = ?, status_note = ?,"
+            " updated_at = ? WHERE id = ?",
+            (status, new_condition, note.strip(), format_instant(now_utc()), tool_id),
+        )
+        store.audit(
+            actor=actor,
+            action=f"tool.{status}",
+            entity="tool",
+            entity_id=tool_id,
+            detail={"from": tool.status},
         )
         return get_tool(store, tool_id)
