@@ -5,7 +5,12 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 
 from kilnkeeper.billing import create_charge
-from kilnkeeper.errors import ConflictError, ValidationError, require_actor
+from kilnkeeper.errors import (
+    ConflictError,
+    StateTransitionError,
+    ValidationError,
+    require_actor,
+)
 from kilnkeeper.members import get_member
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import format_instant, now_utc, parse_instant
@@ -104,5 +109,30 @@ def checkout(
             entity="tool_loan",
             entity_id=loan_id,
             detail={"tool_id": tool_id, "member_id": member_id},
+        )
+        return get_loan(store, loan_id)
+
+
+def extend_loan(store: Store, loan_id: int, *, new_due_at: datetime, actor: str) -> ToolLoan:
+    actor = require_actor(actor)
+    with store.transaction():
+        loan = get_loan(store, loan_id)
+        if loan.status != "open":
+            raise StateTransitionError(f"loan {loan_id} is {loan.status}")
+        if new_due_at <= parse_instant(loan.due_at):
+            raise ValidationError("new due date must be after the current due date")
+        limit = parse_instant(loan.checked_out_at) + timedelta(days=MAX_LOAN_DAYS)
+        if new_due_at > limit:
+            raise ConflictError(f"loans run at most {MAX_LOAN_DAYS} days from checkout")
+        store.execute(
+            "UPDATE tool_loans SET due_at = ?, updated_at = ? WHERE id = ?",
+            (format_instant(new_due_at), format_instant(now_utc()), loan_id),
+        )
+        store.audit(
+            actor=actor,
+            action="tool_loan.extended",
+            entity="tool_loan",
+            entity_id=loan_id,
+            detail={"from_due_at": loan.due_at, "to_due_at": format_instant(new_due_at)},
         )
         return get_loan(store, loan_id)
