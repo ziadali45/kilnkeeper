@@ -139,3 +139,61 @@ def _settle_return(
             source_type="tool_loan_deposit_refund",
             source_id=loan.id,
         )
+
+
+def mark_lost(
+    store: Store,
+    loan_id: int,
+    *,
+    actor: str,
+    reason: str,
+    now: datetime | None = None,
+) -> ToolLoan:
+    actor = require_actor(actor)
+    if not reason.strip():
+        raise ValidationError("writing off a tool needs a reason")
+    moment = now or now_utc()
+    with store.transaction():
+        loan = get_loan(store, loan_id)
+        if loan.status != "open":
+            raise StateTransitionError(f"loan {loan_id} is {loan.status}")
+        tool = get_tool(store, loan.tool_id)
+        stamp = format_instant(moment)
+        store.execute(
+            "UPDATE tool_loans SET status = 'lost', lost_at = ?, lost_by = ?,"
+            " write_off_reason = ?, updated_at = ? WHERE id = ?",
+            (stamp, actor, reason.strip(), stamp, loan_id),
+        )
+        store.execute(
+            "UPDATE tools SET status = 'lost', status_note = ?, updated_at = ? WHERE id = ?",
+            (reason.strip(), stamp, loan.tool_id),
+        )
+        create_charge(
+            store,
+            member_id=loan.member_id,
+            kind="tool",
+            amount_cents=loan.replacement_value_cents,
+            actor=actor,
+            description=f"Tool {tool.code} replacement",
+            source_type="tool_loan_lost",
+            source_id=loan_id,
+        )
+        if loan.deposit_cents > 0:
+            create_charge(
+                store,
+                member_id=loan.member_id,
+                kind="adjustment",
+                amount_cents=-loan.deposit_cents,
+                actor=actor,
+                description=f"Tool deposit refund {tool.code}",
+                source_type="tool_loan_deposit_refund",
+                source_id=loan_id,
+            )
+        store.audit(
+            actor=actor,
+            action="tool_loan.lost",
+            entity="tool_loan",
+            entity_id=loan_id,
+            detail={"reason": reason.strip()},
+        )
+        return get_loan(store, loan_id)
