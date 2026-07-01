@@ -197,3 +197,47 @@ def mark_lost(
             detail={"reason": reason.strip()},
         )
         return get_loan(store, loan_id)
+
+
+def mark_found(
+    store: Store, tool_id: int, *, actor: str, condition: str, note: str = ""
+) -> ToolLoan:
+    actor = require_actor(actor)
+    if condition not in CONDITIONS:
+        raise ValidationError(f"condition must be one of {CONDITIONS}, got {condition!r}")
+    with store.transaction():
+        tool = get_tool(store, tool_id)
+        if tool.status != "lost":
+            raise StateTransitionError(f"tool {tool.code} is {tool.status}, not lost")
+        row = store.one(
+            "SELECT id FROM tool_loans WHERE tool_id = ? AND status = 'lost'"
+            " ORDER BY id DESC LIMIT 1",
+            (tool_id,),
+        )
+        if row is None:
+            raise StateTransitionError(f"tool {tool.code} has no lost loan to refund")
+        loan = get_loan(store, int(row["id"]))
+        stamp = format_instant(now_utc())
+        store.execute(
+            "UPDATE tools SET status = 'out_of_service', condition = ?,"
+            " status_note = ?, updated_at = ? WHERE id = ?",
+            (condition, note.strip(), stamp, tool_id),
+        )
+        create_charge(
+            store,
+            member_id=loan.member_id,
+            kind="adjustment",
+            amount_cents=-loan.replacement_value_cents,
+            actor=actor,
+            description=f"Tool {tool.code} found, replacement refunded",
+            source_type="tool_loan_lost_refund",
+            source_id=loan.id,
+        )
+        store.audit(
+            actor=actor,
+            action="tool.found",
+            entity="tool",
+            entity_id=tool_id,
+            detail={"loan_id": loan.id},
+        )
+        return loan
