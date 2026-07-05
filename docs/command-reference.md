@@ -972,3 +972,33 @@ so retried commands never double-charge.
 - `storage assess-overdue ID [--through DATE] [--grace-days N]
   --actor ACTOR` — charges only the unassessed span at a thirtieth of
   the monthly fee per day, rounded up.
+
+## `tool`
+
+Tool library and equipment loans. Deposit accounting is gross: the
+deposit is charged at checkout, overdue and damage are charged gross
+at return, and the deposit is refunded gross as an adjustment.
+
+- `tool add --code CODE --name TEXT --category C
+  --replacement-value AMOUNT [--deposit AMOUNT]
+  [--daily-overdue-fee AMOUNT] [--condition C] [--notes TEXT]
+  --actor ACTOR` — a tool added damaged or broken starts out of
+  service. Deposit must not exceed replacement value.
+- `tool list [--category C] [--status S]`, `tool show ID`.
+- `tool status ID available|out_of_service|retired [--condition C]
+  [--note TEXT] --actor ACTOR` — returning a damaged tool to service
+  requires recording the repair condition.
+- `tool checkout ID --member ID [--due ISO] [--notes TEXT]
+  --actor ACTOR` — seven days by default, thirty at most, five open
+  loans per member, and no new loan while one is overdue.
+- `tool loan-list [--tool ID] [--member ID] [--status S]`,
+  `tool loan-show ID`.
+- `tool extend ID --due ISO --actor ACTOR` — within thirty days of
+  checkout; extending an overdue loan forgives the lateness.
+- `tool return ID --condition C [--damage-fee AMOUNT] [--note TEXT]
+  --actor ACTOR` — overdue is per started 24 hours, capped at
+  replacement value; damage needs a note.
+- `tool lost ID --reason TEXT --actor ACTOR` — charges replacement
+  value and refunds the deposit gross.
+- `tool found ID --condition C [--note TEXT] --actor ACTOR` — refunds
+  the replacement charge; the tool goes out of service for inspection.
