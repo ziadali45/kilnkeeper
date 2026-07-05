@@ -43,6 +43,7 @@ from kilnkeeper.cli import (
     shop_cmds,
     staff_cmds,
     storage_cmds,
+    tool_cmds,
     transfer_cmds,
     waitlist_cmds,
 )
@@ -83,6 +84,7 @@ _COMMAND_MODULES = (
     notify_cmds,
     staff_cmds,
     storage_cmds,
+    tool_cmds,
 )
 _SUBCOMMAND_ATTRS = (
     "member_command",
@@ -119,6 +121,7 @@ _SUBCOMMAND_ATTRS = (
     "notify_command",
     "staff_command",
     "storage_command",
+    "tool_command",
 )
 
 
