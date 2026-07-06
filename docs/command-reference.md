@@ -516,6 +516,8 @@ Percentages are one-decimal; a zero denominator renders `null`
 - `report notifications` — outbox counts by kind/status/channel,
   queued/exported age, repeated failures, delivery outcomes and
   opt-outs; no recipients or bodies.
+- `report tools` — tool counts by status/category, open and overdue
+  loans with accrued fees, deposits held, gross fees by source.
 - `report storage` — unit counts by kind/status, active assignments,
   monthly fees and deposits held, assignments expiring within 30
   days, and overdue assignments with unassessed days.
