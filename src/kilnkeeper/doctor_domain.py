@@ -349,3 +349,41 @@ def _storage(store: Store, today: str) -> list[Check]:
             else "storage assignments sit on active units",
         ),
     ]
+
+
+def _tools(store: Store, moment: str, stale_before: str) -> list[Check]:
+    mismatched = _count(
+        store,
+        "SELECT COUNT(*) FROM tools t WHERE"
+        " (t.status = 'on_loan' AND NOT EXISTS (SELECT 1 FROM tool_loans l"
+        "  WHERE l.tool_id = t.id AND l.status = 'open'))"
+        " OR (t.status != 'on_loan' AND EXISTS (SELECT 1 FROM tool_loans l"
+        "  WHERE l.tool_id = t.id AND l.status = 'open'))",
+    )
+    overdue = _example_ids(
+        store,
+        "SELECT id FROM tool_loans WHERE status = 'open' AND due_at < ?"
+        " ORDER BY due_at, id LIMIT 10",
+        (moment,),
+    )
+    stale_service = _count(
+        store,
+        "SELECT COUNT(*) FROM tools WHERE status = 'out_of_service' AND updated_at <= ?",
+        (stale_before,),
+    )
+    return [
+        Check(
+            "tool_integrity",
+            "fail" if mismatched else "ok",
+            f"tools whose status disagrees with open loans: {mismatched}"
+            if mismatched
+            else "tool status matches open loans",
+        ),
+        Check(
+            "tool_overdue",
+            "warn" if overdue or stale_service else "ok",
+            f"overdue tool loans: {overdue}; stale out-of-service tools: {stale_service}"
+            if overdue or stale_service
+            else "no overdue tool loans or stale repairs",
+        ),
+    ]
