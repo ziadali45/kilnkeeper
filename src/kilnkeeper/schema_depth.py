@@ -154,4 +154,201 @@ DEPTH_MIGRATIONS: tuple[tuple[str, ...], ...] = (
         "CREATE INDEX notification_deliveries_outbox_idx"
         " ON notification_deliveries (outbox_id, id)",
     ),
+    # 63: storage units — lockers, shelves and cubbies rented to members.
+    # The unit is the physical thing; who holds it, and on what terms,
+    # lives on the assignment so fee changes never rewrite history.
+    (
+        """
+        CREATE TABLE storage_units (
+            id INTEGER PRIMARY KEY,
+            code TEXT NOT NULL UNIQUE CHECK (length(trim(code)) > 0),
+            kind TEXT NOT NULL CHECK (kind IN ('locker', 'shelf', 'cubby')),
+            location TEXT NOT NULL DEFAULT '',
+            size_label TEXT NOT NULL DEFAULT '',
+            monthly_fee_cents INTEGER NOT NULL DEFAULT 0
+                CHECK (monthly_fee_cents >= 0),
+            deposit_cents INTEGER NOT NULL DEFAULT 0
+                CHECK (deposit_cents >= 0),
+            status TEXT NOT NULL DEFAULT 'active'
+                CHECK (status IN ('active', 'damaged', 'retired')),
+            notes TEXT NOT NULL DEFAULT '',
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """,
+        "CREATE INDEX storage_units_status_idx ON storage_units (status, kind, code)",
+    ),
+    # 64: storage assignments. Fee and deposit snapshot at assignment;
+    # one live assignment per unit, enforced by the partial index.
+    (
+        """
+        CREATE TABLE storage_assignments (
+            id INTEGER PRIMARY KEY,
+            unit_id INTEGER NOT NULL REFERENCES storage_units(id),
+            member_id INTEGER NOT NULL REFERENCES members(id),
+            starts_on TEXT NOT NULL,
+            ends_on TEXT NOT NULL CHECK (ends_on > starts_on),
+            monthly_fee_cents INTEGER NOT NULL CHECK (monthly_fee_cents >= 0),
+            deposit_cents INTEGER NOT NULL CHECK (deposit_cents >= 0),
+            status TEXT NOT NULL DEFAULT 'active'
+                CHECK (status IN ('active', 'released', 'cancelled')),
+            contents_note TEXT NOT NULL DEFAULT '',
+            released_on TEXT,
+            release_note TEXT NOT NULL DEFAULT '',
+            damage_fee_cents INTEGER NOT NULL DEFAULT 0
+                CHECK (damage_fee_cents >= 0),
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            CHECK ((status = 'active') = (released_on IS NULL))
+        )
+        """,
+        "CREATE UNIQUE INDEX storage_assignments_live_unit_idx"
+        " ON storage_assignments (unit_id) WHERE status = 'active'",
+        "CREATE INDEX storage_assignments_member_idx"
+        " ON storage_assignments (member_id, status, ends_on)",
+        "CREATE INDEX storage_assignments_ends_idx ON storage_assignments (status, ends_on)",
+    ),
+    # 65: storage renewals and overdue assessments. Each is its own row
+    # so its billing charge has a stable source identity and a retried
+    # command cannot charge the same extension or overdue span twice.
+    (
+        """
+        CREATE TABLE storage_renewals (
+            id INTEGER PRIMARY KEY,
+            assignment_id INTEGER NOT NULL REFERENCES storage_assignments(id),
+            months INTEGER NOT NULL CHECK (months BETWEEN 1 AND 24),
+            previous_ends_on TEXT NOT NULL,
+            new_ends_on TEXT NOT NULL CHECK (new_ends_on > previous_ends_on),
+            fee_cents INTEGER NOT NULL CHECK (fee_cents >= 0),
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        )
+        """,
+        "CREATE INDEX storage_renewals_assignment_idx ON storage_renewals (assignment_id, id)",
+        """
+        CREATE TABLE storage_overdue_assessments (
+            id INTEGER PRIMARY KEY,
+            assignment_id INTEGER NOT NULL REFERENCES storage_assignments(id),
+            through_on TEXT NOT NULL,
+            days INTEGER NOT NULL CHECK (days > 0),
+            fee_cents INTEGER NOT NULL CHECK (fee_cents > 0),
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            UNIQUE (assignment_id, through_on)
+        )
+        """,
+    ),
+    # 66: widen charge kinds for storage rentals and tool loans.
+    (
+        """
+        CREATE TABLE charges_new (
+            id INTEGER PRIMARY KEY,
+            member_id INTEGER NOT NULL REFERENCES members(id),
+            kind TEXT NOT NULL CHECK (kind IN (
+                'booking', 'cancellation', 'firing', 'manual', 'adjustment',
+                'membership', 'glaze', 'class', 'shop', 'commission', 'gift_card',
+                'exhibition', 'storage', 'tool'
+            )),
+            amount_cents INTEGER NOT NULL CHECK (amount_cents != 0),
+            description TEXT NOT NULL CHECK (length(trim(description)) > 0),
+            source_type TEXT,
+            source_id INTEGER,
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            voided_at TEXT,
+            voided_by TEXT,
+            void_reason TEXT,
+            CHECK ((source_type IS NULL) = (source_id IS NULL))
+        )
+        """,
+        "INSERT INTO charges_new (id, member_id, kind, amount_cents, description,"
+        " source_type, source_id, created_by, created_at, voided_at, voided_by,"
+        " void_reason) SELECT id, member_id, kind, amount_cents, description,"
+        " source_type, source_id, created_by, created_at, voided_at, voided_by,"
+        " void_reason FROM charges",
+        "DROP TABLE charges",
+        "ALTER TABLE charges_new RENAME TO charges",
+        "CREATE UNIQUE INDEX charges_source_idx ON charges (source_type, source_id, kind)"
+        " WHERE source_type IS NOT NULL",
+        "CREATE INDEX charges_member_idx ON charges (member_id, created_at, id)",
+        "CREATE INDEX charges_created_kind_idx ON charges (created_at, kind)",
+    ),
+    # 67: tools — the lendable catalogue. Status is stored and kept in
+    # sync transactionally with loans; doctor verifies the pairing.
+    (
+        """
+        CREATE TABLE tools (
+            id INTEGER PRIMARY KEY,
+            code TEXT NOT NULL UNIQUE CHECK (length(trim(code)) > 0),
+            name TEXT NOT NULL CHECK (length(trim(name)) > 0),
+            category TEXT NOT NULL CHECK (category IN (
+                'hand_tool', 'wheel_accessory', 'kiln_accessory',
+                'safety', 'measuring', 'glazing', 'other')),
+            replacement_value_cents INTEGER NOT NULL
+                CHECK (replacement_value_cents > 0),
+            deposit_cents INTEGER NOT NULL DEFAULT 0 CHECK (deposit_cents >= 0),
+            daily_overdue_fee_cents INTEGER NOT NULL DEFAULT 0
+                CHECK (daily_overdue_fee_cents >= 0),
+            condition TEXT NOT NULL DEFAULT 'good'
+                CHECK (condition IN ('good', 'fair', 'damaged', 'broken')),
+            status TEXT NOT NULL DEFAULT 'available'
+                CHECK (status IN ('available', 'on_loan', 'out_of_service',
+                    'lost', 'retired')),
+            status_note TEXT NOT NULL DEFAULT '',
+            notes TEXT NOT NULL DEFAULT '',
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            CHECK (deposit_cents <= replacement_value_cents)
+        )
+        """,
+        "CREATE INDEX tools_category_idx ON tools (category, status, code)",
+    ),
+    # 68: tool loans. Deposit, daily fee and replacement value snapshot
+    # at checkout; each fee kind occurs at most once per loan, so the
+    # sourced-charge identity makes retries idempotent.
+    (
+        """
+        CREATE TABLE tool_loans (
+            id INTEGER PRIMARY KEY,
+            tool_id INTEGER NOT NULL REFERENCES tools(id),
+            member_id INTEGER NOT NULL REFERENCES members(id),
+            status TEXT NOT NULL DEFAULT 'open'
+                CHECK (status IN ('open', 'returned', 'lost')),
+            checked_out_at TEXT NOT NULL,
+            due_at TEXT NOT NULL CHECK (due_at > checked_out_at),
+            returned_at TEXT,
+            condition_out TEXT NOT NULL CHECK (condition_out IN
+                ('good', 'fair', 'damaged', 'broken')),
+            condition_in TEXT CHECK (condition_in IN
+                ('good', 'fair', 'damaged', 'broken')),
+            deposit_cents INTEGER NOT NULL CHECK (deposit_cents >= 0),
+            daily_overdue_fee_cents INTEGER NOT NULL
+                CHECK (daily_overdue_fee_cents >= 0),
+            replacement_value_cents INTEGER NOT NULL
+                CHECK (replacement_value_cents > 0),
+            overdue_days INTEGER NOT NULL DEFAULT 0 CHECK (overdue_days >= 0),
+            overdue_fee_cents INTEGER NOT NULL DEFAULT 0
+                CHECK (overdue_fee_cents >= 0),
+            damage_fee_cents INTEGER NOT NULL DEFAULT 0
+                CHECK (damage_fee_cents >= 0),
+            notes TEXT NOT NULL DEFAULT '',
+            checked_out_by TEXT NOT NULL,
+            returned_by TEXT,
+            lost_at TEXT,
+            lost_by TEXT,
+            write_off_reason TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            CHECK ((status = 'returned') = (returned_at IS NOT NULL)),
+            CHECK ((status = 'lost') = (lost_at IS NOT NULL))
+        )
+        """,
+        "CREATE UNIQUE INDEX tool_loans_open_tool_idx"
+        " ON tool_loans (tool_id) WHERE status = 'open'",
+        "CREATE INDEX tool_loans_member_idx ON tool_loans (member_id, status, due_at)",
+        "CREATE INDEX tool_loans_due_idx ON tool_loans (status, due_at)",
+    ),
 )

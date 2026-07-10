@@ -55,6 +55,10 @@ _ENTITIES: dict[str, tuple[str, str]] = {
     "staff unavailability": ("staff_unavailability", "unavailability_id"),
     "firing queue entry": ("firing_queue_entries", "entry_id"),
     "notification": ("notification_outbox", "message_id"),
+    "storage unit": ("storage_units", "unit_id"),
+    "storage assignment": ("storage_assignments", "assignment_id"),
+    "tool": ("tools", "tool_id"),
+    "tool loan": ("tool_loans", "loan_id"),
 }
 
 _COLUMNS = frozenset(
@@ -88,6 +92,9 @@ _COLUMNS = frozenset(
         "payout_status",
         "staff_id",
         "role",
+        "unit_id",
+        "tool_id",
+        "category",
     }
 )
 

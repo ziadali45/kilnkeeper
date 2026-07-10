@@ -20,6 +20,8 @@ from kilnkeeper.reports.procurement import (
     reorder_report,
 )
 from kilnkeeper.reports.revenue import GROUPINGS, revenue_report
+from kilnkeeper.reports.storage import storage_report
+from kilnkeeper.reports.tools import tools_report
 from kilnkeeper.reports.utilisation import utilisation_report
 from kilnkeeper.resources import KINDS
 from kilnkeeper.shift_coverage import coverage_report
@@ -77,6 +79,8 @@ def register(sub: SubParsers) -> HandlerMap:
     queue.add_argument("--stale-days", type=int, default=14)
     queue.add_argument("--limit", type=int, default=20)
     commands.add_parser("notifications", help="outbox age, failures and opt-outs")
+    commands.add_parser("storage", help="storage occupancy, deposits and overdue")
+    commands.add_parser("tools", help="tool catalogue, overdue loans and deposits")
 
     return {
         ("report", "utilisation"): _utilisation,
@@ -94,6 +98,8 @@ def register(sub: SubParsers) -> HandlerMap:
         ("report", "shift-coverage"): _shift_coverage,
         ("report", "firing-queue"): _firing_queue,
         ("report", "notifications"): _notifications,
+        ("report", "storage"): _storage,
+        ("report", "tools"): _tools,
     }
 
 
@@ -177,3 +183,11 @@ def _firing_queue(store: Store, args: argparse.Namespace) -> object:
 
 def _notifications(store: Store, args: argparse.Namespace) -> object:
     return notifications_report(store)
+
+
+def _storage(store: Store, args: argparse.Namespace) -> object:
+    return storage_report(store)
+
+
+def _tools(store: Store, args: argparse.Namespace) -> object:
+    return tools_report(store)

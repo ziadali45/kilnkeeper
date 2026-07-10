@@ -516,6 +516,11 @@ Percentages are one-decimal; a zero denominator renders `null`
 - `report notifications` — outbox counts by kind/status/channel,
   queued/exported age, repeated failures, delivery outcomes and
   opt-outs; no recipients or bodies.
+- `report tools` — tool counts by status/category, open and overdue
+  loans with accrued fees, deposits held, gross fees by source.
+- `report storage` — unit counts by kind/status, active assignments,
+  monthly fees and deposits held, assignments expiring within 30
+  days, and overdue assignments with unassessed days.
 - `report firing-queue [--stale-days N] [--limit N]` — waiting
   entries/units by kind and status, oldest waiting with wait days,
   rush count and pending rush fees, oversize entries no in-service
@@ -936,3 +941,66 @@ rows carry kind/channel/source only, never recipient or body.
   [--provider NAME] [--provider-ref REF] --actor ACTOR`,
   `notify requeue ID [--force] --actor ACTOR` (five attempts, then
   force), `notify cancel ID [--reason TEXT] --actor ACTOR`.
+
+## `storage`
+
+Locker, shelf and cubby rentals. Fees and deposits snapshot onto the
+assignment; money moves through billing charges with source identities,
+so retried commands never double-charge.
+
+- `storage unit-add --code CODE --kind locker|shelf|cubby
+  --monthly-fee AMOUNT [--deposit AMOUNT] [--location TEXT]
+  [--size TEXT] [--notes TEXT] --actor ACTOR` — codes are unique
+  case-insensitively and stored upper-case.
+- `storage unit-list [--kind K] [--status S]`, `storage unit-show ID`.
+- `storage unit-status ID --status active|damaged|retired --actor
+  ACTOR` — refused while the unit is assigned.
+- `storage unit-reprice ID --monthly-fee AMOUNT --deposit AMOUNT
+  --actor ACTOR` — future assignments only; live ones keep their
+  snapshot.
+- `storage assign UNIT_ID --member ID [--starts DATE] --months N
+  [--contents TEXT] --actor ACTOR` — charges the whole term plus the
+  deposit up front. One live assignment per unit.
+- `storage assignments [--member ID] [--unit ID] [--status S]`,
+  `storage assignment-show ID`.
+- `storage renew ID --months N --actor ACTOR` — extends from the
+  current end date at the snapshotted fee.
+- `storage release ID [--on DATE] [--damage-fee AMOUNT] [--note TEXT]
+  --actor ACTOR` — before the start date this cancels and voids the
+  charges; after it, whole unused months and the deposit (less any
+  damage fee) are credited, and damage beyond the deposit is charged.
+- `storage overdue [--as-of DATE]` — active assignments past their
+  end date, with unassessed days.
+- `storage assess-overdue ID [--through DATE] [--grace-days N]
+  --actor ACTOR` — charges only the unassessed span at a thirtieth of
+  the monthly fee per day, rounded up.
+
+## `tool`
+
+Tool library and equipment loans. Deposit accounting is gross: the
+deposit is charged at checkout, overdue and damage are charged gross
+at return, and the deposit is refunded gross as an adjustment.
+
+- `tool add --code CODE --name TEXT --category C
+  --replacement-value AMOUNT [--deposit AMOUNT]
+  [--daily-overdue-fee AMOUNT] [--condition C] [--notes TEXT]
+  --actor ACTOR` — a tool added damaged or broken starts out of
+  service. Deposit must not exceed replacement value.
+- `tool list [--category C] [--status S]`, `tool show ID`.
+- `tool status ID available|out_of_service|retired [--condition C]
+  [--note TEXT] --actor ACTOR` — returning a damaged tool to service
+  requires recording the repair condition.
+- `tool checkout ID --member ID [--due ISO] [--notes TEXT]
+  --actor ACTOR` — seven days by default, thirty at most, five open
+  loans per member, and no new loan while one is overdue.
+- `tool loan-list [--tool ID] [--member ID] [--status S]`,
+  `tool loan-show ID`.
+- `tool extend ID --due ISO --actor ACTOR` — within thirty days of
+  checkout; extending an overdue loan forgives the lateness.
+- `tool return ID --condition C [--damage-fee AMOUNT] [--note TEXT]
+  --actor ACTOR` — overdue is per started 24 hours, capped at
+  replacement value; damage needs a note.
+- `tool lost ID --reason TEXT --actor ACTOR` — charges replacement
+  value and refunds the deposit gross.
+- `tool found ID --condition C [--note TEXT] --actor ACTOR` — refunds
+  the replacement charge; the tool goes out of service for inspection.

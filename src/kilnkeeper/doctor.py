@@ -23,6 +23,8 @@ from kilnkeeper.doctor_domain import (
     _kiln_maintenance,
     _notifications,
     _purchase_orders,
+    _storage,
+    _tools,
 )
 from kilnkeeper.errors import ValidationError
 from kilnkeeper.query import count_rows as _count
@@ -278,6 +280,12 @@ def run_doctor(
             store,
             format_instant(moment - timedelta(hours=48)),
             format_instant(moment - timedelta(days=7)),
+        ),
+        *_storage(store, moment.date().isoformat()),
+        *_tools(
+            store,
+            format_instant(moment),
+            format_instant(moment - timedelta(days=stale_days)),
         ),
     ]
     failed = sum(1 for check in checks if check.status == "fail")
