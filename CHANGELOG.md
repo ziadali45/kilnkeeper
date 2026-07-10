@@ -6,6 +6,16 @@ source of truth and packaging reads it from there.
 
 ## Unreleased
 
+## 0.51.0 — 2026-12-27
+
+- Storage rentals: locker/shelf/cubby units, assignments with
+  snapshotted fees and deposits, renewals, release credits, overdue
+  assessment, report and doctor checks.
+- Tool library: catalogue, checkout with borrowing blocks, extension,
+  return settlement, lost write-off and found refund, report and
+  doctor checks.
+- EditorConfig matching the Ruff style.
+
 ## 0.50.0 — 2026-12-27
 
 - Stats payload labels its current-state sections.
