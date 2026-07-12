@@ -351,4 +351,47 @@ DEPTH_MIGRATIONS: tuple[tuple[str, ...], ...] = (
         "CREATE INDEX tool_loans_member_idx ON tool_loans (member_id, status, due_at)",
         "CREATE INDEX tool_loans_due_idx ON tool_loans (status, due_at)",
     ),
+    # 69: payment plans schedule money already owed; they never create
+    # principal. One live plan per member, enforced by partial index.
+    (
+        """
+        CREATE TABLE payment_plans (
+            id INTEGER PRIMARY KEY,
+            member_id INTEGER NOT NULL REFERENCES members(id),
+            status TEXT NOT NULL DEFAULT 'active'
+                CHECK (status IN ('active', 'defaulted', 'completed',
+                    'cancelled', 'superseded')),
+            total_cents INTEGER NOT NULL CHECK (total_cents > 0),
+            down_payment_cents INTEGER NOT NULL DEFAULT 0
+                CHECK (down_payment_cents >= 0
+                    AND down_payment_cents < total_cents),
+            instalment_count INTEGER NOT NULL
+                CHECK (instalment_count BETWEEN 2 AND 24),
+            interval TEXT NOT NULL
+                CHECK (interval IN ('weekly', 'fortnightly', 'monthly')),
+            first_due_on TEXT NOT NULL,
+            grace_days INTEGER NOT NULL DEFAULT 3
+                CHECK (grace_days BETWEEN 0 AND 30),
+            late_fee_percent INTEGER NOT NULL DEFAULT 0
+                CHECK (late_fee_percent BETWEEN 0 AND 25),
+            late_fee_cap_cents INTEGER
+                CHECK (late_fee_cap_cents IS NULL OR late_fee_cap_cents > 0),
+            default_after_missed INTEGER NOT NULL DEFAULT 2
+                CHECK (default_after_missed BETWEEN 1 AND 12),
+            supersedes_plan_id INTEGER REFERENCES payment_plans(id),
+            superseded_by_plan_id INTEGER REFERENCES payment_plans(id),
+            defaulted_at TEXT,
+            completed_at TEXT,
+            cancelled_at TEXT,
+            cancelled_by TEXT,
+            cancel_reason TEXT NOT NULL DEFAULT '',
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """,
+        "CREATE UNIQUE INDEX payment_plans_live_member_idx"
+        " ON payment_plans (member_id) WHERE status IN ('active', 'defaulted')",
+        "CREATE INDEX payment_plans_status_idx ON payment_plans (status, member_id, id)",
+    ),
 )
