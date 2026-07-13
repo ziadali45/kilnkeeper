@@ -57,6 +57,8 @@ SOURCE_TYPES = (
     "kiln_load_item",
     "member",
     "membership_period",
+    "payment_plan",
+    "payment_plan_instalment",
     "piece",
     "shop_return",
     "shop_sale",
