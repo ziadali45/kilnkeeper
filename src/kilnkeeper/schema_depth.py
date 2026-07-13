@@ -394,4 +394,34 @@ DEPTH_MIGRATIONS: tuple[tuple[str, ...], ...] = (
         " ON payment_plans (member_id) WHERE status IN ('active', 'defaulted')",
         "CREATE INDEX payment_plans_status_idx ON payment_plans (status, member_id, id)",
     ),
+    # 70: instalments. Seq 0 is the down payment; paid amounts derive
+    # from allocations against non-voided payments, never stored.
+    (
+        """
+        CREATE TABLE payment_plan_instalments (
+            id INTEGER PRIMARY KEY,
+            plan_id INTEGER NOT NULL REFERENCES payment_plans(id),
+            seq INTEGER NOT NULL CHECK (seq >= 0),
+            kind TEXT NOT NULL CHECK (kind IN ('down_payment', 'instalment')),
+            due_on TEXT NOT NULL,
+            amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
+            late_fee_cents INTEGER NOT NULL DEFAULT 0 CHECK (late_fee_cents >= 0),
+            late_fee_charge_id INTEGER REFERENCES charges(id),
+            late_fee_assessed_at TEXT,
+            late_fee_waived_at TEXT,
+            late_fee_waived_by TEXT,
+            late_fee_waive_reason TEXT NOT NULL DEFAULT '',
+            settled_at TEXT,
+            cancelled_at TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            UNIQUE (plan_id, seq),
+            CHECK ((kind = 'down_payment') = (seq = 0))
+        )
+        """,
+        "CREATE INDEX payment_plan_instalments_due_idx"
+        " ON payment_plan_instalments (due_on, plan_id, seq)",
+        "CREATE INDEX payment_plan_instalments_plan_idx"
+        " ON payment_plan_instalments (plan_id, due_on, seq)",
+    ),
 )
