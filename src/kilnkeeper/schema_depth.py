@@ -424,4 +424,25 @@ DEPTH_MIGRATIONS: tuple[tuple[str, ...], ...] = (
         "CREATE INDEX payment_plan_instalments_plan_idx"
         " ON payment_plan_instalments (plan_id, due_on, seq)",
     ),
+    # 71: allocations of real payments against instalments, oldest
+    # first. Unique per (instalment, payment) so retries are no-ops.
+    (
+        """
+        CREATE TABLE payment_plan_allocations (
+            id INTEGER PRIMARY KEY,
+            plan_id INTEGER NOT NULL REFERENCES payment_plans(id),
+            instalment_id INTEGER NOT NULL
+                REFERENCES payment_plan_instalments(id),
+            payment_id INTEGER NOT NULL REFERENCES payments(id),
+            amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            UNIQUE (instalment_id, payment_id)
+        )
+        """,
+        "CREATE INDEX payment_plan_allocations_payment_idx"
+        " ON payment_plan_allocations (payment_id, id)",
+        "CREATE INDEX payment_plan_allocations_plan_idx"
+        " ON payment_plan_allocations (plan_id, instalment_id, id)",
+    ),
 )
