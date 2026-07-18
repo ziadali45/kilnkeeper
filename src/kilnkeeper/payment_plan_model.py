@@ -9,7 +9,7 @@ from datetime import date, timedelta
 
 from kilnkeeper.errors import ValidationError
 from kilnkeeper.money import format_cents
-from kilnkeeper.query import get_or_404
+from kilnkeeper.query import ClauseBuilder, get_or_404, page_clause
 from kilnkeeper.store import Store
 
 PLAN_STATUSES = ("active", "defaulted", "completed", "cancelled", "superseded")
@@ -91,3 +91,69 @@ def _plan_from_row(row: sqlite3.Row) -> PaymentPlan:
 
 def get_plan(store: Store, plan_id: int) -> PaymentPlan:
     return _plan_from_row(get_or_404(store, "payment plan", plan_id))
+
+
+def list_plans(
+    store: Store,
+    *,
+    member_id: int | None = None,
+    status: str | None = None,
+    limit: int | None = None,
+    offset: int = 0,
+) -> list[PaymentPlan]:
+    builder = ClauseBuilder().eq("member_id", member_id)
+    builder.choice("status", status, PLAN_STATUSES)
+    page, page_params = page_clause(limit, offset)
+    rows = store.all(
+        f"SELECT * FROM payment_plans{builder.where()} ORDER BY id{page}",
+        [*builder.params, *page_params],
+    )
+    return [_plan_from_row(row) for row in rows]
+
+
+def live_plan_for_member(store: Store, member_id: int) -> PaymentPlan | None:
+    row = store.one(
+        "SELECT * FROM payment_plans WHERE member_id = ? AND status IN ('active', 'defaulted')",
+        (member_id,),
+    )
+    return None if row is None else _plan_from_row(row)
+
+
+@dataclass(frozen=True)
+class Instalment:
+    id: int
+    plan_id: int
+    seq: int
+    kind: str
+    due_on: str
+    amount_cents: int
+    late_fee_cents: int
+    late_fee_waived: bool
+    paid_cents: int
+    grace_days: int
+    cancelled_at: str | None
+
+    @property
+    def amount_due_cents(self) -> int:
+        return self.amount_cents + (0 if self.late_fee_waived else self.late_fee_cents)
+
+    @property
+    def outstanding_cents(self) -> int:
+        return max(self.amount_due_cents - self.paid_cents, 0)
+
+    def status(self, as_of: date) -> str:
+        if self.cancelled_at is not None:
+            return "cancelled"
+        if self.outstanding_cents == 0:
+            return "paid"
+        if as_of > date.fromisoformat(self.due_on) + timedelta(days=self.grace_days):
+            return "overdue"
+        return "partial" if self.paid_cents > 0 else "pending"
+
+    def to_dict(self, as_of: date) -> dict[str, object]:
+        return {
+            **asdict(self),
+            "amount_due_cents": self.amount_due_cents,
+            "outstanding_cents": self.outstanding_cents,
+            "status": self.status(as_of),
+        }
