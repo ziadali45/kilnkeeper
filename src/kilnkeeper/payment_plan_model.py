@@ -157,3 +157,59 @@ class Instalment:
             "outstanding_cents": self.outstanding_cents,
             "status": self.status(as_of),
         }
+
+
+_INSTALMENT_SELECT = (
+    "SELECT i.*, p.grace_days AS plan_grace_days,"
+    " COALESCE(SUM(CASE WHEN pay.voided_at IS NULL THEN a.amount_cents END), 0)"
+    " AS paid_cents FROM payment_plan_instalments i"
+    " JOIN payment_plans p ON p.id = i.plan_id"
+    " LEFT JOIN payment_plan_allocations a ON a.instalment_id = i.id"
+    " LEFT JOIN payments pay ON pay.id = a.payment_id"
+)
+
+
+def _instalment_from_row(row: sqlite3.Row) -> Instalment:
+    return Instalment(
+        id=int(row["id"]),
+        plan_id=int(row["plan_id"]),
+        seq=int(row["seq"]),
+        kind=str(row["kind"]),
+        due_on=str(row["due_on"]),
+        amount_cents=int(row["amount_cents"]),
+        late_fee_cents=int(row["late_fee_cents"]),
+        late_fee_waived=row["late_fee_waived_at"] is not None,
+        paid_cents=int(row["paid_cents"]),
+        grace_days=int(row["plan_grace_days"]),
+        cancelled_at=row["cancelled_at"],
+    )
+
+
+def plan_instalments(store: Store, plan_id: int) -> list[Instalment]:
+    rows = store.all(
+        _INSTALMENT_SELECT + " WHERE i.plan_id = ? GROUP BY i.id ORDER BY i.due_on, i.seq, i.id",
+        (plan_id,),
+    )
+    return [_instalment_from_row(row) for row in rows]
+
+
+def get_instalment(store: Store, instalment_id: int) -> Instalment:
+    get_or_404(store, "payment plan instalment", instalment_id)
+    row = store.one(_INSTALMENT_SELECT + " WHERE i.id = ? GROUP BY i.id", (instalment_id,))
+    assert row is not None
+    return _instalment_from_row(row)
+
+
+def plan_summary(store: Store, plan_id: int, *, as_of: date) -> dict[str, object]:
+    plan = get_plan(store, plan_id)
+    instalments = plan_instalments(store, plan_id)
+    live = [i for i in instalments if i.cancelled_at is None]
+    outstanding = [i for i in live if i.outstanding_cents > 0]
+    return {
+        **plan.to_dict(),
+        "paid_cents": sum(i.paid_cents for i in live),
+        "outstanding_cents": sum(i.outstanding_cents for i in live),
+        "next_due_on": min((i.due_on for i in outstanding), default=None),
+        "missed_count": sum(1 for i in live if i.status(as_of) == "overdue"),
+        "instalments": [i.to_dict(as_of) for i in instalments],
+    }
