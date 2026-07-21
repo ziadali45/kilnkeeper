@@ -9,15 +9,12 @@ so the desk uses ``payment-plan pay`` for plan money).
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
-from kilnkeeper.errors import (
-    ValidationError,
-)
-from kilnkeeper.payment_plan_model import (
-    INTERVALS,
-)
-from kilnkeeper.timewin import parse_date
+from kilnkeeper.errors import ValidationError
+from kilnkeeper.payment_plan_model import INTERVALS, get_plan, plan_instalments
+from kilnkeeper.store import Store
+from kilnkeeper.timewin import format_instant, parse_date
 
 
 def _validate_terms(
@@ -49,3 +46,45 @@ def _validate_terms(
     if not 1 <= default_after_missed <= 12:
         raise ValidationError("default threshold must be between 1 and 12")
     return first_due
+
+
+def _refresh_plan_state(store: Store, plan_id: int, actor: str, now: datetime) -> None:
+    plan = get_plan(store, plan_id)
+    live = [i for i in plan_instalments(store, plan_id) if i.cancelled_at is None]
+    stamp = format_instant(now)
+    for instalment in live:
+        if instalment.outstanding_cents == 0:
+            store.execute(
+                "UPDATE payment_plan_instalments SET settled_at ="
+                " COALESCE(settled_at, ?), updated_at = ? WHERE id = ?",
+                (stamp, stamp, instalment.id),
+            )
+    if live and all(i.outstanding_cents == 0 for i in live):
+        if plan.status in ("active", "defaulted"):
+            store.execute(
+                "UPDATE payment_plans SET status = 'completed', completed_at = ?,"
+                " updated_at = ? WHERE id = ?",
+                (stamp, stamp, plan_id),
+            )
+            store.audit(
+                actor=actor,
+                action="payment_plan.completed",
+                entity="payment_plan",
+                entity_id=plan_id,
+                detail={},
+            )
+    elif plan.status == "defaulted":
+        missed = sum(1 for i in live if i.status(now.date()) == "overdue")
+        if missed == 0:
+            store.execute(
+                "UPDATE payment_plans SET status = 'active', defaulted_at = NULL,"
+                " updated_at = ? WHERE id = ?",
+                (stamp, plan_id),
+            )
+            store.audit(
+                actor=actor,
+                action="payment_plan.cured",
+                entity="payment_plan",
+                entity_id=plan_id,
+                detail={},
+            )
