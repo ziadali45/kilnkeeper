@@ -88,3 +88,47 @@ def _refresh_plan_state(store: Store, plan_id: int, actor: str, now: datetime) -
                 entity_id=plan_id,
                 detail={},
             )
+
+
+def _allocate(
+    store: Store,
+    plan_id: int,
+    payment_id: int,
+    amount_cents: int,
+    actor: str,
+    now: datetime,
+) -> list[dict[str, object]]:
+    """Allocate oldest first; excess stays unallocated on the ledger."""
+    remaining = amount_cents
+    allocations: list[dict[str, object]] = []
+    stamp = format_instant(now)
+    for instalment in plan_instalments(store, plan_id):
+        if remaining <= 0:
+            break
+        if instalment.cancelled_at is not None or instalment.outstanding_cents == 0:
+            continue
+        applied = min(remaining, instalment.outstanding_cents)
+        store.execute(
+            "INSERT OR IGNORE INTO payment_plan_allocations (plan_id,"
+            " instalment_id, payment_id, amount_cents, created_by, created_at)"
+            " VALUES (?, ?, ?, ?, ?, ?)",
+            (plan_id, instalment.id, payment_id, applied, actor, stamp),
+        )
+        allocations.append(
+            {"instalment_id": instalment.id, "seq": instalment.seq, "amount_cents": applied}
+        )
+        remaining -= applied
+    if allocations:
+        store.audit(
+            actor=actor,
+            action="payment_plan.allocated",
+            entity="payment_plan",
+            entity_id=plan_id,
+            detail={
+                "payment_id": payment_id,
+                "allocated_cents": amount_cents - remaining,
+                "instalment_ids": [a["instalment_id"] for a in allocations],
+            },
+        )
+    _refresh_plan_state(store, plan_id, actor, now)
+    return allocations
