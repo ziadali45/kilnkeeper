@@ -13,7 +13,14 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
 from kilnkeeper.errors import ValidationError
-from kilnkeeper.payment_plan_model import INTERVALS, get_plan, plan_instalments
+from kilnkeeper.payment_plan_model import (
+    INTERVALS,
+    PaymentPlan,
+    get_plan,
+    plan_instalments,
+    schedule_amounts,
+    schedule_dates,
+)
 from kilnkeeper.store import Store
 from kilnkeeper.timewin import format_instant, parse_date
 
@@ -151,3 +158,48 @@ class NewPlan:
     supersedes_plan_id: int | None
     actor: str
     now: datetime
+
+
+def _insert_plan(store: Store, new: NewPlan) -> PaymentPlan:
+    stamp = format_instant(new.now)
+    cursor = store.execute(
+        "INSERT INTO payment_plans (member_id, total_cents, down_payment_cents,"
+        " instalment_count, interval, first_due_on, grace_days, late_fee_percent,"
+        " late_fee_cap_cents, default_after_missed, supersedes_plan_id,"
+        " created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?,"
+        " ?, ?, ?, ?, ?)",
+        (
+            new.member_id,
+            new.total_cents,
+            new.down_payment_cents,
+            new.instalment_count,
+            new.interval,
+            new.first_due.isoformat(),
+            new.grace_days,
+            new.late_fee_percent,
+            new.late_fee_cap_cents,
+            new.default_after_missed,
+            new.supersedes_plan_id,
+            new.actor,
+            stamp,
+            stamp,
+        ),
+    )
+    plan_id = int(cursor.lastrowid or 0)
+    rows: list[tuple[int, str, str, int]] = []
+    if new.down_payment_cents > 0:
+        rows.append((0, "down_payment", new.now.date().isoformat(), new.down_payment_cents))
+    financed = new.total_cents - new.down_payment_cents
+    amounts = schedule_amounts(financed, new.instalment_count)
+    dates = schedule_dates(new.first_due, new.instalment_count, new.interval)
+    rows += [
+        (seq, "instalment", due.isoformat(), amount)
+        for seq, (due, amount) in enumerate(zip(dates, amounts, strict=True), 1)
+    ]
+    for seq, kind, due_on, amount in rows:
+        store.execute(
+            "INSERT INTO payment_plan_instalments (plan_id, seq, kind, due_on,"
+            " amount_cents, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (plan_id, seq, kind, due_on, amount, stamp, stamp),
+        )
+    return get_plan(store, plan_id)
