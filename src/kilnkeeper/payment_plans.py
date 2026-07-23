@@ -9,6 +9,7 @@ so the desk uses ``payment-plan pay`` for plan money).
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
 from kilnkeeper.errors import ValidationError
@@ -132,3 +133,21 @@ def _allocate(
         )
     _refresh_plan_state(store, plan_id, actor, now)
     return allocations
+
+
+@dataclass(frozen=True)
+class NewPlan:
+    member_id: int
+    total_cents: int
+    down_payment_cents: int
+    down_payment_method: str
+    instalment_count: int
+    interval: str
+    first_due: date
+    grace_days: int
+    late_fee_percent: int
+    late_fee_cap_cents: int | None
+    default_after_missed: int
+    supersedes_plan_id: int | None
+    actor: str
+    now: datetime
