@@ -12,6 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
+from kilnkeeper.billing import record_payment
 from kilnkeeper.errors import ValidationError
 from kilnkeeper.payment_plan_model import (
     INTERVALS,
@@ -202,4 +203,27 @@ def _insert_plan(store: Store, new: NewPlan) -> PaymentPlan:
             " amount_cents, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
             (plan_id, seq, kind, due_on, amount, stamp, stamp),
         )
+    if new.down_payment_cents > 0:
+        payment = record_payment(
+            store,
+            member_id=new.member_id,
+            amount_cents=new.down_payment_cents,
+            actor=new.actor,
+            method=new.down_payment_method,
+            source_type="payment_plan",
+            source_id=plan_id,
+        )
+        _allocate(store, plan_id, payment.id, new.down_payment_cents, new.actor, new.now)
+    store.audit(
+        actor=new.actor,
+        action="payment_plan.created",
+        entity="payment_plan",
+        entity_id=plan_id,
+        detail={
+            "member_id": new.member_id,
+            "total_cents": new.total_cents,
+            "instalment_count": new.instalment_count,
+            "interval": new.interval,
+        },
+    )
     return get_plan(store, plan_id)
