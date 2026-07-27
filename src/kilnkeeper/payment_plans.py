@@ -12,12 +12,14 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
-from kilnkeeper.billing import record_payment
-from kilnkeeper.errors import ValidationError
+from kilnkeeper.billing import member_balance_cents, record_payment
+from kilnkeeper.errors import ConflictError, ValidationError
+from kilnkeeper.members import get_member
 from kilnkeeper.payment_plan_model import (
     INTERVALS,
     PaymentPlan,
     get_plan,
+    live_plan_for_member,
     plan_instalments,
     schedule_amounts,
     schedule_dates,
@@ -227,3 +229,34 @@ def _insert_plan(store: Store, new: NewPlan) -> PaymentPlan:
         },
     )
     return get_plan(store, plan_id)
+
+
+def _check_plan_amount(
+    store: Store,
+    member_id: int,
+    amount_cents: int | None,
+    down_payment_cents: int,
+    instalment_count: int,
+) -> int:
+    """Resolve and validate the plan total against the ledger balance."""
+    get_member(store, member_id)
+    balance = member_balance_cents(store, member_id)
+    total = balance if amount_cents is None else amount_cents
+    if balance <= 0:
+        raise ConflictError("member has no outstanding balance", details={"balance_cents": balance})
+    if total > balance:
+        raise ConflictError(
+            "plan amount exceeds the outstanding balance",
+            details={"balance_cents": balance, "amount_cents": total},
+        )
+    if down_payment_cents >= total:
+        raise ValidationError("down payment covers the whole amount; record a payment instead")
+    if total - down_payment_cents < instalment_count:
+        raise ValidationError("financed amount is too small for the schedule")
+    existing = live_plan_for_member(store, member_id)
+    if existing is not None:
+        raise ConflictError(
+            "member already has a live payment plan",
+            details={"plan_id": existing.id},
+        )
+    return total
