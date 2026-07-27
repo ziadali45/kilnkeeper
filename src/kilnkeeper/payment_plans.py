@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
 from kilnkeeper.billing import member_balance_cents, record_payment
-from kilnkeeper.errors import ConflictError, ValidationError
+from kilnkeeper.errors import ConflictError, ValidationError, require_actor
 from kilnkeeper.members import get_member
 from kilnkeeper.payment_plan_model import (
     INTERVALS,
@@ -25,7 +25,7 @@ from kilnkeeper.payment_plan_model import (
     schedule_dates,
 )
 from kilnkeeper.store import Store
-from kilnkeeper.timewin import format_instant, parse_date
+from kilnkeeper.timewin import format_instant, now_utc, parse_date
 
 
 def _validate_terms(
@@ -260,3 +260,61 @@ def _check_plan_amount(
             details={"plan_id": existing.id},
         )
     return total
+
+
+def create_plan(
+    store: Store,
+    *,
+    member_id: int,
+    instalment_count: int,
+    interval: str,
+    first_due_on: str,
+    actor: str,
+    amount_cents: int | None = None,
+    down_payment_cents: int = 0,
+    down_payment_method: str = "cash",
+    grace_days: int = 3,
+    late_fee_percent: int = 0,
+    late_fee_cap_cents: int | None = None,
+    default_after_missed: int = 2,
+    now: datetime | None = None,
+) -> PaymentPlan:
+    actor = require_actor(actor)
+    moment = now or now_utc()
+    first_due = _validate_terms(
+        instalment_count=instalment_count,
+        interval=interval,
+        first_due_on=first_due_on,
+        grace_days=grace_days,
+        late_fee_percent=late_fee_percent,
+        late_fee_cap_cents=late_fee_cap_cents,
+        default_after_missed=default_after_missed,
+        today=moment.date(),
+    )
+    if down_payment_cents < 0:
+        raise ValidationError("down payment must not be negative")
+    if amount_cents is not None and amount_cents <= 0:
+        raise ValidationError("plan amount must be positive")
+    with store.transaction():
+        total = _check_plan_amount(
+            store, member_id, amount_cents, down_payment_cents, instalment_count
+        )
+        return _insert_plan(
+            store,
+            NewPlan(
+                member_id=member_id,
+                total_cents=total,
+                down_payment_cents=down_payment_cents,
+                down_payment_method=down_payment_method,
+                instalment_count=instalment_count,
+                interval=interval,
+                first_due=first_due,
+                grace_days=grace_days,
+                late_fee_percent=late_fee_percent,
+                late_fee_cap_cents=late_fee_cap_cents,
+                default_after_missed=default_after_missed,
+                supersedes_plan_id=None,
+                actor=actor,
+                now=moment,
+            ),
+        )
