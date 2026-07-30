@@ -13,7 +13,12 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
 from kilnkeeper.billing import member_balance_cents, record_payment
-from kilnkeeper.errors import ConflictError, ValidationError, require_actor
+from kilnkeeper.errors import (
+    ConflictError,
+    StateTransitionError,
+    ValidationError,
+    require_actor,
+)
 from kilnkeeper.members import get_member
 from kilnkeeper.payment_plan_model import (
     INTERVALS,
@@ -21,6 +26,7 @@ from kilnkeeper.payment_plan_model import (
     get_plan,
     live_plan_for_member,
     plan_instalments,
+    plan_summary,
     schedule_amounts,
     schedule_dates,
 )
@@ -318,3 +324,42 @@ def create_plan(
                 now=moment,
             ),
         )
+
+
+def pay_plan(
+    store: Store,
+    plan_id: int,
+    *,
+    amount_cents: int,
+    actor: str,
+    method: str = "cash",
+    reference: str = "",
+    now: datetime | None = None,
+) -> dict[str, object]:
+    """Record a payment and allocate it to the plan oldest first."""
+    actor = require_actor(actor)
+    if amount_cents <= 0:
+        raise ValidationError("payment amount must be positive")
+    moment = now or now_utc()
+    with store.transaction():
+        plan = get_plan(store, plan_id)
+        if plan.status not in ("active", "defaulted"):
+            raise StateTransitionError(
+                f"payment plan is {plan.status}", details={"status": plan.status}
+            )
+        payment = record_payment(
+            store,
+            member_id=plan.member_id,
+            amount_cents=amount_cents,
+            actor=actor,
+            method=method,
+            reference=reference,
+            source_type="payment_plan",
+            source_id=plan_id,
+        )
+        allocations = _allocate(store, plan_id, payment.id, amount_cents, actor, moment)
+        return {
+            "payment": payment.to_dict(),
+            "allocations": allocations,
+            "plan": plan_summary(store, plan_id, as_of=moment.date()),
+        }
