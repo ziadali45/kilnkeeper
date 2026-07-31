@@ -456,3 +456,46 @@ def sweep_payment_plans(
             },
         )
     return {"fees_assessed": fees, "fee_cents_total": fee_total, "defaulted_plan_ids": defaulted}
+
+
+def cancel_plan(
+    store: Store,
+    plan_id: int,
+    *,
+    actor: str,
+    reason: str,
+    now: datetime | None = None,
+) -> PaymentPlan:
+    """Cancel the schedule; assessed fees remain owed on the ledger."""
+    actor = require_actor(actor)
+    cleaned = reason.strip()
+    if not cleaned:
+        raise ValidationError("cancelling a plan needs a reason")
+    moment = now or now_utc()
+    stamp = format_instant(moment)
+    with store.transaction():
+        plan = get_plan(store, plan_id)
+        if plan.status not in ("active", "defaulted"):
+            raise StateTransitionError(
+                f"payment plan is {plan.status}", details={"status": plan.status}
+            )
+        for instalment in plan_instalments(store, plan_id):
+            if instalment.outstanding_cents > 0 and instalment.cancelled_at is None:
+                store.execute(
+                    "UPDATE payment_plan_instalments SET cancelled_at = ?,"
+                    " updated_at = ? WHERE id = ?",
+                    (stamp, stamp, instalment.id),
+                )
+        store.execute(
+            "UPDATE payment_plans SET status = 'cancelled', cancelled_at = ?,"
+            " cancelled_by = ?, cancel_reason = ?, updated_at = ? WHERE id = ?",
+            (stamp, actor, cleaned, stamp, plan_id),
+        )
+        store.audit(
+            actor=actor,
+            action="payment_plan.cancelled",
+            entity="payment_plan",
+            entity_id=plan_id,
+            detail={"reason": cleaned},
+        )
+        return get_plan(store, plan_id)
