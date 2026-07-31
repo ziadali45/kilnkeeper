@@ -12,7 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
-from kilnkeeper.billing import member_balance_cents, record_payment
+from kilnkeeper.billing import create_charge, member_balance_cents, record_payment
 from kilnkeeper.errors import (
     ConflictError,
     StateTransitionError,
@@ -20,6 +20,7 @@ from kilnkeeper.errors import (
     require_actor,
 )
 from kilnkeeper.members import get_member
+from kilnkeeper.money import apply_percent
 from kilnkeeper.payment_plan_model import (
     INTERVALS,
     PaymentPlan,
@@ -363,3 +364,45 @@ def pay_plan(
             "allocations": allocations,
             "plan": plan_summary(store, plan_id, as_of=moment.date()),
         }
+
+
+def _assess_late_fees(
+    store: Store, plan: PaymentPlan, actor: str, now: datetime
+) -> tuple[int, int]:
+    """Charge each overdue instalment's fee once; never compound."""
+    if plan.status != "active" or plan.late_fee_percent == 0:
+        return 0, 0
+    assessed = 0
+    total = 0
+    stamp = format_instant(now)
+    for instalment in plan_instalments(store, plan.id):
+        if instalment.status(now.date()) != "overdue":
+            continue
+        if instalment.late_fee_cents > 0:
+            continue
+        fee = min(
+            apply_percent(instalment.amount_cents, plan.late_fee_percent),
+            plan.late_fee_cap_cents or instalment.amount_cents,
+            instalment.amount_cents,
+        )
+        if fee <= 0:
+            continue
+        charge = create_charge(
+            store,
+            member_id=plan.member_id,
+            kind="late_fee",
+            amount_cents=fee,
+            description=(f"Late fee: payment plan {plan.id} instalment {instalment.seq}"),
+            actor=actor,
+            source_type="payment_plan_instalment",
+            source_id=instalment.id,
+        )
+        store.execute(
+            "UPDATE payment_plan_instalments SET late_fee_cents = ?,"
+            " late_fee_charge_id = ?, late_fee_assessed_at = ?, updated_at = ?"
+            " WHERE id = ?",
+            (fee, charge.id, stamp, stamp, instalment.id),
+        )
+        assessed += 1
+        total += fee
+    return assessed, total
