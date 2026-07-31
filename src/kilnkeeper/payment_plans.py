@@ -25,6 +25,7 @@ from kilnkeeper.payment_plan_model import (
     INTERVALS,
     PaymentPlan,
     get_plan,
+    list_plans,
     live_plan_for_member,
     plan_instalments,
     plan_summary,
@@ -406,3 +407,52 @@ def _assess_late_fees(
         assessed += 1
         total += fee
     return assessed, total
+
+
+def sweep_payment_plans(
+    store: Store, *, actor: str, now: datetime | None = None
+) -> dict[str, object]:
+    """Assess late fees, default missed plans, complete settled ones."""
+    actor = require_actor(actor)
+    moment = now or now_utc()
+    fees = 0
+    fee_total = 0
+    defaulted: list[int] = []
+    with store.transaction():
+        live = [
+            plan for status in ("active", "defaulted") for plan in list_plans(store, status=status)
+        ]
+        for plan in live:
+            assessed, total = _assess_late_fees(store, plan, actor, moment)
+            fees += assessed
+            fee_total += total
+            instalments = plan_instalments(store, plan.id)
+            missed = sum(1 for i in instalments if i.status(moment.date()) == "overdue")
+            if plan.status == "active" and missed >= plan.default_after_missed:
+                stamp = format_instant(moment)
+                store.execute(
+                    "UPDATE payment_plans SET status = 'defaulted',"
+                    " defaulted_at = ?, updated_at = ? WHERE id = ?",
+                    (stamp, stamp, plan.id),
+                )
+                store.audit(
+                    actor=actor,
+                    action="payment_plan.defaulted",
+                    entity="payment_plan",
+                    entity_id=plan.id,
+                    detail={"missed": missed},
+                )
+                defaulted.append(plan.id)
+            _refresh_plan_state(store, plan.id, actor, moment)
+        store.audit(
+            actor=actor,
+            action="payment_plan.swept",
+            entity="payment_plan",
+            entity_id=0,
+            detail={
+                "fees_assessed": fees,
+                "fee_cents_total": fee_total,
+                "defaulted_plan_ids": defaulted,
+            },
+        )
+    return {"fees_assessed": fees, "fee_cents_total": fee_total, "defaulted_plan_ids": defaulted}
