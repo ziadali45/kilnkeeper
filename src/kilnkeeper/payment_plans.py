@@ -23,7 +23,9 @@ from kilnkeeper.members import get_member
 from kilnkeeper.money import apply_percent
 from kilnkeeper.payment_plan_model import (
     INTERVALS,
+    Instalment,
     PaymentPlan,
+    get_instalment,
     get_plan,
     list_plans,
     live_plan_for_member,
@@ -499,3 +501,47 @@ def cancel_plan(
             detail={"reason": cleaned},
         )
         return get_plan(store, plan_id)
+
+
+def waive_late_fee(
+    store: Store,
+    instalment_id: int,
+    *,
+    actor: str,
+    reason: str,
+    now: datetime | None = None,
+) -> Instalment:
+    """Waive an assessed unpaid fee, voiding its charge in place."""
+    actor = require_actor(actor)
+    cleaned = reason.strip()
+    if not cleaned:
+        raise ValidationError("waiving a late fee needs a reason")
+    moment = now or now_utc()
+    stamp = format_instant(moment)
+    with store.transaction():
+        instalment = get_instalment(store, instalment_id)
+        if instalment.late_fee_cents == 0 or instalment.late_fee_waived:
+            raise StateTransitionError("instalment has no assessed late fee")
+        if instalment.paid_cents > instalment.amount_cents:
+            raise ConflictError("late fee already paid; refund via an adjustment instead")
+        store.execute(
+            "UPDATE charges SET voided_at = ?, voided_by = ?, void_reason = ?"
+            " WHERE id = (SELECT late_fee_charge_id"
+            " FROM payment_plan_instalments WHERE id = ?)",
+            (stamp, actor, cleaned, instalment_id),
+        )
+        store.execute(
+            "UPDATE payment_plan_instalments SET late_fee_waived_at = ?,"
+            " late_fee_waived_by = ?, late_fee_waive_reason = ?, updated_at = ?"
+            " WHERE id = ?",
+            (stamp, actor, cleaned, stamp, instalment_id),
+        )
+        store.audit(
+            actor=actor,
+            action="payment_plan.late_fee_waived",
+            entity="payment_plan",
+            entity_id=instalment.plan_id,
+            detail={"instalment_id": instalment_id, "reason": cleaned},
+        )
+        _refresh_plan_state(store, instalment.plan_id, actor, moment)
+        return get_instalment(store, instalment_id)
