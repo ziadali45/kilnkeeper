@@ -357,9 +357,7 @@ def pay_plan(
             amount_cents=amount_cents,
             actor=actor,
             method=method,
-            reference=reference,
-            source_type="payment_plan",
-            source_id=plan_id,
+            reference=reference or f"payment plan {plan_id}",
         )
         allocations = _allocate(store, plan_id, payment.id, amount_cents, actor, moment)
         return {

@@ -6,7 +6,7 @@ from datetime import UTC, date, datetime
 
 import pytest
 
-from kilnkeeper.billing import create_charge
+from kilnkeeper.billing import create_charge, member_balance_cents
 from kilnkeeper.errors import ConflictError, ValidationError
 from kilnkeeper.members import create_member
 from kilnkeeper.payment_plan_model import (
@@ -15,7 +15,7 @@ from kilnkeeper.payment_plan_model import (
     schedule_amounts,
     schedule_dates,
 )
-from kilnkeeper.payment_plans import create_plan
+from kilnkeeper.payment_plans import create_plan, pay_plan
 from kilnkeeper.store import Store
 
 NOW = datetime(2027, 1, 1, 9, 0, tzinfo=UTC)
@@ -76,3 +76,29 @@ def test_create_plan_schedules_balance_exactly(store: Store) -> None:
             actor="desk",
             now=NOW,
         )
+
+
+def test_down_payment_and_oldest_first_allocation(store: Store) -> None:
+    member_id = _member_with_balance(store, 10000)
+    plan = create_plan(
+        store,
+        member_id=member_id,
+        instalment_count=3,
+        interval="weekly",
+        first_due_on="2027-01-08",
+        actor="desk",
+        down_payment_cents=1000,
+        now=NOW,
+    )
+    assert member_balance_cents(store, member_id) == 9000
+    result = pay_plan(store, plan.id, amount_cents=3500, actor="desk", now=NOW)
+    allocations = result["allocations"]
+    assert isinstance(allocations, list)
+    assert [a["amount_cents"] for a in allocations] == [3000, 500]
+    instalments = plan_instalments(store, plan.id)
+    assert instalments[0].status(date(2027, 1, 1)) == "paid"
+    assert instalments[2].paid_cents == 500
+    pay_plan(store, plan.id, amount_cents=5500, actor="desk", now=NOW)
+    summary = plan_summary(store, plan.id, as_of=date(2027, 1, 1))
+    assert summary["status"] == "completed"
+    assert member_balance_cents(store, member_id) == 0
