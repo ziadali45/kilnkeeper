@@ -8,7 +8,13 @@ from datetime import date
 from kilnkeeper.cli.common import HandlerMap, SubParsers, add_actor, add_page_args
 from kilnkeeper.money import parse_cents
 from kilnkeeper.payment_plan_model import INTERVALS, PLAN_STATUSES, list_plans, plan_summary
-from kilnkeeper.payment_plans import create_plan, pay_plan, sweep_payment_plans
+from kilnkeeper.payment_plans import (
+    cancel_plan,
+    create_plan,
+    pay_plan,
+    sweep_payment_plans,
+    waive_late_fee,
+)
 from kilnkeeper.store import Store
 
 
@@ -42,12 +48,22 @@ def register(sub: SubParsers) -> HandlerMap:
     add_actor(pay)
     sweep = commands.add_parser("sweep", help="assess fees and defaults")
     add_actor(sweep)
+    waive = commands.add_parser("waive-fee", help="waive a late fee")
+    waive.add_argument("instalment_id", type=int)
+    waive.add_argument("--reason", required=True)
+    add_actor(waive)
+    cancel = commands.add_parser("cancel", help="cancel a plan")
+    cancel.add_argument("plan_id", type=int)
+    cancel.add_argument("--reason", required=True)
+    add_actor(cancel)
     return {
         ("payment-plan", "create"): _create,
         ("payment-plan", "show"): _show,
         ("payment-plan", "list"): _list,
         ("payment-plan", "pay"): _pay,
         ("payment-plan", "sweep"): _sweep,
+        ("payment-plan", "waive-fee"): _waive,
+        ("payment-plan", "cancel"): _cancel,
     }
 
 
@@ -102,3 +118,12 @@ def _pay(store: Store, args: argparse.Namespace) -> object:
 
 def _sweep(store: Store, args: argparse.Namespace) -> object:
     return sweep_payment_plans(store, actor=args.actor)
+
+
+def _waive(store: Store, args: argparse.Namespace) -> object:
+    instalment = waive_late_fee(store, args.instalment_id, actor=args.actor, reason=args.reason)
+    return instalment.to_dict(date.today())
+
+
+def _cancel(store: Store, args: argparse.Namespace) -> object:
+    return cancel_plan(store, args.plan_id, actor=args.actor, reason=args.reason).to_dict()
