@@ -387,3 +387,39 @@ def _tools(store: Store, moment: str, stale_before: str) -> list[Check]:
             else "no overdue tool loans or stale repairs",
         ),
     ]
+
+
+def _payment_plans(store: Store, today: str) -> list[Check]:
+    overdue = _example_ids(
+        store,
+        "SELECT i.id FROM payment_plan_instalments i"
+        " JOIN payment_plans p ON p.id = i.plan_id"
+        " WHERE p.status IN ('active', 'defaulted')"
+        " AND i.cancelled_at IS NULL AND date(i.due_on, '+' || p.grace_days"
+        " || ' days') < ? ORDER BY i.due_on, i.id LIMIT 10",
+        (today,),
+    )
+    drift = _count(
+        store,
+        "SELECT COUNT(*) FROM payment_plans p"
+        " WHERE p.status IN ('active', 'defaulted') AND ("
+        "  SELECT COALESCE(SUM(i.amount_cents), 0)"
+        "  FROM payment_plan_instalments i WHERE i.plan_id = p.id"
+        " ) != p.total_cents",
+    )
+    return [
+        Check(
+            "payment_plan_integrity",
+            "fail" if drift else "ok",
+            f"live plans whose instalments do not sum to the total: {drift}"
+            if drift
+            else "plan instalments sum to plan totals",
+        ),
+        Check(
+            "payment_plan_overdue",
+            "warn" if overdue else "ok",
+            f"overdue instalments past grace: {overdue}"
+            if overdue
+            else "no overdue instalments past grace",
+        ),
+    ]
