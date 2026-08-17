@@ -22,6 +22,7 @@ from kilnkeeper.doctor_domain import (
     _kiln_duty,
     _kiln_maintenance,
     _notifications,
+    _payment_plans,
     _purchase_orders,
     _storage,
     _tools,
@@ -287,6 +288,7 @@ def run_doctor(
             format_instant(moment),
             format_instant(moment - timedelta(days=stale_days)),
         ),
+        *_payment_plans(store, moment.date().isoformat()),
     ]
     failed = sum(1 for check in checks if check.status == "fail")
     warned = sum(1 for check in checks if check.status == "warn")

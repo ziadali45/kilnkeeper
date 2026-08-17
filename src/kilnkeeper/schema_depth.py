@@ -351,4 +351,133 @@ DEPTH_MIGRATIONS: tuple[tuple[str, ...], ...] = (
         "CREATE INDEX tool_loans_member_idx ON tool_loans (member_id, status, due_at)",
         "CREATE INDEX tool_loans_due_idx ON tool_loans (status, due_at)",
     ),
+    # 69: payment plans schedule money already owed; they never create
+    # principal. One live plan per member, enforced by partial index.
+    (
+        """
+        CREATE TABLE payment_plans (
+            id INTEGER PRIMARY KEY,
+            member_id INTEGER NOT NULL REFERENCES members(id),
+            status TEXT NOT NULL DEFAULT 'active'
+                CHECK (status IN ('active', 'defaulted', 'completed',
+                    'cancelled', 'superseded')),
+            total_cents INTEGER NOT NULL CHECK (total_cents > 0),
+            down_payment_cents INTEGER NOT NULL DEFAULT 0
+                CHECK (down_payment_cents >= 0
+                    AND down_payment_cents < total_cents),
+            instalment_count INTEGER NOT NULL
+                CHECK (instalment_count BETWEEN 2 AND 24),
+            interval TEXT NOT NULL
+                CHECK (interval IN ('weekly', 'fortnightly', 'monthly')),
+            first_due_on TEXT NOT NULL,
+            grace_days INTEGER NOT NULL DEFAULT 3
+                CHECK (grace_days BETWEEN 0 AND 30),
+            late_fee_percent INTEGER NOT NULL DEFAULT 0
+                CHECK (late_fee_percent BETWEEN 0 AND 25),
+            late_fee_cap_cents INTEGER
+                CHECK (late_fee_cap_cents IS NULL OR late_fee_cap_cents > 0),
+            default_after_missed INTEGER NOT NULL DEFAULT 2
+                CHECK (default_after_missed BETWEEN 1 AND 12),
+            supersedes_plan_id INTEGER REFERENCES payment_plans(id),
+            superseded_by_plan_id INTEGER REFERENCES payment_plans(id),
+            defaulted_at TEXT,
+            completed_at TEXT,
+            cancelled_at TEXT,
+            cancelled_by TEXT,
+            cancel_reason TEXT NOT NULL DEFAULT '',
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """,
+        "CREATE UNIQUE INDEX payment_plans_live_member_idx"
+        " ON payment_plans (member_id) WHERE status IN ('active', 'defaulted')",
+        "CREATE INDEX payment_plans_status_idx ON payment_plans (status, member_id, id)",
+    ),
+    # 70: instalments. Seq 0 is the down payment; paid amounts derive
+    # from allocations against non-voided payments, never stored.
+    (
+        """
+        CREATE TABLE payment_plan_instalments (
+            id INTEGER PRIMARY KEY,
+            plan_id INTEGER NOT NULL REFERENCES payment_plans(id),
+            seq INTEGER NOT NULL CHECK (seq >= 0),
+            kind TEXT NOT NULL CHECK (kind IN ('down_payment', 'instalment')),
+            due_on TEXT NOT NULL,
+            amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
+            late_fee_cents INTEGER NOT NULL DEFAULT 0 CHECK (late_fee_cents >= 0),
+            late_fee_charge_id INTEGER REFERENCES charges(id),
+            late_fee_assessed_at TEXT,
+            late_fee_waived_at TEXT,
+            late_fee_waived_by TEXT,
+            late_fee_waive_reason TEXT NOT NULL DEFAULT '',
+            settled_at TEXT,
+            cancelled_at TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            UNIQUE (plan_id, seq),
+            CHECK ((kind = 'down_payment') = (seq = 0))
+        )
+        """,
+        "CREATE INDEX payment_plan_instalments_due_idx"
+        " ON payment_plan_instalments (due_on, plan_id, seq)",
+        "CREATE INDEX payment_plan_instalments_plan_idx"
+        " ON payment_plan_instalments (plan_id, due_on, seq)",
+    ),
+    # 71: allocations of real payments against instalments, oldest
+    # first. Unique per (instalment, payment) so retries are no-ops.
+    (
+        """
+        CREATE TABLE payment_plan_allocations (
+            id INTEGER PRIMARY KEY,
+            plan_id INTEGER NOT NULL REFERENCES payment_plans(id),
+            instalment_id INTEGER NOT NULL
+                REFERENCES payment_plan_instalments(id),
+            payment_id INTEGER NOT NULL REFERENCES payments(id),
+            amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            UNIQUE (instalment_id, payment_id)
+        )
+        """,
+        "CREATE INDEX payment_plan_allocations_payment_idx"
+        " ON payment_plan_allocations (payment_id, id)",
+        "CREATE INDEX payment_plan_allocations_plan_idx"
+        " ON payment_plan_allocations (plan_id, instalment_id, id)",
+    ),
+    # 72: widen charge kinds for payment-plan late fees.
+    (
+        """
+        CREATE TABLE charges_new (
+            id INTEGER PRIMARY KEY,
+            member_id INTEGER NOT NULL REFERENCES members(id),
+            kind TEXT NOT NULL CHECK (kind IN (
+                'booking', 'cancellation', 'firing', 'manual', 'adjustment',
+                'membership', 'glaze', 'class', 'shop', 'commission', 'gift_card',
+                'exhibition', 'storage', 'tool', 'late_fee'
+            )),
+            amount_cents INTEGER NOT NULL CHECK (amount_cents != 0),
+            description TEXT NOT NULL CHECK (length(trim(description)) > 0),
+            source_type TEXT,
+            source_id INTEGER,
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            voided_at TEXT,
+            voided_by TEXT,
+            void_reason TEXT,
+            CHECK ((source_type IS NULL) = (source_id IS NULL))
+        )
+        """,
+        "INSERT INTO charges_new (id, member_id, kind, amount_cents, description,"
+        " source_type, source_id, created_by, created_at, voided_at, voided_by,"
+        " void_reason) SELECT id, member_id, kind, amount_cents, description,"
+        " source_type, source_id, created_by, created_at, voided_at, voided_by,"
+        " void_reason FROM charges",
+        "DROP TABLE charges",
+        "ALTER TABLE charges_new RENAME TO charges",
+        "CREATE UNIQUE INDEX charges_source_idx ON charges (source_type, source_id, kind)"
+        " WHERE source_type IS NOT NULL",
+        "CREATE INDEX charges_member_idx ON charges (member_id, created_at, id)",
+        "CREATE INDEX charges_created_kind_idx ON charges (created_at, kind)",
+    ),
 )

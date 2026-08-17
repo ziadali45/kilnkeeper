@@ -12,6 +12,7 @@ from kilnkeeper.reports.gift_promo import gift_cards_report, promo_report
 from kilnkeeper.reports.kilns import kilns_report
 from kilnkeeper.reports.members import members_report
 from kilnkeeper.reports.notifications import notifications_report
+from kilnkeeper.reports.payment_plans import payment_plans_report
 from kilnkeeper.reports.period import parse_period_bound, resolve_period
 from kilnkeeper.reports.pieces import pieces_report
 from kilnkeeper.reports.procurement import (
@@ -81,6 +82,7 @@ def register(sub: SubParsers) -> HandlerMap:
     commands.add_parser("notifications", help="outbox age, failures and opt-outs")
     commands.add_parser("storage", help="storage occupancy, deposits and overdue")
     commands.add_parser("tools", help="tool catalogue, overdue loans and deposits")
+    commands.add_parser("payment-plans", help="live plans, outstanding and overdue")
 
     return {
         ("report", "utilisation"): _utilisation,
@@ -100,6 +102,7 @@ def register(sub: SubParsers) -> HandlerMap:
         ("report", "notifications"): _notifications,
         ("report", "storage"): _storage,
         ("report", "tools"): _tools,
+        ("report", "payment-plans"): _payment_plans,
     }
 
 
@@ -191,3 +194,7 @@ def _storage(store: Store, args: argparse.Namespace) -> object:
 
 def _tools(store: Store, args: argparse.Namespace) -> object:
     return tools_report(store)
+
+
+def _payment_plans(store: Store, args: argparse.Namespace) -> object:
+    return payment_plans_report(store)

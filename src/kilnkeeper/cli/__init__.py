@@ -33,6 +33,7 @@ from kilnkeeper.cli import (
     member_cmds,
     membership_cmds,
     notify_cmds,
+    payment_plan_cmds,
     piece_cmds,
     promo_cmds,
     purchase_cmds,
@@ -85,6 +86,7 @@ _COMMAND_MODULES = (
     staff_cmds,
     storage_cmds,
     tool_cmds,
+    payment_plan_cmds,
 )
 _SUBCOMMAND_ATTRS = (
     "member_command",
@@ -122,6 +124,7 @@ _SUBCOMMAND_ATTRS = (
     "staff_command",
     "storage_command",
     "tool_command",
+    "payment_plan_command",
 )
 
 

@@ -521,6 +521,9 @@ Percentages are one-decimal; a zero denominator renders `null`
 - `report storage` — unit counts by kind/status, active assignments,
   monthly fees and deposits held, assignments expiring within 30
   days, and overdue assignments with unassessed days.
+- `report payment-plans` — plan counts by status, live plans,
+  outstanding instalment total, overdue instalments past grace, and
+  late fees charged.
 - `report firing-queue [--stale-days N] [--limit N]` — waiting
   entries/units by kind and status, oldest waiting with wait days,
   rush count and pending rush fees, oversize entries no in-service
@@ -1004,3 +1007,32 @@ at return, and the deposit is refunded gross as an adjustment.
   value and refunds the deposit gross.
 - `tool found ID --condition C [--note TEXT] --actor ACTOR` — refunds
   the replacement charge; the tool goes out of service for inspection.
+
+## `payment-plan`
+
+Instalment plans schedule money a member already owes; they never
+create principal. The ledger stays the source of truth, and the only
+new money is a late fee charged through billing. One live plan per
+member. Payments made with `payment-plan pay` allocate oldest first;
+ordinary ledger payments do not allocate.
+
+- `payment-plan create --member ID --instalments N
+  --interval weekly|fortnightly|monthly --first-due DATE
+  [--amount AMOUNT] [--down-payment AMOUNT] [--down-method M]
+  [--grace-days N] [--late-fee-percent N] [--late-fee-cap AMOUNT]
+  [--default-after N] --actor ACTOR` — defaults to the full balance;
+  the remainder of an uneven split lands on the last instalment.
+- `payment-plan show ID`, `payment-plan list [--member ID]
+  [--status S]` — summary includes paid, outstanding, next due date
+  and missed count.
+- `payment-plan pay ID --amount AMOUNT [--method M]
+  [--reference TEXT] --actor ACTOR` — overpayment stays unallocated
+  on the ledger.
+- `payment-plan sweep --actor ACTOR` — assesses each overdue
+  instalment's late fee once (capped, never compounding, none once
+  defaulted), defaults plans at the missed threshold, and completes
+  settled plans. Safe to run daily.
+- `payment-plan waive-fee INSTALMENT_ID --reason TEXT --actor ACTOR`
+  — voids the fee charge; a paid fee is refunded by adjustment.
+- `payment-plan cancel ID --reason TEXT --actor ACTOR` — cancels the
+  schedule; assessed fees remain owed.

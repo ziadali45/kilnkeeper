@@ -57,6 +57,8 @@ SOURCE_TYPES = (
     "kiln_load_item",
     "member",
     "membership_period",
+    "payment_plan",
+    "payment_plan_instalment",
     "piece",
     "shop_return",
     "shop_sale",
@@ -241,6 +243,11 @@ def void_charge(store: Store, charge_id: int, *, actor: str, reason: str) -> Cha
         if charge.kind == "gift_card":
             raise ConflictError(
                 "void the gift card itself; its issuance charge follows the card",
+                details={"charge_id": charge_id, "source_id": charge.source_id},
+            )
+        if charge.kind == "late_fee" and charge.source_type == "payment_plan_instalment":
+            raise ConflictError(
+                "waive the late fee on the payment plan instead",
                 details={"charge_id": charge_id, "source_id": charge.source_id},
             )
         store.execute(
