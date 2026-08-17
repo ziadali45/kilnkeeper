@@ -6,6 +6,12 @@ source of truth and packaging reads it from there.
 
 ## Unreleased
 
+## 0.52.0 — 2026-12-27
+
+- Payment plans: instalment schedules over existing balances with
+  down payments, oldest-first allocation, capped late fees, sweep
+  defaults, waivers, cancellation, report and doctor checks.
+
 ## 0.51.0 — 2026-12-27
 
 - Storage rentals: locker/shelf/cubby units, assignments with

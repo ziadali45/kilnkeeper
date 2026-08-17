@@ -99,7 +99,7 @@ documented in the command reference; a healthy run is silent.
 - `backup create|verify|restore` — checksum-manifest snapshots via
   the SQLite online backup API, read-only verification, and restore
   with a verified pre-restore safety backup.
-- `report utilisation|revenue|pieces|kilns|members|procurement|open-orders|reorder|commissions|gift-cards|promos|exhibitions|shift-coverage|firing-queue|notifications|storage|tools`
+- `report utilisation|revenue|pieces|kilns|members|procurement|open-orders|reorder|commissions|gift-cards|promos|exhibitions|shift-coverage|firing-queue|notifications|storage|tools|payment-plans`
   — read-only reports over a half-open period: utilisation with
   no-show/buffer separation, charged beside collected revenue, piece
   aging with a stale-pickup list, kiln fill/outcomes/fees, member
@@ -164,6 +164,10 @@ documented in the command reference; a healthy run is silent.
 - `tool add|list|show|status|checkout|loan-list|loan-show|extend|return|lost|found`
   — tool library with gross deposit accounting, overdue and damage
   fees capped at replacement value, and lost/found settlement.
+- `payment-plan create|show|list|pay|sweep|waive-fee|cancel` —
+  instalment plans over existing balances: exact-sum schedules,
+  oldest-first allocation, capped once-only late fees, default and
+  cure, and a daily sweep.
 
 Run `kilnkeeper <command> --help` for the flags of any command. Booking
 and load windows are ISO-8601 datetimes with a timezone, for example
