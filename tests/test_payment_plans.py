@@ -15,13 +15,12 @@ from kilnkeeper.payment_plan_model import (
     schedule_amounts,
     schedule_dates,
 )
-from kilnkeeper.payment_plans import (
+from kilnkeeper.payment_plan_sweep import (
     cancel_plan,
-    create_plan,
-    pay_plan,
     sweep_payment_plans,
     waive_late_fee,
 )
+from kilnkeeper.payment_plans import create_plan, pay_plan
 from kilnkeeper.store import Store
 
 NOW = datetime(2027, 1, 1, 9, 0, tzinfo=UTC)

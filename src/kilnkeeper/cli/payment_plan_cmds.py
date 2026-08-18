@@ -8,13 +8,12 @@ from datetime import date
 from kilnkeeper.cli.common import HandlerMap, SubParsers, add_actor, add_page_args
 from kilnkeeper.money import parse_cents
 from kilnkeeper.payment_plan_model import INTERVALS, PLAN_STATUSES, list_plans, plan_summary
-from kilnkeeper.payment_plans import (
+from kilnkeeper.payment_plan_sweep import (
     cancel_plan,
-    create_plan,
-    pay_plan,
     sweep_payment_plans,
     waive_late_fee,
 )
+from kilnkeeper.payment_plans import create_plan, pay_plan
 from kilnkeeper.store import Store
 
 
