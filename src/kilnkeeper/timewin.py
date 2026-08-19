@@ -13,7 +13,7 @@ from datetime import UTC, date, datetime, timedelta
 
 from kilnkeeper.errors import ValidationError
 
-UTC = UTC
+__all__ = ["UTC", "TimeWindow", "parse_instant", "format_instant", "utcnow"]
 
 
 def parse_instant(raw: str, *, field: str = "time") -> datetime:
