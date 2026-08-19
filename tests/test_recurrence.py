@@ -1,11 +1,11 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 
 from kilnkeeper.errors import ValidationError
 from kilnkeeper.recurrence import count_until, expand_series, validate_typed_anchor
 
-UTC = timezone.utc
+UTC = UTC
 # Europe/Berlin springs forward 2027-03-28, falls back 2027-10-31.
 BERLIN = "Europe/Berlin"
 

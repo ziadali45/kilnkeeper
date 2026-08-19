@@ -1,5 +1,5 @@
 import itertools
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -20,7 +20,7 @@ from kilnkeeper.store import Store
 from kilnkeeper.timewin import Window
 from kilnkeeper.waitlist import get_entry, join_waitlist
 
-UTC = timezone.utc
+UTC = UTC
 NOW = datetime(2027, 3, 1, 9, 0, tzinfo=UTC)
 _COUNTER = itertools.count(1)
 

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import sqlite3
 from dataclasses import asdict, dataclass
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import UTC, date, datetime, time, timedelta
 
 from kilnkeeper.errors import ConflictError, ValidationError, require_actor
 from kilnkeeper.query import ClauseBuilder, get_or_404, page_clause
@@ -195,10 +195,10 @@ def materialise_week(
     with store.transaction():
         for template in list_templates(store, staff_id=staff_id, status="active"):
             day = week_start + timedelta(days=template.weekday)
-            start = datetime.combine(day, time.min, tzinfo=timezone.utc) + timedelta(
+            start = datetime.combine(day, time.min, tzinfo=UTC) + timedelta(
                 minutes=template.start_minute
             )
-            end = datetime.combine(day, time.min, tzinfo=timezone.utc) + timedelta(
+            end = datetime.combine(day, time.min, tzinfo=UTC) + timedelta(
                 minutes=template.end_minute
             )
             try:

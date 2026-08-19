@@ -9,7 +9,7 @@ for some other input shape.
 from __future__ import annotations
 
 import random
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from fractions import Fraction
 
 from kilnkeeper.allowance import allowance_balance, consume_allowance, release_allowance
@@ -21,7 +21,7 @@ from kilnkeeper.store import Store
 from kilnkeeper.timewin import Window, free_gaps, merge_windows
 
 ACTOR = "front-desk"
-UTC = timezone.utc
+UTC = UTC
 
 
 def test_split_cents_invariants_over_random_inputs() -> None:

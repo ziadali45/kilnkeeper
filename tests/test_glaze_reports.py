@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 
@@ -19,7 +19,7 @@ from kilnkeeper.store import Store
 from kilnkeeper.timewin import format_instant
 
 ACTOR = "glaze-tech"
-NOW = datetime(2027, 6, 1, tzinfo=timezone.utc)
+NOW = datetime(2027, 6, 1, tzinfo=UTC)
 
 
 def test_piece_cost_glaze_only(memory_store: Store) -> None:
@@ -81,7 +81,7 @@ def test_low_stock_report_days_of_cover(memory_store: Store) -> None:
     untracked = create_material(memory_store, name="ash", actor=ACTOR)
     retire_material(memory_store, untracked.id, actor=ACTOR)
 
-    report = low_stock_report(memory_store, now=datetime.now(timezone.utc))
+    report = low_stock_report(memory_store, now=datetime.now(UTC))
     assert [entry.name for entry in report] == ["silica", "kaolin"]
     silica_entry = report[0]
     assert silica_entry.balance_mg == 800_000
@@ -100,7 +100,7 @@ def test_low_stock_window_excludes_old_consumption(memory_store: Store) -> None:
         memory_store.execute(
             "INSERT INTO stock_movements (material_id, kind, amount_mg, value_cents,"
             " created_by, created_at) VALUES (?, 'consume', -1500000, -75, ?, ?)",
-            (silica.id, ACTOR, format_instant(datetime(2027, 2, 1, tzinfo=timezone.utc))),
+            (silica.id, ACTOR, format_instant(datetime(2027, 2, 1, tzinfo=UTC))),
         )
     report = low_stock_report(memory_store, now=NOW)
     assert len(report) == 1

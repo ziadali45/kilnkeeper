@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 
@@ -17,7 +17,7 @@ from kilnkeeper.store import Store
 from kilnkeeper.timewin import Window
 
 ACTOR = "desk"
-UTC = timezone.utc
+UTC = UTC
 
 
 def test_period_parsing_and_percent() -> None:

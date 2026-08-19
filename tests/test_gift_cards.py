@@ -208,12 +208,12 @@ def test_redeem_to_member_and_reverse(memory_store) -> None:  # type: ignore[no-
 
 
 def test_reversal_onto_expired_card_extends_expiry(memory_store: Store) -> None:
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
 
     from kilnkeeper.gift_cards import get_card, record_gift_event
     from kilnkeeper.gift_issue import issue_gift_card
 
-    past = datetime(2027, 1, 1, tzinfo=timezone.utc)
+    past = datetime(2027, 1, 1, tzinfo=UTC)
     issued = issue_gift_card(
         memory_store,
         amount_cents=1000,

@@ -9,7 +9,7 @@ command's job.
 
 from __future__ import annotations
 
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import UTC, date, datetime, time, timedelta
 
 from kilnkeeper.errors import ValidationError
 from kilnkeeper.pieces import STATES as PIECE_STATES
@@ -47,9 +47,9 @@ def resolve_window(
 ) -> tuple[datetime, datetime]:
     end = as_of or now_utc()
     if to_date is not None:
-        end = datetime.combine(to_date, time.min, tzinfo=timezone.utc)
+        end = datetime.combine(to_date, time.min, tzinfo=UTC)
     if from_date is not None:
-        start = datetime.combine(from_date, time.min, tzinfo=timezone.utc)
+        start = datetime.combine(from_date, time.min, tzinfo=UTC)
     else:
         start = end - timedelta(days=30)
     if start >= end:

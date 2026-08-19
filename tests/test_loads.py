@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 
@@ -22,7 +22,7 @@ from kilnkeeper.store import Store
 from kilnkeeper.timewin import Window
 
 ACTOR = "kiln-tech"
-UTC = timezone.utc
+UTC = UTC
 
 
 def at(day: int, hour: int) -> datetime:

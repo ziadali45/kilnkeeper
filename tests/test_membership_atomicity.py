@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 
@@ -17,7 +17,7 @@ from kilnkeeper.store import Store
 from kilnkeeper.timewin import Window
 
 ACTOR = "front-desk"
-UTC = timezone.utc
+UTC = UTC
 START = datetime(2027, 3, 1, 9, tzinfo=UTC)
 
 

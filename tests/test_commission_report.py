@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from kilnkeeper.commission_money import pay_commission
 from kilnkeeper.commissions import accept_commission, create_commission
@@ -25,7 +25,7 @@ def test_commissions_report_pipeline_and_overdue(memory_store: Store) -> None:
     )
     accept_commission(memory_store, commission.id, actor=ACTOR)
     pay_commission(memory_store, commission.id, amount_cents=2_000, actor=ACTOR)
-    report = commissions_report(memory_store, now=datetime(2026, 2, 1, tzinfo=timezone.utc))
+    report = commissions_report(memory_store, now=datetime(2026, 2, 1, tzinfo=UTC))
     assert report["open_count"] == 1
     assert report["overdue_count"] == 1
     assert report["balance_due_cents"] == 3_000

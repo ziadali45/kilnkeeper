@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -14,7 +14,7 @@ from kilnkeeper.store import Store
 from kilnkeeper.timewin import Window
 
 ACTOR = "studio-manager"
-UTC = timezone.utc
+UTC = UTC
 
 
 def at(hour: int) -> datetime:

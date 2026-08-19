@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import argparse
-from datetime import date, datetime, time, timezone
+from datetime import UTC, date, datetime, time
 
 from kilnkeeper.cli.common import HandlerMap, SubParsers, add_actor, add_page_args
 from kilnkeeper.gift_cards import (
@@ -140,7 +140,7 @@ def _issue(store: Store, args: argparse.Namespace) -> object:
     expires = None
     if args.expires_on:
         expires = datetime.combine(
-            date.fromisoformat(parse_date(args.expires_on)), time.min, tzinfo=timezone.utc
+            date.fromisoformat(parse_date(args.expires_on)), time.min, tzinfo=UTC
         )
     return issue_gift_card(
         store,

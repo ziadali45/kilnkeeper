@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -16,7 +16,7 @@ from kilnkeeper.memberships import applicable_period, get_period, sell_period
 from kilnkeeper.store import Store
 
 ACTOR = "front-desk"
-UTC = timezone.utc
+UTC = UTC
 START = datetime(2027, 3, 1, 9, tzinfo=UTC)
 
 

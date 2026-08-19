@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import argparse
-from datetime import date, datetime, time, timezone
+from datetime import UTC, date, datetime, time
 
 from kilnkeeper.cli.common import HandlerMap, SubParsers, add_actor, add_page_args
 from kilnkeeper.errors import ValidationError
@@ -27,7 +27,7 @@ from kilnkeeper.timewin import now_utc, parse_date
 def _instant(raw: str | None) -> datetime | None:
     if raw is None:
         return None
-    return datetime.combine(date.fromisoformat(parse_date(raw)), time.min, tzinfo=timezone.utc)
+    return datetime.combine(date.fromisoformat(parse_date(raw)), time.min, tzinfo=UTC)
 
 
 def register(sub: SubParsers) -> HandlerMap:

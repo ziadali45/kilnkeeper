@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -15,7 +15,7 @@ from kilnkeeper.tool_loans import add_tool, set_tool_status
 from kilnkeeper.tool_model import get_tool, list_loans, list_tools
 from kilnkeeper.tool_return import mark_found, mark_lost, return_loan
 
-NOW = datetime(2027, 3, 1, 10, 0, tzinfo=timezone.utc)
+NOW = datetime(2027, 3, 1, 10, 0, tzinfo=UTC)
 
 
 def _member(store: Store) -> int:

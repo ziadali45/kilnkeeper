@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -13,7 +13,7 @@ from kilnkeeper.timewin import (
     parse_window,
 )
 
-UTC = timezone.utc
+UTC = UTC
 
 
 def at(hour: int, minute: int = 0) -> datetime:

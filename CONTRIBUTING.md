@@ -1,6 +1,6 @@
 # Contributing
 
-Kilnkeeper is a Python 3.10+ command-line tool with no runtime
+Kilnkeeper is a Python 3.11+ command-line tool with no runtime
 dependencies. The dev toolchain is pinned with uv; CI installs from the
 lockfile only, and so should you.
 
@@ -31,8 +31,8 @@ Coverage is gated at the measured floor in `pyproject.toml`
 (`fail_under`, branch coverage on). Ratchet it up as tests land; never
 lower it to make a red build green — a red gate is reported red.
 
-CI additionally runs the test suite on Python 3.10–3.12 across
-Ubuntu/macOS/Windows and audits the locked dependencies with
+CI additionally runs the test suite on Python 3.11–3.12 on
+Ubuntu and audits the locked dependencies with
 `pip-audit`. Actions are pinned to commit SHAs; Dependabot keeps the
 lockfile and actions current.
 

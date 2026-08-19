@@ -9,11 +9,11 @@ noon is not double-booked for an instant.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 
 from kilnkeeper.errors import ValidationError
 
-UTC = timezone.utc
+UTC = UTC
 
 
 def parse_instant(raw: str, *, field: str = "time") -> datetime:

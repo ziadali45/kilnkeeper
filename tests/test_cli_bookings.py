@@ -1,5 +1,5 @@
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -51,7 +51,7 @@ def db(tmp_path: Path) -> str:
 
 
 def window(hours_from_now: int, length_hours: int = 2) -> tuple[str, str]:
-    start = datetime.now(timezone.utc) + timedelta(hours=hours_from_now)
+    start = datetime.now(UTC) + timedelta(hours=hours_from_now)
     end = start + timedelta(hours=length_hours)
     fmt = "%Y-%m-%dT%H:%M:%SZ"
     return start.strftime(fmt), end.strftime(fmt)

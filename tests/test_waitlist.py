@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 
@@ -26,7 +26,7 @@ from kilnkeeper.waitlist import (
 from kilnkeeper.waitlist_claim import claim_entry
 
 ACTOR = "front-desk"
-UTC = timezone.utc
+UTC = UTC
 NOW = datetime(2026, 3, 1, 9, tzinfo=UTC)
 
 

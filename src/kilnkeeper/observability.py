@@ -14,7 +14,7 @@ import json
 import logging
 import secrets
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from kilnkeeper.config import Config
 from kilnkeeper.errors import EnvironmentError_
@@ -46,7 +46,7 @@ _FIELD_ORDER = (
 
 
 def _timestamp(record: logging.LogRecord) -> str:
-    moment = datetime.fromtimestamp(record.created, tz=timezone.utc)
+    moment = datetime.fromtimestamp(record.created, tz=UTC)
     return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
