@@ -533,8 +533,8 @@ source of truth and packaging reads it from there.
 
 - Dev toolchain pinned with uv: `uv.lock` committed, one install story
   (`pip install -e .`), `pip-audit` in the dev group.
-- CI: test matrix across Python 3.10–3.12 and Ubuntu/macOS/Windows,
-  lint/format/mypy-strict job, branch-coverage gate at the measured 92%
+- CI: test matrix across Python 3.11–3.12 on Ubuntu,
+  lint/format/mypy-strict job, branch-coverage gate at the measured 90%
   floor, and a `pip-audit` dependency-audit job. Actions pinned to
   verified commit SHAs; Dependabot keeps the lockfile and actions current.
 - `SECURITY.md` documents the local threat model: file permissions are
