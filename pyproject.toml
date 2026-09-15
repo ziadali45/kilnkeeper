@@ -9,7 +9,7 @@ description = "Operations CLI for a community ceramics studio: members, wheels, 
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.11"
-authors = [{ name = "Ziad Ali", email = "ziad@kilnkeeper.dev" }]
+authors = [{ name = "Ziad Ali", email = "ziadrepm@gmail.com" }]
 keywords = ["ceramics", "kiln", "studio", "booking", "cli", "sqlite"]
 classifiers = [
     "Environment :: Console",
