@@ -1,14 +1,14 @@
 # Kilnkeeper has zero runtime dependencies; the image is the Python
 # interpreter plus the package. Base pinned to an exact patch release;
 # Dependabot's docker ecosystem proposes updates.
-FROM python:3.12.16-slim AS builder
+FROM python:3.15.3-slim AS builder
 WORKDIR /build
 COPY pyproject.toml README.md ./
 COPY src ./src
 RUN python -m venv /opt/venv \
     && /opt/venv/bin/pip install --no-cache-dir .
 
-FROM python:3.12.16-slim AS runtime
+FROM python:3.15.3-slim AS runtime
 RUN groupadd --gid 10001 kilnkeeper \
     && useradd --uid 10001 --gid 10001 --no-create-home kilnkeeper \
     && mkdir -p /data \
